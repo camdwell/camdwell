@@ -1,29 +1,108 @@
 import Foundation
-import CamDiscovery
+import CamKit
 
-// camscout: lists the cameras and video recorders on the local network.
-//   camscout            a table for people
-//   camscout --json     the same as JSON
-//   camscout --no-sweep only ask (ONVIF, UPnP, Bonjour); do not look at every address
+// camscout: the command-line front end used to test CamKit.
+//   camscout [--json] [--no-sweep]                    find cameras and recorders on the local network
+//   camscout login <ip> <login> [--brand B] [--json]  log in and list the device's streams
+//   camscout watch <ip> <login> [--seconds N] [--main] play a stream and report how it runs
+// <login> is one of:  --homestead-key K   (the PTZ entry K of the Homestead app's config.json)
+//                     --user U            (password taken from the CAMSCOUT_PASSWORD environment variable)
+// Passwords are never printed.
 
-let args = Set(CommandLine.arguments.dropFirst())
-if args.contains("--help") || args.contains("-h") {
-    print("usage: camscout [--json] [--no-sweep] [--quiet]\nFinds cameras and video recorders on the local network. Nothing is logged in to and no password is tried.")
+let argv = Array(CommandLine.arguments.dropFirst())
+let flags = Set(argv)
+func value(_ name: String) -> String? { argv.firstIndex(of: name).flatMap { $0 + 1 < argv.count ? argv[$0 + 1] : nil } }
+func err(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8)) }
+
+func credentials() -> Credentials? {
+    if let k = value("--homestead-key") {
+        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Homestead/config.json")
+        guard let d = try? Data(contentsOf: url), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let e = (o["ptz"] as? [String: Any])?[k] as? [String: Any], let u = e["user"] as? String, let p = e["pass"] as? String else { return nil }
+        return Credentials(user: u, password: p)
+    }
+    if let u = value("--user"), let p = ProcessInfo.processInfo.environment["CAMSCOUT_PASSWORD"] { return Credentials(user: u, password: p) }
+    return nil
+}
+
+/// A stream address safe to show: some cameras write the login into the part after "?".
+func shown(_ url: String) -> String {
+    guard let q = url.firstIndex(of: "?") else { return url }
+    let l = url.lowercased()
+    return l.contains("password") || l.contains("pwd") || l.contains("passwd") ? String(url[..<q]) + "?<login hidden>" : url
+}
+
+func encode<T: Encodable>(_ v: T) -> String {
+    let enc = JSONEncoder()
+    enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    return String(decoding: (try? enc.encode(v)) ?? Data("null".utf8), as: UTF8.self)
+}
+
+func loginOrExit(_ ip: String) -> (CameraDetails, Credentials) {
+    guard let c = credentials() else { err("No login given. Use --homestead-key K, or --user U with CAMSCOUT_PASSWORD set."); exit(2) }
+    let dev = FoundDevice(ip: ip, brand: value("--brand"), rtspPort: Int(value("--rtsp-port") ?? "554") ?? 554)
+    switch CameraLogin.login(dev, c) {
+    case .ok(let d): return (d, c)
+    case .wrongPassword: err("\(ip): the device refused the username or password."); exit(3)
+    case .noVideo(let why): err("\(ip): no video found. \(why)"); exit(4)
+    case .unreachable: err("\(ip): no answer."); exit(5)
+    }
+}
+
+if flags.contains("--help") || flags.contains("-h") {
+    print("usage: camscout [--json] [--no-sweep] | login <ip> <login> | watch <ip> <login> [--seconds N] [--main]")
     exit(0)
 }
-var opt = ScanOptions()
-opt.sweep = !args.contains("--no-sweep")
-if !args.contains("--quiet") { opt.log = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) } }
 
+if argv.first == "login", argv.count > 1 {
+    let (d, _) = loginOrExit(argv[1])
+    if flags.contains("--json") { print(encode(d)); exit(0) }
+    print("\(d.manufacturer ?? "?") \(d.model ?? "") · firmware \(d.firmware ?? "?") · found via \(d.via)")
+    for (i, ch) in d.channels.enumerated() {
+        print("  picture \(i + 1):")
+        for s in ch.all {
+            let role = s == ch.main && s == ch.sub ? "only" : s == ch.main ? "main" : s == ch.sub ? "wall" : "    "
+            print("    [\(role)] \(s.name)  \(s.codec) \(s.width)×\(s.height)\(s.fps.map { " \($0) fps" } ?? "")  \(shown(s.url))")
+        }
+    }
+    exit(0)
+}
+
+if argv.first == "watch", argv.count > 1 {
+    let (d, c) = loginOrExit(argv[1])
+    let seconds = Double(value("--seconds") ?? "8") ?? 8
+    let index = max(0, (Int(value("--picture") ?? "1") ?? 1) - 1)
+    let ch = d.channels[min(index, d.channels.count - 1)]
+    let s = flags.contains("--main") ? ch.main : ch.sub
+    guard let url = URL(string: s.url) else { err("bad stream address"); exit(6) }
+    let q = DispatchQueue(label: "watch")
+    let client = RTSPClient(url: url, credentials: c, queue: q)
+    var frames = 0, keys = [Double](), bytes = 0, codec = "?", closed: String?
+    let t0 = Date()
+    client.onParams = { k, _ in codec = k.rawValue }
+    client.onAU = { _, key in frames += 1; if key { keys.append(Date().timeIntervalSince(t0)) } }
+    client.onBytes = { bytes += $0 }
+    client.onClose = { closed = $0 }
+    client.start()
+    Thread.sleep(forTimeInterval: seconds)
+    q.sync {
+        client.stop()
+        let gaps = zip(keys, keys.dropFirst()).map { $1 - $0 }
+        let first = keys.first.map { String(format: "%.1f s", $0) } ?? "never"
+        print(String(format: "%@  %@  %d frames in %.0f s (%.1f fps)  %.0f kbps  first picture after %@  keyframes every %@",
+                     shown(s.url), codec, frames, seconds, Double(frames) / seconds, Double(bytes) * 8 / 1000 / seconds, first,
+                     gaps.isEmpty ? "?" : String(format: "%.1f s", gaps.reduce(0, +) / Double(gaps.count))))
+        if let closed { print("stream ended: \(closed)") }
+    }
+    exit(frames > 0 ? 0 : 7)
+}
+
+var opt = ScanOptions()
+opt.sweep = !flags.contains("--no-sweep")
+if !flags.contains("--quiet") { opt.log = { err($0) } }
 let t0 = Date()
 let found = CamDiscovery.scan(opt)
-
-if args.contains("--json") {
-    let enc = JSONEncoder()
-    enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-    print(String(decoding: (try? enc.encode(found)) ?? Data("[]".utf8), as: UTF8.self))
-    exit(0)
-}
+if flags.contains("--json") { print(encode(found)); exit(0) }
 
 func pad(_ s: String, _ n: Int) -> String { s.count >= n ? String(s.prefix(n - 1)) + " " : s + String(repeating: " ", count: n - s.count) }
 print("")

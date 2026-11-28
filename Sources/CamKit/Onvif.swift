@@ -1,0 +1,190 @@
+import Foundation
+import CryptoKit
+
+/// One video stream a camera offers.
+public struct StreamInfo: Codable, Equatable {
+    public var name: String
+    public var codec: String            // H264, H265, JPEG ...
+    public var width: Int
+    public var height: Int
+    public var fps: Int?
+    /// RTSP address, without the login in it.
+    public var url: String
+    /// Which lens or recorder channel this stream belongs to.
+    public var source: String
+}
+
+/// One picture source: a camera, one lens of a multi-lens camera, or one channel of a recorder.
+public struct Channel: Codable, Equatable {
+    public var source: String
+    /// The full-quality stream, for when the picture is enlarged.
+    public var main: StreamInfo
+    /// A light stream for the wall of many cameras; the same as `main` when the camera offers only one.
+    public var sub: StreamInfo
+    public var all: [StreamInfo]
+}
+
+public struct CameraDetails: Codable, Equatable {
+    public var manufacturer: String?
+    public var model: String?
+    public var firmware: String?
+    public var serial: String?
+    public var channels: [Channel]
+    /// How the streams were learned: "ONVIF", or "tried the maker's usual addresses".
+    public var via: String
+}
+
+public enum LoginOutcome {
+    case ok(CameraDetails)
+    case wrongPassword
+    /// Reached, and the login may be right, but no video stream could be found. The text says why, for a person.
+    case noVideo(String)
+    case unreachable
+}
+
+private func tag(_ name: String, _ xml: String) -> String? {
+    guard let re = try? NSRegularExpression(pattern: "<(?:\\w+:)?" + name + "\\b[^>]*>([^<]*)</(?:\\w+:)?" + name + ">", options: [.dotMatchesLineSeparators]),
+          let m = re.firstMatch(in: xml, range: NSRange(xml.startIndex..., in: xml)), let r = Range(m.range(at: 1), in: xml) else { return nil }
+    var v = String(xml[r])
+    for (a, b) in [("&#xA;", " "), ("&#xD;", " "), ("&#10;", " "), ("&#13;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")] {
+        v = v.replacingOccurrences(of: a, with: b)
+    }
+    v = v.trimmingCharacters(in: .whitespacesAndNewlines)
+    return v.isEmpty ? nil : v
+}
+
+private func blocks(_ name: String, _ xml: String) -> [(attrs: String, body: String)] {
+    guard let re = try? NSRegularExpression(pattern: "<(?:\\w+:)?" + name + "\\b([^>]*)>(.*?)</(?:\\w+:)?" + name + ">", options: [.dotMatchesLineSeparators]) else { return [] }
+    return re.matches(in: xml, range: NSRange(xml.startIndex..., in: xml)).compactMap { m in
+        guard let a = Range(m.range(at: 1), in: xml), let b = Range(m.range(at: 2), in: xml) else { return nil }
+        return (String(xml[a]), String(xml[b]))
+    }
+}
+
+private func attr(_ name: String, _ attrs: String) -> String? {
+    guard let re = try? NSRegularExpression(pattern: "\\b" + name + "\\s*=\\s*\"([^\"]*)\""),
+          let m = re.firstMatch(in: attrs, range: NSRange(attrs.startIndex..., in: attrs)), let r = Range(m.range(at: 1), in: attrs) else { return nil }
+    return String(attrs[r])
+}
+
+/// Talks ONVIF to one device. ONVIF is the common language of IP cameras: it says what the device is and where its video is.
+public final class OnvifClient {
+    let ip: UInt32
+    let device: URL
+    let creds: Credentials
+    /// Cameras refuse a login stamped with a time far from their own clock, so every request carries the camera's time, not the Mac's.
+    private var clockOffset = 0.0
+    private var httpAuth: AuthChallenge?
+
+    public init?(ip: String, onvif: String?, _ creds: Credentials) {
+        guard let v = ipValue(ip), let u = URL(string: onvif ?? "http://\(ip)/onvif/device_service") else { return nil }
+        self.ip = v; device = u; self.creds = creds
+    }
+
+    private func security() -> String {
+        let nonce = (0..<16).map { _ in UInt8.random(in: 0...255) }
+        let f = ISO8601DateFormatter()
+        let created = f.string(from: Date().addingTimeInterval(clockOffset))
+        var d = Data(nonce); d.append(Data(created.utf8)); d.append(Data(creds.password.utf8))
+        let digest = Data(Insecure.SHA1.hash(data: d)).base64EncodedString()
+        func esc(_ s: String) -> String { s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
+        return "<s:Header><Security s:mustUnderstand=\"1\" xmlns=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd\"><UsernameToken><Username>\(esc(creds.user))</Username><Password Type=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest\">\(digest)</Password><Nonce EncodingType=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary\">\(Data(nonce).base64EncodedString())</Nonce><Created xmlns=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd\">\(created)</Created></UsernameToken></Security></s:Header>"
+    }
+
+    /// One ONVIF request. Returns the HTTP status and the answer; status 0 means the device did not answer.
+    func call(_ url: URL, _ body: String, auth: Bool = true) -> (status: Int, xml: String) {
+        let port = UInt16(url.port ?? 80)
+        let path = url.path.isEmpty ? "/" : url.path
+        let env = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:tt=\"http://www.onvif.org/ver10/schema\">\(auth ? security() : "")<s:Body>\(body)</s:Body></s:Envelope>"
+        for attempt in 0..<2 {
+            var head = "POST \(path) HTTP/1.1\r\nHost: \(ipString(ip)):\(port)\r\nContent-Type: application/soap+xml; charset=utf-8\r\nContent-Length: \(env.utf8.count)\r\nConnection: close\r\n"
+            if auth, httpAuth != nil { head += "Authorization: " + httpAuth!.header(method: "POST", uri: path, creds) + "\r\n" }
+            let raw = exchange(ip, port, [Data((head + "\r\n" + env).utf8)], timeout: 4, whole: true).first ?? Data()
+            let text = String(decoding: raw, as: UTF8.self)
+            guard text.hasPrefix("HTTP/") else { return (0, "") }
+            let status = Int(text.split(separator: " ").dropFirst().first ?? "") ?? 0
+            let parts = text.components(separatedBy: "\r\n\r\n")
+            let xml = parts.dropFirst().joined(separator: "\r\n\r\n")
+            // some cameras want the web-style login as well as (or instead of) the ONVIF one
+            if status == 401, attempt == 0, auth, let ch = AuthChallenge(headerValues("WWW-Authenticate", parts[0])) { httpAuth = ch; continue }
+            return (status, xml)
+        }
+        return (401, "")
+    }
+
+    private func refused(_ r: (status: Int, xml: String)) -> Bool {
+        if r.status == 401 { return true }
+        let l = r.xml.lowercased()
+        return l.contains("notauthorized") || l.contains("failedauthentication") || l.contains("not authorized") || l.contains("authority failure")
+    }
+
+    /// Logs in and lists every video stream the device offers.
+    public func details() -> LoginOutcome {
+        // the camera's clock, asked without a login
+        let t = call(device, "<GetSystemDateAndTime xmlns=\"http://www.onvif.org/ver10/device/wsdl\"/>", auth: false)
+        guard t.status != 0 else { return .unreachable }
+        if let utc = blocks("UTCDateTime", t.xml).first?.body {
+            func n(_ k: String) -> Int? { tag(k, utc).flatMap { Int($0) } }
+            var c = DateComponents()
+            c.timeZone = TimeZone(identifier: "UTC")
+            c.year = n("Year"); c.month = n("Month"); c.day = n("Day"); c.hour = n("Hour"); c.minute = n("Minute"); c.second = n("Second")
+            if let d = Calendar(identifier: .gregorian).date(from: c) { clockOffset = d.timeIntervalSinceNow }
+        }
+        let info = call(device, "<GetDeviceInformation xmlns=\"http://www.onvif.org/ver10/device/wsdl\"/>")
+        if refused(info) { return .wrongPassword }
+        var out = CameraDetails(manufacturer: tag("Manufacturer", info.xml), model: tag("Model", info.xml), firmware: tag("FirmwareVersion", info.xml),
+                                serial: tag("SerialNumber", info.xml), channels: [], via: "ONVIF")
+        // where the media service lives; the address a camera reports can be wrong behind a router, so only its port and path are kept
+        let caps = call(device, "<GetCapabilities xmlns=\"http://www.onvif.org/ver10/device/wsdl\"><Category>All</Category></GetCapabilities>")
+        if refused(caps) { return .wrongPassword }
+        var media = device
+        if let m = blocks("Media", caps.xml).first.flatMap({ tag("XAddr", $0.body) }), let u = URL(string: m),
+           var c = URLComponents(url: device, resolvingAgainstBaseURL: false) {
+            c.port = u.port ?? device.port; c.path = u.path
+            if let fixed = c.url { media = fixed }
+        }
+        let profs = call(media, "<GetProfiles xmlns=\"http://www.onvif.org/ver10/media/wsdl\"/>")
+        if refused(profs) { return .wrongPassword }
+        if ProcessInfo.processInfo.environment["CAMSCOUT_DEBUG"] != nil {
+            let all = blocks("Profiles", profs.xml)
+            FileHandle.standardError.write(Data("profiles: \(all.count) [\(all.compactMap { attr("token", $0.attrs) }.joined(separator: ", "))] xml \(profs.xml.count) bytes\n".utf8))
+        }
+        var streams = [StreamInfo]()
+        for p in blocks("Profiles", profs.xml) {
+            guard let token = attr("token", p.attrs) else { continue }
+            let enc = blocks("VideoEncoderConfiguration", p.body).first?.body ?? ""
+            guard !enc.isEmpty else { continue }                    // a profile with no video in it
+            let res = blocks("Resolution", enc).first?.body ?? ""
+            let source = blocks("VideoSourceConfiguration", p.body).first.flatMap { tag("SourceToken", $0.body) } ?? "0"
+            let uri = call(media, "<GetStreamUri xmlns=\"http://www.onvif.org/ver10/media/wsdl\"><StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport></StreamSetup><ProfileToken>\(token)</ProfileToken></GetStreamUri>")
+            guard var u = tag("Uri", uri.xml), u.lowercased().hasPrefix("rtsp") else { continue }
+            // again, trust our own address for the device over the one it reports
+            if var c = URLComponents(string: u) { c.host = ipString(ip); c.user = nil; c.password = nil; u = c.string ?? u }
+            streams.append(StreamInfo(name: tag("Name", p.body) ?? token, codec: (tag("Encoding", enc) ?? "?").uppercased(),
+                                      width: tag("Width", res).flatMap { Int($0) } ?? 0, height: tag("Height", res).flatMap { Int($0) } ?? 0,
+                                      fps: tag("FrameRateLimit", enc).flatMap { Int($0) }, url: u, source: source))
+        }
+        guard !streams.isEmpty else {
+            return .noVideo(profs.status == 200 ? "The device answered ONVIF but listed no video streams." : "The device does not answer ONVIF stream requests (HTTP \(profs.status)).")
+        }
+        out.channels = OnvifClient.group(streams)
+        return .ok(out)
+    }
+
+    /// Streams sorted into picture sources, each with a main and a light stream picked.
+    static func group(_ streams: [StreamInfo]) -> [Channel] {
+        var order = [String](), by = [String: [StreamInfo]]()
+        for s in streams { if by[s.source] == nil { order.append(s.source) }; by[s.source, default: []].append(s) }
+        return order.map { src in
+            let all = by[src]!
+            let video = all.filter { $0.codec != "JPEG" && $0.codec != "MJPEG" }
+            let pool = video.isEmpty ? all : video
+            let main = pool.max { $0.width * $0.height < $1.width * $1.height }!
+            // the light stream: the smallest that still reads well as a wall tile (640 wide), else the smallest there is
+            let others = pool.filter { $0 != main }
+            let lighter = others.filter { $0.width >= 640 }.min { $0.width * $0.height < $1.width * $1.height }
+                ?? others.max { $0.width * $0.height < $1.width * $1.height }
+            return Channel(source: src, main: main, sub: lighter ?? main, all: all)
+        }
+    }
+}

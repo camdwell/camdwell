@@ -1,0 +1,352 @@
+import Foundation
+import Network
+
+/// Minimal RTSP-over-TCP (interleaved) client for H.264 / H.265 video, talking straight to a camera or recorder
+/// (Basic and Digest logins). Delivers complete access units as arrays of raw NAL units (no start codes, no length prefixes).
+public final class RTSPClient {
+    public enum Codec: String { case h264, h265 }
+
+    public var onParams: ((Codec, [Data]) -> Void)?
+    public var onAU: (([Data], Bool) -> Void)?
+    public var onBytes: ((Int) -> Void)?
+    /// Called once when the stream ends, with a reason a person can read.
+    public var onClose: ((String) -> Void)?
+    /// The last failure was the camera refusing the login.
+    public private(set) var loginRefused = false
+
+    private let creds: Credentials?
+    private var challenge: AuthChallenge?
+    private var lastRequest: (String, String, [String])?
+    private var retriedAuth = false
+
+    private let host: String
+    private let port: UInt16
+    private let url: String
+    private let q: DispatchQueue
+    private var conn: NWConnection?
+    private var buf = [UInt8]()
+    private var cseq = 0
+    private enum Step { case describe, setup, play, playing }
+    private var step = Step.describe
+    private var session = ""
+    private var base = ""
+    private var control = ""
+    private var codec = Codec.h265
+    private var params: [UInt8: Data] = [:]
+    private var fu = [UInt8]()
+    private var au = [Data]()
+    private var auKey = false
+    private var curTS: UInt32 = 0
+    private var closed = false
+    private var keepalive: DispatchSourceTimer?
+
+    /// `url` is the stream's RTSP address; a login written into it is used unless `credentials` is given.
+    public init(url: URL, credentials: Credentials? = nil, queue: DispatchQueue) {
+        host = url.host ?? ""
+        port = UInt16(url.port ?? 554)
+        var c = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let inURL = (c?.user).map { Credentials(user: $0.removingPercentEncoding ?? $0, password: (c?.password ?? "").removingPercentEncoding ?? "") }
+        creds = credentials ?? inURL
+        c?.user = nil; c?.password = nil
+        let clean = c?.string ?? url.absoluteString
+        self.url = clean
+        self.base = clean
+        self.q = queue
+    }
+
+    public func start() {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        tcp.connectionTimeout = 6
+        let c = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!,
+                             using: NWParameters(tls: nil, tcp: tcp))
+        conn = c
+        c.stateUpdateHandler = { [weak self] st in
+            guard let self else { return }
+            switch st {
+            case .ready:
+                self.send("DESCRIBE", self.url, ["Accept: application/sdp"])
+                self.receive()
+            case .failed(let e): self.fail("connection failed: \(e)")
+            case .waiting(let e): self.fail("unreachable: \(e)")
+            default: break
+            }
+        }
+        c.start(queue: q)
+    }
+
+    public func stop() {
+        closed = true
+        keepalive?.cancel()
+        keepalive = nil
+        conn?.cancel()
+        conn = nil
+    }
+
+    private func fail(_ why: String) {
+        guard !closed else { return }
+        closed = true
+        keepalive?.cancel()
+        conn?.cancel()
+        conn = nil
+        onClose?(why)
+    }
+
+    private func send(_ method: String, _ target: String, _ headers: [String] = []) {
+        cseq += 1
+        lastRequest = (method, target, headers)
+        var s = "\(method) \(target) RTSP/1.0\r\nCSeq: \(cseq)\r\nUser-Agent: Homestead/0.1\r\n"
+        if let c = creds, challenge != nil { s += "Authorization: " + challenge!.header(method: method, uri: target, c) + "\r\n" }
+        if !session.isEmpty { s += "Session: \(session)\r\n" }
+        for h in headers { s += h + "\r\n" }
+        s += "\r\n"
+        conn?.send(content: s.data(using: .utf8), completion: .contentProcessed { _ in })
+    }
+
+    private func receive() {
+        conn?.receive(minimumIncompleteLength: 1, maximumLength: 1 << 18) { [weak self] data, _, done, err in
+            guard let self, !self.closed else { return }
+            if let data, !data.isEmpty {
+                self.onBytes?(data.count)
+                self.buf.append(contentsOf: data)
+                self.parse()
+            }
+            if let err { self.fail("receive: \(err)"); return }
+            if done { self.fail("closed by server"); return }
+            self.receive()
+        }
+    }
+
+    // MARK: stream parsing
+
+    private func parse() {
+        var off = 0
+        let n = buf.count
+        while n - off >= 4 {
+            if buf[off] == 0x24 {
+                let len = Int(buf[off + 2]) << 8 | Int(buf[off + 3])
+                if n - off < 4 + len { break }
+                if buf[off + 1] == 0 { rtp(off + 4, len) }
+                off += 4 + len
+            } else if buf[off] == 0x52 { // "R" of RTSP/1.0
+                guard let end = findHeaderEnd(from: off) else {
+                    if n - off > 65536 { off += 1 }
+                    break
+                }
+                let head = String(decoding: buf[off..<end], as: UTF8.self)
+                var hdr: [String: String] = [:]
+                let lines = head.components(separatedBy: "\r\n")
+                for l in lines.dropFirst() {
+                    if let i = l.firstIndex(of: ":") {
+                        let k = l[..<i].lowercased(), v = l[l.index(after: i)...].trimmingCharacters(in: .whitespaces)
+                        // a camera may offer two logins on two lines: keep the Digest one
+                        if k == "www-authenticate", let old = hdr[k], old.lowercased().hasPrefix("digest") { continue }
+                        hdr[k] = v
+                    }
+                }
+                let clen = Int(hdr["content-length"] ?? "0") ?? 0
+                if n - (end + 4) < clen { break }
+                let body = String(decoding: buf[(end + 4)..<(end + 4 + clen)], as: UTF8.self)
+                off = end + 4 + clen
+                let parts = lines.first?.split(separator: " ") ?? []
+                let code = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
+                response(code, hdr, body)
+                if closed { return }
+            } else {
+                off += 1 // resync
+            }
+        }
+        if off > 0 { buf.removeFirst(min(off, buf.count)) }
+    }
+
+    private func findHeaderEnd(from: Int) -> Int? {
+        let n = buf.count
+        if n - from < 4 { return nil }
+        var i = from
+        while i + 3 < n {
+            if buf[i] == 13 && buf[i + 1] == 10 && buf[i + 2] == 13 && buf[i + 3] == 10 { return i }
+            i += 1
+        }
+        return nil
+    }
+
+    private func response(_ code: Int, _ hdr: [String: String], _ body: String) {
+        if step == .playing { return } // keepalive replies
+        if code == 401 {
+            if !retriedAuth, creds != nil, let w = hdr["www-authenticate"], let ch = AuthChallenge([w]), let (m, t, h) = lastRequest {
+                retriedAuth = true
+                challenge = ch
+                send(m, t, h)
+                return
+            }
+            loginRefused = true
+            fail(creds == nil ? "the camera asks for a username and password" : "the camera refused the username or password")
+            return
+        }
+        retriedAuth = false
+        guard code == 200 else { fail(code == 404 ? "the camera has no stream at this address" : "the camera answered \(code) while starting the stream"); return }
+        switch step {
+        case .describe:
+            if let cb = hdr["content-base"], !cb.isEmpty { base = cb.hasSuffix("/") ? String(cb.dropLast()) : cb }
+            guard parseSDP(body) else { fail("no H.264/H.265 video track in SDP"); return }
+            step = .setup
+            let target = control.hasPrefix("rtsp://") ? control : (control.isEmpty ? base : base + "/" + control)
+            send("SETUP", target, ["Transport: RTP/AVP/TCP;unicast;interleaved=0-1"])
+        case .setup:
+            if let s = hdr["session"] { session = String(s.split(separator: ";").first ?? "") }
+            step = .play
+            send("PLAY", base, ["Range: npt=0.000-"])
+        case .play:
+            step = .playing
+            let t = DispatchSource.makeTimerSource(queue: q)
+            t.schedule(deadline: .now() + 20, repeating: 20)
+            t.setEventHandler { [weak self] in
+                guard let self, !self.closed else { return }
+                self.send("OPTIONS", self.base)
+            }
+            t.resume()
+            keepalive = t
+        case .playing: break
+        }
+    }
+
+    private func parseSDP(_ sdp: String) -> Bool {
+        var inVideo = false, found = false
+        for raw in sdp.components(separatedBy: .newlines) {
+            let l = raw.trimmingCharacters(in: .whitespaces)
+            if l.hasPrefix("m=") { inVideo = l.hasPrefix("m=video"); continue }
+            guard inVideo else { continue }
+            if l.hasPrefix("a=rtpmap:") {
+                let u = l.uppercased()
+                if u.contains("H265") || u.contains("HEVC") { codec = .h265; found = true }
+                else if u.contains("H264") { codec = .h264; found = true }
+            } else if l.hasPrefix("a=control:") {
+                control = String(l.dropFirst("a=control:".count))
+            } else if l.hasPrefix("a=fmtp:"), let sp = l.firstIndex(of: " ") {
+                for kv in l[l.index(after: sp)...].split(separator: ";") {
+                    let t = kv.trimmingCharacters(in: .whitespaces)
+                    guard let eq = t.firstIndex(of: "=") else { continue }
+                    let k = t[..<eq].lowercased(), v = String(t[t.index(after: eq)...])
+                    if k.hasPrefix("sprop-") {
+                        for b in v.split(separator: ",") {
+                            if let d = Data(base64Encoded: String(b)), d.count > 2 { add([UInt8](d)[...], fromSDP: true) }
+                        }
+                    }
+                }
+            }
+        }
+        return found
+    }
+
+    // MARK: RTP depacketisation
+
+    private func rtp(_ start: Int, _ len: Int) {
+        guard len > 12 else { return }
+        let b0 = buf[start]
+        let marker = buf[start + 1] & 0x80 != 0
+        let ts = UInt32(buf[start + 4]) << 24 | UInt32(buf[start + 5]) << 16 | UInt32(buf[start + 6]) << 8 | UInt32(buf[start + 7])
+        var o = 12 + Int(b0 & 0x0f) * 4
+        if b0 & 0x10 != 0 {
+            guard len >= o + 4 else { return }
+            o += 4 + (Int(buf[start + o + 2]) << 8 | Int(buf[start + o + 3])) * 4
+        }
+        var end = len
+        if b0 & 0x20 != 0 { end -= Int(buf[start + len - 1]) }
+        guard end - o >= 2 else { return }
+        if ts != curTS && !au.isEmpty { flush() }
+        curTS = ts
+        let pl = buf[(start + o)..<(start + end)]
+        codec == .h265 ? depack265(pl) : depack264(pl)
+        if marker { flush() }
+    }
+
+    private func depack265(_ pl: ArraySlice<UInt8>) {
+        let s = pl.startIndex, n = pl.count
+        let t = (pl[s] >> 1) & 0x3f
+        if t == 48 {
+            var i = s + 2
+            while i + 2 <= pl.endIndex {
+                let sz = Int(pl[i]) << 8 | Int(pl[i + 1])
+                i += 2
+                guard sz > 0, i + sz <= pl.endIndex else { break }
+                add(pl[i..<(i + sz)])
+                i += sz
+            }
+        } else if t == 49 {
+            guard n > 3 else { return }
+            let fh = pl[s + 2]
+            if fh & 0x80 != 0 { fu = [(pl[s] & 0x81) | ((fh & 0x3f) << 1), pl[s + 1]] }
+            guard !fu.isEmpty else { return }
+            fu.append(contentsOf: pl[(s + 3)...])
+            if fh & 0x40 != 0 { add(fu[...]); fu.removeAll(keepingCapacity: true) }
+        } else {
+            add(pl)
+        }
+    }
+
+    private func depack264(_ pl: ArraySlice<UInt8>) {
+        let s = pl.startIndex, n = pl.count
+        let t = pl[s] & 0x1f
+        if t == 24 {
+            var i = s + 1
+            while i + 2 <= pl.endIndex {
+                let sz = Int(pl[i]) << 8 | Int(pl[i + 1])
+                i += 2
+                guard sz > 0, i + sz <= pl.endIndex else { break }
+                add(pl[i..<(i + sz)])
+                i += sz
+            }
+        } else if t == 28 {
+            guard n > 2 else { return }
+            let fh = pl[s + 1]
+            if fh & 0x80 != 0 { fu = [(pl[s] & 0xe0) | (fh & 0x1f)] }
+            guard !fu.isEmpty else { return }
+            fu.append(contentsOf: pl[(s + 2)...])
+            if fh & 0x40 != 0 { add(fu[...]); fu.removeAll(keepingCapacity: true) }
+        } else if t >= 1 && t <= 23 {
+            add(pl)
+        }
+    }
+
+    private func add(_ nal: ArraySlice<UInt8>, fromSDP: Bool = false) {
+        guard let first = nal.first else { return }
+        if codec == .h265 {
+            let t = (first >> 1) & 0x3f
+            switch t {
+            case 32, 33, 34: param(t, nal, need: [32, 33, 34])
+            case 35, 39, 40: break
+            default:
+                // Only real picture slices go to the decoder. Some cameras (Uniview dual-lens) interleave reserved NAL
+                // types (e.g. 10) carrying private data; VideoToolbox rejects them and every frame up to the next keyframe.
+                guard !fromSDP, t <= 9 || (t >= 16 && t <= 21) else { return }
+                if t >= 16 && t <= 21 { auKey = true }
+                au.append(Data(nal))
+            }
+        } else {
+            let t = first & 0x1f
+            switch t {
+            case 7, 8: param(t, nal, need: [7, 8])
+            case 6, 9: break
+            default:
+                guard !fromSDP else { return }
+                if t == 5 { auKey = true }
+                au.append(Data(nal))
+            }
+        }
+    }
+
+    private func param(_ t: UInt8, _ nal: ArraySlice<UInt8>, need: [UInt8]) {
+        let d = Data(nal)
+        if params[t] == d { return }
+        params[t] = d
+        let set = need.compactMap { params[$0] }
+        if set.count == need.count { onParams?(codec, set) }
+    }
+
+    private func flush() {
+        guard !au.isEmpty else { return }
+        onAU?(au, auKey)
+        au = []
+        auKey = false
+    }
+}

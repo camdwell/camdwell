@@ -288,3 +288,11 @@ public enum CamDiscovery {
         return result
     }
 }
+
+extension FoundDevice {
+    /// A device named by hand ("add by address") rather than found by a scan.
+    public init(ip: String, brand: String? = nil, onvif: String? = nil, rtspPort: Int = 554) {
+        self.init(ip: ip, mac: nil, kind: .camera, brand: brand, model: nil, name: nil, onvif: onvif, rtspPorts: [rtspPort], openPorts: [rtspPort],
+                  foundBy: ["added by address"], needsLogin: true)
+    }
+}

@@ -161,7 +161,7 @@ func exchange(_ ip: UInt32, _ port: UInt16, _ requests: [Data], timeout: Double 
         var got = Data()
         var buf = [UInt8](repeating: 0, count: 8192)
         let end = now() + timeout
-        while got.count < 48_000 {
+        while got.count < (whole ? 4_000_000 : 48_000) {      // a recorder's stream list runs to hundreds of kilobytes
             let left = end - now()
             if left <= 0 { break }
             var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
@@ -198,4 +198,65 @@ func arpTable() -> [UInt32: String] {
         out[ip] = mac.lowercased()
     }
     return out
+}
+
+/// One TCP connection kept open for a short question-and-answer exchange (an RTSP login needs two turns on the same connection).
+final class TCPConn {
+    private let fd: Int32
+    private let timeout: Double
+
+    init?(_ ip: UInt32, _ port: UInt16, timeout: Double = 3) {
+        let s = socket(AF_INET, SOCK_STREAM, 0)
+        guard s >= 0 else { return nil }
+        var one: Int32 = 1
+        setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        let fl = fcntl(s, F_GETFL, 0)
+        _ = fcntl(s, F_SETFL, fl | O_NONBLOCK)
+        var a = sockaddrIn(ip, port)
+        let r = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        if r != 0 {
+            var ok = false
+            if errno == EINPROGRESS {
+                var pfd = pollfd(fd: s, events: Int16(POLLOUT), revents: 0)
+                if poll(&pfd, 1, Int32(timeout * 1000)) > 0 {
+                    var err: Int32 = 0
+                    var el = socklen_t(MemoryLayout<Int32>.size)
+                    getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &el)
+                    ok = err == 0
+                }
+            }
+            if !ok { close(s); return nil }
+        }
+        _ = fcntl(s, F_SETFL, fl)
+        fd = s
+        self.timeout = timeout
+    }
+
+    deinit { close(fd) }
+
+    /// Sends a request and returns the reply: headers, and the body when the headers give its length.
+    func ask(_ q: Data) -> String {
+        guard q.withUnsafeBytes({ send(fd, $0.baseAddress, $0.count, 0) }) == q.count else { return "" }
+        var got = Data()
+        var buf = [UInt8](repeating: 0, count: 8192)
+        let end = Date().timeIntervalSince1970 + timeout
+        let sep = Data("\r\n\r\n".utf8)
+        var need: Int?
+        while got.count < 200_000 {
+            if let n = need, got.count >= n { break }
+            let left = end - Date().timeIntervalSince1970
+            if left <= 0 { break }
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            if poll(&pfd, 1, Int32(left * 1000)) <= 0 { break }
+            let n = recv(fd, &buf, buf.count, 0)
+            if n <= 0 { break }
+            got.append(contentsOf: buf[0..<n])
+            if need == nil, let r = got.range(of: sep) {
+                let head = String(decoding: got[..<r.lowerBound], as: UTF8.self)
+                let len = headerValues("Content-Length", head).first.flatMap { Int($0) } ?? 0
+                need = r.upperBound + len
+            }
+        }
+        return String(decoding: got, as: UTF8.self)
+    }
 }
