@@ -26,6 +26,10 @@ struct SavedCamera: Codable, Identifiable, Equatable {
     /// Stream addresses for a camera that needs no login (for example one reached through a local relay); when set, the Keychain is not used.
     var mainURL: String?
     var subURL: String?
+    /// The recorder (NVR/DVR) that keeps this camera's footage, for looking back: its address, this camera's track on it, and its make.
+    var nvrHost: String?
+    var nvrTrack: String?
+    var nvrVendor: String?          // "hik" (Hikvision ISAPI) or "uniview"
 }
 
 /// What is kept in the Keychain for one device: its login and its stream addresses (some cameras write the login into those).
@@ -227,6 +231,31 @@ final class Library: ObservableObject {
     }
 
     func login(_ cam: SavedCamera) -> Credentials? { secret(cam.ip).map { Credentials(user: $0.user, password: $0.password, allowPlain: $0.allowPlain ?? false) } }
+
+    /// Whether this camera's recorder can be asked for old footage.
+    func canLookBack(_ cam: SavedCamera) -> Bool { cam.nvrHost != nil && cam.nvrTrack != nil && secret(cam.nvrHost ?? "") != nil }
+
+    /// The recorded-video stream for a time, straight from the camera's recorder. `span` seconds are asked for.
+    func lookBack(_ cam: SavedCamera, from: Date, span: TimeInterval = 7200) -> (URL, Credentials)? {
+        guard let host = cam.nvrHost, let track = cam.nvrTrack, let s = secret(host) else { return nil }
+        let f = DateFormatter(); f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"; f.timeZone = TimeZone(identifier: "UTC"); f.locale = Locale(identifier: "en_US_POSIX")
+        let start = f.string(from: from), end = f.string(from: from.addingTimeInterval(span))
+        let path: String
+        switch cam.nvrVendor {
+        case "uniview": path = "/unicast/c\(track)/s0/playback?begin=\(start)&end=\(end)"
+        default:        path = "/Streaming/tracks/\(track)?starttime=\(start)&endtime=\(end)"      // Hikvision
+        }
+        guard let u = URL(string: "rtsp://\(host):554\(path)") else { return nil }
+        return (u, Credentials(user: s.user, password: s.password, allowPlain: s.allowPlain ?? false))
+    }
+
+    /// Save a recorder's login so its footage can be played (used by the one-off setup hook).
+    @discardableResult func saveNVRLogin(host: String, user: String, password: String) -> Bool {
+        let sec = DeviceSecret(user: user, password: password, allowPlain: true, streams: [])
+        guard let d = try? JSONEncoder().encode(sec), Keychain.save(host, d) else { return false }
+        secrets[host] = sec
+        return true
+    }
 
     func rename(_ cam: SavedCamera, _ name: String) {
         guard let i = cameras.firstIndex(where: { $0.id == cam.id }), !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }

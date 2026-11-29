@@ -236,16 +236,22 @@ struct TileView: View {
     let cam: SavedCamera
     @ObservedObject var player: LivePlayer
     let large: Bool
+    /// A player that already has a picture (the lighter wall stream): shown underneath until this one is live, so enlarging is instant.
+    var under: LivePlayer? = nil
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             StreamView(player: player)
             if !player.live {
-                VStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(player.status).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 12)
+                if let under, under !== player {
+                    StreamView(player: under)
+                } else {
+                    VStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(player.status).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 12)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             HStack(spacing: 6) {
                 Text(cam.name).font(.system(size: large ? 14 : 11, weight: .semibold)).lineLimit(1)
@@ -273,6 +279,10 @@ struct EnlargedView: View {
     @AppStorage("sound") private var sound = false
     /// Set when the camera could not deliver its full-quality picture and the lighter one is shown instead.
     @State private var lighter = false
+    /// Looking back through the recorder: true while recorded footage (not the live picture) is on screen.
+    @State private var recorded = false
+    @State private var showLookBack = false
+    @State private var lookWhen = Date().addingTimeInterval(-300)
 
     var body: some View {
         VStack(spacing: 8) {
@@ -292,9 +302,24 @@ struct EnlargedView: View {
                 Text([cam.maker, cam.model].compactMap { $0 }.joined(separator: " ") + " · " + cam.ip).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.horizontal, 12).padding(.top, 10)
-            TileView(cam: cam, player: player, large: true)
+            TileView(cam: cam, player: player, large: true, under: lib.player(cam))
                 .padding(.horizontal, 10)
                 .onTapGesture(count: 2) { close() }
+            if lib.canLookBack(cam) {
+                HStack(spacing: 10) {
+                    if recorded {
+                        Button { playLive() } label: { Label("Live", systemImage: "dot.radiowaves.left.and.right") }.buttonStyle(.borderedProminent)
+                        Text("Playing from " + lookWhen.formatted(date: .abbreviated, time: .shortened)).font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+                        DatePicker("", selection: $lookWhen, in: ...Date()).labelsHidden().datePickerStyle(.field)
+                        Button("Play recording") { playRecorded() }
+                        ForEach([("-1m", -60.0), ("-15m", -900.0), ("-1h", -3600.0), ("-1d", -86400.0)], id: \.0) { label, dt in
+                            Button(label) { lookWhen = Date().addingTimeInterval(dt); playRecorded() }.buttonStyle(.bordered)
+                        }
+                    }
+                }.padding(.vertical, 6)
+            }
             if cam.ptzProfile != nil, cam.ptzService != nil {
                 if pb.live { PTZPad(cam: cam) }
                 else { Text("Press Live to turn and zoom this camera.").font(.callout).foregroundStyle(.secondary).padding(.vertical, 6) }
@@ -310,7 +335,7 @@ struct EnlargedView: View {
             else { player.status = "This camera's login is missing from the Keychain. Remove it and add it again." }
             // A camera on a slow link may never get a complete full-quality picture through: after a fair wait, show its lighter one.
             DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak player] in
-                guard let player, pb.live, player.drawn == 0, let (url, c) = lib.stream(cam, main: false), url != lib.stream(cam, main: true)?.0 else { return }
+                guard let player, !recorded, pb.live, player.drawn == 0, let (url, c) = lib.stream(cam, main: false), url != lib.stream(cam, main: true)?.0 else { return }
                 lighter = true
                 player.play(url, c)
             }
@@ -318,6 +343,16 @@ struct EnlargedView: View {
         .onChange(of: sound) { _, on in player.soundOn = on }
         .onChange(of: pb.rate) { _, r in player.replaySound = r == 1 }
         .onDisappear { player.stop(); Players.enlarged = nil }
+    }
+
+    private func playRecorded() {
+        guard let (url, c) = lib.lookBack(cam, from: lookWhen) else { return }
+        recorded = true; lighter = false
+        player.play(url, c)
+    }
+    private func playLive() {
+        recorded = false
+        if let (url, c) = lib.stream(cam, main: true) { player.play(url, c) }
     }
 }
 
@@ -602,6 +637,25 @@ enum DevTest {
                 }
             }
         } }
+        // `--dev-lookback`: plays ~2 minutes ago from the first camera that has a recorder, and reports whether footage decoded
+        if args.contains("--dev-lookback") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                let want = arg("--dev-lookback-host")
+                guard let cam = lib.cameras.first(where: { lib.canLookBack($0) && (want == nil || $0.nvrHost == want) }),
+                      let (url, c) = lib.lookBack(cam, from: Date().addingTimeInterval(-120)) else { print("dev: no look-back camera"); fflush(stdout); exit(2) }
+                let pl = LivePlayer()
+                print("dev: look-back \(cam.name) via \(url.host ?? "?") path \(url.path)"); fflush(stdout)
+                pl.play(url, c)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 14) { print("dev: look-back drawn=\(pl.drawn) live=\(pl.live) status=\(pl.status)"); fflush(stdout); exit(0) }
+            }
+        }
+        // `--dev-nvr-logins <file>`: stores recorder logins in the Keychain, from a JSON file {"host":{"user":..,"pass":..}}, for look-back
+        if let path = arg("--dev-nvr-logins"), let d = try? Data(contentsOf: URL(fileURLWithPath: path)),
+           let m = try? JSONDecoder().decode([String: [String: String]].self, from: d) {
+            var n = 0
+            for (host, cr) in m { if lib.saveNVRLogin(host: host, user: cr["user"] ?? "", password: cr["pass"] ?? "") { n += 1 } }
+            print("dev: stored \(n) recorder logins"); fflush(stdout)
+        }
         // `--dev-remove-ip a.b.c.d`: removes every picture of one device
         if let ip = arg("--dev-remove-ip") { for c in lib.cameras where c.ip == ip { lib.remove(c) }; print("dev: removed \(ip)"); fflush(stdout) }
         // `--dev-move real fake`: pretends a camera's address was `fake` all along, to test finding it again at `real` by its hardware address
