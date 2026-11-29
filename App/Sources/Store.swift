@@ -195,6 +195,7 @@ final class Library: ObservableObject {
     }
 
     func remove(_ cam: SavedCamera) {
+        Detection.shared.forget(camera: cam.id.uuidString)
         cameras.removeAll { $0.id == cam.id }
         if !cameras.contains(where: { $0.ip == cam.ip }) { Keychain.delete(cam.ip); secrets[cam.ip] = nil }
         save()

@@ -17,6 +17,12 @@ Expect rough edges and please report what does not work.
 - **Recording and look-back.** Records what the camera sends, keeps the number of days you choose, and never
   fills the disk to the last byte. A timeline lets you go back to any moment.
 - **Pan, tilt and zoom** for cameras that support it, with their saved positions.
+- **Sound** from cameras that send it (G.711 and AAC), live and in the recording.
+- **Movement marked for you.** Each camera is checked about once a second; the moments something moved show on
+  the timeline and in an Events list with a picture, so you do not have to search the recording.
+- **People and animals recognised** (optional). The Mac app uses macOS's own recognition for people, cats and
+  dogs. The Linux server can ask an object-detection service you run yourself (any that answers the DeepStack
+  request, such as CodeProject.AI Server, on a machine with a graphics card if you want speed).
 - **Health warnings** when a camera drops out or sends video that will not play smoothly.
 
 ## Two ways to run it
@@ -35,6 +41,8 @@ Download `camdwell-<version>-linux-x86_64.tar.gz` from the releases page, then:
     cd camdwell-*-linux-x86_64
     sudo sh install.sh
 
+The installer also installs FFmpeg, which Camdwell uses to notice movement (everything else works without it).
+
 Open `http://<that machine>:8719` in a browser and choose a password. Camdwell runs as its own service
 account (`camdwell`), keeps its files in `/var/lib/camdwell`, and starts at boot.
 
@@ -46,7 +54,7 @@ and choose the folder under Settings in the web page.
 
 ### Proxmox
 
-Run this in the Proxmox VE host's shell. It creates a small Debian 13 container (2 cores, 1 GB memory, 8 GB
+Run this in the Proxmox VE host's shell. It creates a small Debian 13 container (2 cores, 2 GB memory, 8 GB
 disk) with Camdwell running in it, and prints the address to open:
 
     bash -c "$(curl -fsSL https://raw.githubusercontent.com/camdwell/camdwell/main/proxmox/ct/camdwell.sh)"
@@ -65,7 +73,8 @@ it runs, macOS asks to let it find devices on your local network: choose Allow.
     swift test
     cd App && xcodegen generate       # the Mac app; then build the Camdwell scheme in Xcode
 
-Everything is written in Swift with no third-party code: `Sources/CamKit` is the shared engine (discovery,
+Everything is written in Swift with no third-party code in it (on Linux, movement detection runs FFmpeg as a
+separate program when it is installed): `Sources/CamKit` is the shared engine (discovery,
 ONVIF, RTSP, recording), `Sources/camdwell` the Linux server and its web page, `App/` the Mac app.
 
 ## Privacy

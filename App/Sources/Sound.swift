@@ -1,0 +1,101 @@
+import AVFoundation
+import CamKit
+
+/// Plays a camera's sound through the Mac's speakers. G.711 is decoded here; AAC is handed to the system's decoder.
+/// Used by the enlarged view only, and only while the user has the speaker switched on.
+final class SoundPlayer {
+    private let q = DispatchQueue(label: "sound", qos: .userInitiated)
+    private var engine: AVAudioEngine?
+    private var node: AVAudioPlayerNode?
+    private var format: AudioFormat?
+    private var pcm: AVAudioFormat?
+    private var converter: AVAudioConverter?
+    private var aac: AVAudioFormat?
+    private var pending = 0                    // sample frames handed to the speakers and not yet played
+    private let lock = NSLock()
+
+    /// One packet of sound as the camera sent it.
+    func feed(_ f: AudioFormat, _ d: Data) {
+        q.async { [self] in
+            if f != format || engine == nil { guard start(f) else { return } }
+            guard let node, let pcm else { return }
+            lock.lock(); let waiting = pending; lock.unlock()
+            // sound that has fallen more than a second behind is dropped rather than played late
+            if waiting > f.rate { return }
+            guard let buf = f.kind == .aac ? decodeAAC(d) : decodeG711(f, d, pcm), buf.frameLength > 0 else { return }
+            let n = Int(buf.frameLength)
+            lock.lock(); pending += n; lock.unlock()
+            node.scheduleBuffer(buf) { [weak self] in
+                guard let self else { return }
+                self.lock.lock(); self.pending = max(0, self.pending - n); self.lock.unlock()
+            }
+            if !node.isPlaying { node.play() }
+        }
+    }
+
+    /// Silence at once (a seek, the speaker switched off, the view closed).
+    func stop() {
+        q.async { [self] in
+            node?.stop(); engine?.stop()
+            node = nil; engine = nil; format = nil; converter = nil
+            lock.lock(); pending = 0; lock.unlock()
+        }
+    }
+
+    /// Drops whatever is queued but keeps the speakers ready.
+    func flush() {
+        q.async { [self] in
+            node?.stop()
+            lock.lock(); pending = 0; lock.unlock()
+        }
+    }
+
+    private func start(_ f: AudioFormat) -> Bool {
+        node?.stop(); engine?.stop()
+        guard let out = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(f.rate), channels: AVAudioChannelCount(max(1, min(f.channels, 2))), interleaved: false) else { return false }
+        let e = AVAudioEngine(), n = AVAudioPlayerNode()
+        e.attach(n)
+        e.connect(n, to: e.mainMixerNode, format: out)
+        do { try e.start() } catch { return false }
+        engine = e; node = n; format = f; pcm = out; converter = nil; aac = nil
+        lock.lock(); pending = 0; lock.unlock()
+        if f.kind == .aac {
+            var asbd = AudioStreamBasicDescription(mSampleRate: Double(f.rate), mFormatID: kAudioFormatMPEG4AAC, mFormatFlags: 0, mBytesPerPacket: 0, mFramesPerPacket: 1024,
+                                                   mBytesPerFrame: 0, mChannelsPerFrame: UInt32(max(1, min(f.channels, 2))), mBitsPerChannel: 0, mReserved: 0)
+            guard let a = AVAudioFormat(streamDescription: &asbd), let c = AVAudioConverter(from: a, to: out) else { return false }
+            aac = a; converter = c
+        }
+        return true
+    }
+
+    private func decodeG711(_ f: AudioFormat, _ d: Data, _ out: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let samples = G711.pcm(d, alaw: f.kind == .pcma)
+        let n = samples.count / 2
+        guard n > 0, let buf = AVAudioPCMBuffer(pcmFormat: out, frameCapacity: AVAudioFrameCount(n)), let ch = buf.floatChannelData else { return nil }
+        buf.frameLength = AVAudioFrameCount(n)
+        samples.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
+            for i in 0..<n {
+                let v = Float(Int16(bitPattern: UInt16(p[i * 2]) | UInt16(p[i * 2 + 1]) << 8)) / 32768
+                for c in 0..<Int(out.channelCount) { ch[c][i] = v }
+            }
+        }
+        return buf
+    }
+
+    private func decodeAAC(_ d: Data) -> AVAudioPCMBuffer? {
+        guard let converter, let aac, let pcm, !d.isEmpty else { return nil }
+        let inBuf = AVAudioCompressedBuffer(format: aac, packetCapacity: 1, maximumPacketSize: d.count)
+        d.copyBytes(to: inBuf.data.assumingMemoryBound(to: UInt8.self), count: d.count)
+        inBuf.byteLength = UInt32(d.count); inBuf.packetCount = 1
+        inBuf.packetDescriptions?.pointee = AudioStreamPacketDescription(mStartOffset: 0, mVariableFramesInPacket: 0, mDataByteSize: UInt32(d.count))
+        guard let out = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: 2048) else { return nil }
+        var given = false
+        var err: NSError?
+        let status = converter.convert(to: out, error: &err) { _, outStatus in
+            if given { outStatus.pointee = .noDataNow; return nil }
+            given = true; outStatus.pointee = .haveData
+            return inBuf
+        }
+        return status == .error ? nil : out
+    }
+}

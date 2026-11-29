@@ -22,6 +22,15 @@ final class LivePlayer: ObservableObject {
         return keyNals.isEmpty || keySets.isEmpty ? nil : (keyCodec, keySets, keyNals)
     }
     let layer = AVSampleBufferDisplayLayer()
+    /// True once the camera has sent sound in a form that can be played.
+    @Published var hasSound = false
+    /// Switched on by the enlarged view's speaker button (main thread); read on the player's queue.
+    var soundOn = false { didSet { if !soundOn { sound.stop() } } }
+    /// Recorded sound is only played at normal speed.
+    var replaySound = true
+    private let sound = SoundPlayer()
+    private var audioFormat: AudioFormat?
+    private var rSound: Recording.SoundReader?
 
     private let q = DispatchQueue(label: "player", qos: .userInteractive)
     private var client: RTSPClient?
@@ -70,6 +79,7 @@ final class LivePlayer: ObservableObject {
         q.async {
             self.gen += 1
             self.client?.stop(); self.client = nil; self.url = nil
+            self.sound.stop(); self.rSound = nil
             DispatchQueue.main.async { self.live = false }
         }
     }
@@ -100,10 +110,21 @@ final class LivePlayer: ObservableObject {
             if let id = self.recordAs { Recorder.shared.params(id, codec, sets) }
             self.lock.lock(); self.keyCodec = codec; self.keySets = sets; self.keyNals = []; self.lock.unlock()
         }
+        c.onAudioFormat = { [weak self] f in
+            guard let self, g == self.gen else { return }
+            self.audioFormat = f
+            DispatchQueue.main.async { if !self.hasSound { self.hasSound = true } }
+        }
+        c.onAudio = { [weak self] d, _ in
+            guard let self, g == self.gen, let f = self.audioFormat else { return }
+            if let id = self.recordAs { Recorder.shared.appendAudio(id, f, d) }
+            if self.soundOn, !self.replaying { self.sound.feed(f, d) }
+        }
         c.onAU = { [weak self] nals, key in
             guard let self, g == self.gen, let fmt = self.format else { return }
             if let id = self.recordAs { Recorder.shared.append(id, nals, key: key) }
-            if key { self.lock.lock(); self.keyNals = nals; self.lock.unlock() }
+            if key { self.lock.lock(); self.keyNals = nals; let sets = self.keySets, codec = self.keyCodec; self.lock.unlock()
+                if let id = self.recordAs { Detection.shared.keyframe(id, codec: codec, sets: sets, nals: nals) } }
             if key {
                 // a camera that sends a full picture only every ten seconds takes that long to start and to recover
                 let now = CACurrentMediaTime()
@@ -180,6 +201,8 @@ final class LivePlayer: ObservableObject {
             self.lock.lock(); let cur = self.seekGen; self.lock.unlock()
             guard cur == g, let id = self.replayAs ?? self.recordAs else { return }
             if !self.replaying { self.replaying = true; self.layer.sampleBufferRenderer.flush() }
+            self.sound.flush()
+            self.rSound = exact ? Recorder.shared.soundReader(id, from: t) : nil
             guard let k = Recorder.shared.keyframe(id, atOrBefore: t), t - k.t <= LivePlayer.gap else {
                 self.blank(); self.rCur = nil          // nothing was recorded around then
                 return
@@ -206,6 +229,10 @@ final class LivePlayer: ObservableObject {
             var n = 0
             while n < 60, let c = self.rCur, let x = Recorder.shared.next(id, after: c), x.t <= t { self.feedRecorded(x, id); self.rCur = x; n += 1 }
             if t - self.rLastT > LivePlayer.gap { self.blank(); self.rCur = nil }
+            if self.soundOn, self.replaySound {
+                if self.rSound == nil { self.rSound = Recorder.shared.soundReader(id, from: t) }
+                for s in self.rSound?.next(until: t + 0.25) ?? [] { self.sound.feed(s.format, s.data) }
+            } else if self.rSound != nil { self.rSound = nil; self.sound.flush() }
         }
     }
 
@@ -217,6 +244,7 @@ final class LivePlayer: ObservableObject {
             self.replaying = false
             self.rCur = nil; self.rPV = -1; self.rFormat = nil
             try? self.rFH?.close(); self.rFH = nil; self.rChunk = -1
+            self.rSound = nil; self.sound.flush()
             self.layer.sampleBufferRenderer.flush()
             self.waitKey = true
         }

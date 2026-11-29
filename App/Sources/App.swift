@@ -13,7 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     override init() {
         // Before anything reads a setting. (NSTreatUnknownArgumentsAsOpen: without it AppKit takes a stray launch argument for a file to open.)
-        UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO", "NSQuitAlwaysKeepsWindows": false, "record": true, "recDays": 3.0, "keepAwake": true])
+        UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO", "NSQuitAlwaysKeepsWindows": false, "record": true, "recDays": 3.0, "keepAwake": true,
+                                                  "detect": true, "recognise": true, "sensitivity": "medium", "sound": false])
         lib = Library()
         remote = RemoteAccess()
         super.init()
@@ -103,6 +104,7 @@ struct WallView: View {
     @State private var enlarged: SavedCamera?
     @State private var renaming: SavedCamera?
     @State private var newName = ""
+    @State private var showEvents = false
 
     var body: some View {
         ZStack {
@@ -141,8 +143,19 @@ struct WallView: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                Button { showEvents = true } label: { Label("Events", systemImage: "figure.walk.motion").labelStyle(.titleAndIcon) }
+                    .keyboardShortcut("e", modifiers: .command).help("What your cameras saw (⌘E)")
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button { addCameras() } label: { Label("Add Cameras", systemImage: "plus").labelStyle(.titleAndIcon) }.help("Look for more cameras on your network")
             }
+        }
+        .sheet(isPresented: $showEvents) {
+            EventsView(open: { cam, e in
+                showEvents = false
+                enlarged = cam
+                pb.scrub(to: e.start - 3, final: true); pb.playing = true
+            }, close: { showEvents = false }).environmentObject(lib)
         }
         .navigationTitle(title)
         .onAppear {
@@ -237,12 +250,18 @@ struct EnlargedView: View {
     let cam: SavedCamera
     var close: () -> Void
     @StateObject private var player = LivePlayer()
+    @AppStorage("sound") private var sound = false
 
     var body: some View {
         VStack(spacing: 8) {
             HStack {
                 Button { close() } label: { Label("All Cameras", systemImage: "chevron.left") }
                     .keyboardShortcut(.cancelAction).help("Back to all cameras (esc)")
+                if player.hasSound {
+                    Toggle(isOn: $sound) { Label(sound ? "Sound On" : "Sound Off", systemImage: sound ? "speaker.wave.2.fill" : "speaker.slash.fill") }
+                        .toggleStyle(.button).keyboardShortcut("m", modifiers: [])
+                        .help(pb.live || pb.rate == 1 ? "Hear this camera (M)" : "Sound plays at normal speed only")
+                }
                 Spacer()
                 Text([cam.maker, cam.model].compactMap { $0 }.joined(separator: " ") + " · " + cam.ip).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -259,10 +278,13 @@ struct EnlargedView: View {
         .foregroundStyle(.white)
         .onAppear {
             player.replayAs = cam.id.uuidString
+            player.soundOn = sound; player.replaySound = pb.rate == 1
             Players.enlarged = { [weak player] in player }
             if let (url, c) = lib.stream(cam, main: true) { player.play(url, c); pb.join(player) }
             else { player.status = "This camera's login is missing from the Keychain. Remove it and add it again." }
         }
+        .onChange(of: sound) { _, on in player.soundOn = on }
+        .onChange(of: pb.rate) { _, r in player.replaySound = r == 1 }
         .onDisappear { player.stop(); Players.enlarged = nil }
     }
 }
@@ -351,7 +373,7 @@ struct RecordingSettings: View {
         .formStyle(.grouped)
         .frame(width: 520)
         .confirmationDialog("Delete everything Camdwell has recorded?", isPresented: $confirm) {
-            Button("Delete the Recording", role: .destructive) { rec.wipe(); refresh() }
+            Button("Delete the Recording", role: .destructive) { rec.wipe(); Detection.shared.wipe(); refresh() }
         } message: { Text("This cannot be undone. Live pictures are not affected.") }
         .onAppear { refresh() }
         .onReceive(tick) { _ in refresh() }
@@ -389,6 +411,7 @@ struct SettingsView: View {
         TabView {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
             RecordingSettings().tabItem { Label("Recording", systemImage: "record.circle") }
+            DetectionSettings().tabItem { Label("Detection", systemImage: "figure.walk.motion") }
             RemoteSettings(remote: remote).tabItem { Label("Remote Access", systemImage: "globe") }
         }
         .frame(width: 540, height: 640)          // one size for every tab, tall enough that nothing is cut off
@@ -481,6 +504,22 @@ enum DevTest {
                 }
             }
         }
+        // `--dev-add-urls rtsp://a,rtsp://b`: adds streams by address (no login), as one device with several pictures
+        if let list = arg("--dev-add-urls") {
+            let urls = list.split(separator: ",").map(String.init)
+            if let host = URL(string: urls.first ?? "")?.host {
+                let channels: [[String: Any]] = urls.enumerated().map { i, u in
+                    let st: [String: Any] = ["name": "s\(i)", "codec": "H264", "width": 1280, "height": 720, "url": u, "source": "\(i)"]
+                    return ["source": "\(i)", "main": st, "sub": st, "all": [st]]
+                }
+                let o: [String: Any] = ["channels": channels, "via": "test"]
+                if let d = try? JSONSerialization.data(withJSONObject: o), let det = try? JSONDecoder().decode(CameraDetails.self, from: d) {
+                    lib.add(FoundDevice(ip: host, rtspPort: 8554), det, Credentials(user: "", password: "", allowPlain: true))
+                    print("dev: added \(urls.count) streams"); fflush(stdout)
+                    closeSetup()
+                }
+            }
+        }
         if let path = arg("--dev-report") {
             let after = Double(arg("--dev-after") ?? "30") ?? 30
             // after `after` seconds live: look back 20 s for 5 s, return to live for 8 s, then say how each tile did
@@ -496,10 +535,13 @@ enum DevTest {
                         for c in lib.cameras {
                             let p = Players.all[c.id]?()
                             rows.append(["name": c.name, "ip": c.ip, "picture": c.picture, "live": p?.live ?? false, "frames": p?.frames ?? 0,
-                                         "framesBeforeLookBack": before[c.id] ?? 0, "recordedFramesShown": replayed[c.id] ?? 0, "status": p?.status ?? "no tile"])
+                                         "framesBeforeLookBack": before[c.id] ?? 0, "recordedFramesShown": replayed[c.id] ?? 0, "status": p?.status ?? "no tile",
+                                         "hasSound": p?.hasSound ?? false,
+                                         "events": Detection.shared.events.list(from: 0, to: .greatestFiniteMagnitude, camera: c.id.uuidString).map { ["start": $0.start, "seconds": $0.end - $0.start, "labels": $0.labels, "picture": $0.hasPicture] as [String: Any] }])
                         }
                         let pl = Recorder.shared.place
                         let out: [String: Any] = ["cameras": rows, "recordingBytes": Recorder.shared.bytesOnDisk, "lookBackEndedEarly": wasLive,
+                                                  "soundFiles": ((try? FileManager.default.subpathsOfDirectory(atPath: pl.path)) ?? []).filter { $0.hasSuffix(".aud") }.count,
                                                   "recAvailable": Recorder.shared.available, "recNotice": Recorder.shared.notice, "recPath": pl.path,
                                                   "recVolume": pl.volume, "recFreeGB": Double(pl.freeBytes) / 1e9, "perDayGB": Double(Recorder.shared.bytesPerDay() ?? -1) / 1e9]
                         func finish(_ out: [String: Any]) {

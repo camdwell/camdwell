@@ -66,4 +66,6 @@ final class Recorder: ObservableObject {
     func url(_ id: String, _ chunk: Int32) -> URL { core.url(id, chunk) }
     func start() -> Double { core.start() }
     func wipe() { core.wipe() }
+    func appendAudio(_ id: String, _ f: AudioFormat, _ d: Data) { core.appendAudio(id, f, d) }
+    func soundReader(_ id: String, from t: Double) -> Recording.SoundReader { core.soundReader(id, from: t) }
 }

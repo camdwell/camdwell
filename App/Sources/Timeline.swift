@@ -86,6 +86,7 @@ struct TimelineBar: View {
                 let w = g.size.width
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.14)).frame(height: 6)
+                    EventMarks(start: start, span: span).frame(height: 4).offset(y: -9)
                     let x = pb.live ? w : w * CGFloat((pb.cursor - start) / span)
                     Capsule().fill(.tint.opacity(0.5)).frame(width: max(min(x, w), 0), height: 6)
                     Capsule().fill(pb.live ? Color.green : Color.white).frame(width: 4, height: 22).offset(x: min(max(x - 2, 0), w - 4))
