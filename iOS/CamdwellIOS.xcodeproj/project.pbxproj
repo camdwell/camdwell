@@ -1,0 +1,392 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		08DDD653D9CFF2BABDE367B3 /* Enlarged.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7166D8537AB09637852A1B3 /* Enlarged.swift */; };
+		0BA95F9367692A0F5C8F3564 /* Screens.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD1CED690627E1675E3E5205 /* Screens.swift */; };
+		42676AD41ECFF2B7979F7EC3 /* PhonePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8F09C556E91BB0E5B93CE1E /* PhonePlayer.swift */; };
+		4B12A7E1BD912741C67E2143 /* SetupModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC34E3A6F995BBE559F261A7 /* SetupModel.swift */; };
+		5EE040E319FF7838ECCC7754 /* CamdwellApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C412FAFED73523FC51384B25 /* CamdwellApp.swift */; };
+		84628F0C77F164E8498B500A /* DevTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2BCFC91C4E2FD64E2EE6068 /* DevTest.swift */; };
+		881930C897A2E26678FFB608 /* Sound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F20D7C1B4F296B93C2ECD1A /* Sound.swift */; };
+		9437CFF2F00F974D9A057F4E /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 301251F728BBE6A2BCFE7561 /* Store.swift */; };
+		9591AACE412EFF2516D44A5E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 446D7024B983A883065E1C1C /* Assets.xcassets */; };
+		B7EC94675F986817BD64DA43 /* PTZ.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB5E046C1A5691B5086DC45D /* PTZ.swift */; };
+		E91B655E62CC1187E36F0355 /* CamKit in Frameworks */ = {isa = PBXBuildFile; productRef = C2FCAEF30FF43FD5DE714DEE /* CamKit */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		1F20D7C1B4F296B93C2ECD1A /* Sound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Sound.swift; path = ../App/Sources/Sound.swift; sourceTree = "<group>"; };
+		301251F728BBE6A2BCFE7561 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Store.swift; path = ../App/Sources/Store.swift; sourceTree = "<group>"; };
+		446D7024B983A883065E1C1C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		6FA61909BFAC3104B89D1295 /* Camdwell.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Camdwell.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B7166D8537AB09637852A1B3 /* Enlarged.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Enlarged.swift; sourceTree = "<group>"; };
+		B8F09C556E91BB0E5B93CE1E /* PhonePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePlayer.swift; sourceTree = "<group>"; };
+		C412FAFED73523FC51384B25 /* CamdwellApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CamdwellApp.swift; sourceTree = "<group>"; };
+		D55C20072438A5FAB7D246D8 /* claude-camdwell */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "claude-camdwell"; path = ..; sourceTree = SOURCE_ROOT; };
+		DB5E046C1A5691B5086DC45D /* PTZ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PTZ.swift; path = ../App/Sources/PTZ.swift; sourceTree = "<group>"; };
+		E2BCFC91C4E2FD64E2EE6068 /* DevTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevTest.swift; sourceTree = "<group>"; };
+		EC34E3A6F995BBE559F261A7 /* SetupModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SetupModel.swift; path = ../App/Sources/SetupModel.swift; sourceTree = "<group>"; };
+		FD1CED690627E1675E3E5205 /* Screens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Screens.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		D6E9A65A3B58B2E89BC78B35 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E91B655E62CC1187E36F0355 /* CamKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A049D5D004CE2E4C188523FE /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				C412FAFED73523FC51384B25 /* CamdwellApp.swift */,
+				E2BCFC91C4E2FD64E2EE6068 /* DevTest.swift */,
+				B7166D8537AB09637852A1B3 /* Enlarged.swift */,
+				B8F09C556E91BB0E5B93CE1E /* PhonePlayer.swift */,
+				FD1CED690627E1675E3E5205 /* Screens.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		A649BFA326103EC81E559DBC /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				D55C20072438A5FAB7D246D8 /* claude-camdwell */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		C9F783000679E0D9C1022C82 = {
+			isa = PBXGroup;
+			children = (
+				446D7024B983A883065E1C1C /* Assets.xcassets */,
+				A649BFA326103EC81E559DBC /* Packages */,
+				E7627B088DA6D99892A0DFED /* Shared */,
+				A049D5D004CE2E4C188523FE /* Sources */,
+				DB8A1F4B290BAECCDCB872BE /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		DB8A1F4B290BAECCDCB872BE /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				6FA61909BFAC3104B89D1295 /* Camdwell.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		E7627B088DA6D99892A0DFED /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				DB5E046C1A5691B5086DC45D /* PTZ.swift */,
+				EC34E3A6F995BBE559F261A7 /* SetupModel.swift */,
+				1F20D7C1B4F296B93C2ECD1A /* Sound.swift */,
+				301251F728BBE6A2BCFE7561 /* Store.swift */,
+			);
+			name = Shared;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		5998013C6158B15CDF3BF94F /* Camdwell */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7839228F0E3076BF5908B00D /* Build configuration list for PBXNativeTarget "Camdwell" */;
+			buildPhases = (
+				6A7695F60CC9DB62F3CA42C8 /* Sources */,
+				1BAC6F4270BC8E832D97D4BE /* Resources */,
+				D6E9A65A3B58B2E89BC78B35 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Camdwell;
+			packageProductDependencies = (
+				C2FCAEF30FF43FD5DE714DEE /* CamKit */,
+			);
+			productName = Camdwell;
+			productReference = 6FA61909BFAC3104B89D1295 /* Camdwell.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		785465E3A94B37D6A571E561 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					5998013C6158B15CDF3BF94F = {
+						DevelopmentTeam = 264RG4C7C6;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 7C65D0285F33FA783F70D108 /* Build configuration list for PBXProject "CamdwellIOS" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = C9F783000679E0D9C1022C82;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				E31B87AA28B4AC52DF017EF9 /* XCLocalSwiftPackageReference ".." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = DB8A1F4B290BAECCDCB872BE /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				5998013C6158B15CDF3BF94F /* Camdwell */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		1BAC6F4270BC8E832D97D4BE /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9591AACE412EFF2516D44A5E /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		6A7695F60CC9DB62F3CA42C8 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5EE040E319FF7838ECCC7754 /* CamdwellApp.swift in Sources */,
+				84628F0C77F164E8498B500A /* DevTest.swift in Sources */,
+				08DDD653D9CFF2BABDE367B3 /* Enlarged.swift in Sources */,
+				B7EC94675F986817BD64DA43 /* PTZ.swift in Sources */,
+				42676AD41ECFF2B7979F7EC3 /* PhonePlayer.swift in Sources */,
+				0BA95F9367692A0F5C8F3564 /* Screens.swift in Sources */,
+				4B12A7E1BD912741C67E2143 /* SetupModel.swift in Sources */,
+				881930C897A2E26678FFB608 /* Sound.swift in Sources */,
+				9437CFF2F00F974D9A057F4E /* Store.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		0D0B65D4C2F592F0530B68B1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		2B53ECA776D221406395C7A5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 264RG4C7C6;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stephentemkin.camdwell;
+				PRODUCT_NAME = Camdwell;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEVTOOLS;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		5D6D4D1A397478A99DC40BE2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 264RG4C7C6;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stephentemkin.camdwell;
+				PRODUCT_NAME = Camdwell;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEVTOOLS;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		E13D25A9A62E15CA6EE5C6F9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		7839228F0E3076BF5908B00D /* Build configuration list for PBXNativeTarget "Camdwell" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5D6D4D1A397478A99DC40BE2 /* Debug */,
+				2B53ECA776D221406395C7A5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7C65D0285F33FA783F70D108 /* Build configuration list for PBXProject "CamdwellIOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E13D25A9A62E15CA6EE5C6F9 /* Debug */,
+				0D0B65D4C2F592F0530B68B1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		E31B87AA28B4AC52DF017EF9 /* XCLocalSwiftPackageReference ".." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		C2FCAEF30FF43FD5DE714DEE /* CamKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CamKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 785465E3A94B37D6A571E561 /* Project object */;
+}

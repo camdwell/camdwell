@@ -1,0 +1,122 @@
+#if DEVTOOLS
+import SwiftUI
+import CamKit
+
+/// Unattended runs used while developing, driven by launch arguments (the Simulator cannot be tapped from a script).
+enum DevTest {
+    static let lookBackNote = Notification.Name("devLookBack")
+    static let args = ProcessInfo.processInfo.arguments
+    private static var started = false
+
+    static func arg(_ n: String) -> String? { args.firstIndex(of: n).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
+
+    static func say(_ s: String) {
+        print("dev: " + s); fflush(stdout)
+        if let p = arg("--dev-log"), let d = ("dev: " + s + "\n").data(using: .utf8) {
+            if let h = FileHandle(forWritingAtPath: p) { h.seekToEndOfFile(); h.write(d); try? h.close() } else { try? d.write(to: URL(fileURLWithPath: p)) }
+        }
+    }
+
+    static func start(lib: Library, setup: SetupModel, panel: @escaping (Panel?) -> Void, enlarge: @escaping (SavedCamera?) -> Void) {
+        guard !started else { return }
+        started = true
+        if args.contains("--dev-reset") { lib.removeAll(); UserDefaults.standard.removeObject(forKey: "wall") }
+        if args.contains("--dev-sound") { SoundPlayer.silent = true; UserDefaults.standard.set(true, forKey: "sound") }
+        // `--dev-import <file>`: brings in a camera list, as Settings does
+        if let p = arg("--dev-import") {
+            if let d = try? Data(contentsOf: URL(fileURLWithPath: p)) { say("import: " + SettingsScreen.importNote(lib.importList(d))) } else { say("import: could not read \(p)") }
+        }
+        // `--dev-nvr-logins <file>`: stores recorder logins from a JSON file {"host":{"user":..,"pass":..}}
+        if let p = arg("--dev-nvr-logins"), let d = try? Data(contentsOf: URL(fileURLWithPath: p)), let m = try? JSONDecoder().decode([String: [String: String]].self, from: d) {
+            var n = 0
+            for (host, cr) in m { if lib.saveNVRLogin(host: host, user: cr["user"] ?? "", password: cr["pass"] ?? "") { n += 1 } }
+            say("stored \(n) recorder logins")
+        }
+        if let w = arg("--dev-wall") { lib.show(wall: w) }
+        say("walls \(lib.walls) · showing \(lib.wall) with \(lib.visible.count) of \(lib.cameras.count) cameras · recorders \(lib.recorders.map { $0.host + ($0.saved ? "+" : "-") })")
+        if let p = arg("--dev-panel").flatMap({ Panel(rawValue: $0) }) { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { panel(p) } }
+        if let i = arg("--dev-enlarge").flatMap({ Int($0) }) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7) { if i < lib.visible.count { enlarge(lib.visible[i]) } else { say("no camera \(i) on this wall") } }
+        }
+        // `--dev-lookback-ui <seconds ago>` presses the enlarged view's look-back controls 13 s after launch (0 = Live);
+        // `--dev-skip <seconds>` then presses a skip button 14 s later.
+        if let ago = arg("--dev-lookback-ui").flatMap({ Double($0) }) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 13) { NotificationCenter.default.post(name: lookBackNote, object: ago) }
+        }
+        if let s = arg("--dev-skip").flatMap({ Double($0) }) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 27) { NotificationCenter.default.post(name: lookBackNote, object: s - 100_000) }
+        }
+        // `--dev-then-wall <name>`: switches to that wall 16 s after launch. `--dev-landscape <seconds>`: turns the screen on its side then.
+        if let w = arg("--dev-then-wall") { DispatchQueue.main.asyncAfter(deadline: .now() + 16) { lib.show(wall: w); say("now showing \(lib.wall) with \(lib.visible.count)") } }
+        if let t = arg("--dev-landscape").flatMap({ Double($0) }) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) {
+                let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+                scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { e in say("landscape refused: \(e)") }
+            }
+        }
+        // `--dev-ops`: renames, moves, adds a stream and removes it again, through the same calls the menus make, and says what happened
+        if args.contains("--dev-ops") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                guard let c = lib.visible.first else { say("ops: no camera"); return }
+                let was = c.name, home = lib.group(of: c), n = lib.cameras.count
+                lib.rename(c, "Renamed Test"); let r1 = lib.cameras.first { $0.id == c.id }?.name == "Renamed Test"
+                lib.rename(lib.cameras.first { $0.id == c.id }!, was)
+                lib.move(c, toWall: "Test Wall"); let m1 = lib.walls.contains("Test Wall") && lib.group(of: lib.cameras.first { $0.id == c.id }!) == "Test Wall"
+                lib.move(lib.cameras.first { $0.id == c.id }!, toWall: home); let m2 = !lib.walls.contains("Test Wall")
+                lib.addStream(name: "Stream Test", main: "rtsp://192.168.1.26:8554/till_1", sub: "rtsp://192.168.1.26:8554/till_1_sub", wall: "Streams")
+                let a1 = lib.walls.contains("Streams") && lib.cameras.count == n + 1
+                lib.show(wall: "Streams")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 9) {
+                    let live = lib.visible.first.flatMap { Players.wall[$0.id] }?.live ?? false
+                    if let s = lib.visible.first { lib.remove(s) }
+                    say("ops: rename \(r1) · move \(m1) · move back \(m2) · add stream \(a1) · stream live \(live) · removed \(lib.cameras.count == n) · wall after \(lib.wall)")
+                }
+            }
+        }
+        // `--dev-report <seconds>`: after that long, says how every tile on screen is doing
+        if let after = arg("--dev-report").flatMap({ Double($0) }) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+                let on = lib.visible.compactMap { c in Players.wall[c.id].map { (c.name, $0) } }
+                say("tiles connected \(on.count) of \(lib.visible.count) on the wall · live \(on.filter { $0.1.live }.count) · not connected \(lib.offline)")
+                for (n, p) in on where !p.live { say("  not live: \(n): \(p.status)") }
+                if let e = Players.enlarged?() { say("enlarged live=\(e.live) drawn=\(e.drawn) sound=\(e.hasSound) played=\(SoundPlayer.played) status=\(e.status)") }
+            }
+        }
+        // `--dev-scan`: looks for cameras as the Find screen does and says what it found (no sign-in)
+        if args.contains("--dev-scan") {
+            setup.scan { say("scan found \(setup.rows.count): " + setup.rows.map { "\($0.device.ip) \($0.device.brand ?? "?") \($0.device.kind)" }.joined(separator: ", ")) }
+        }
+        // `--dev-setup-relay http://host:1984 --dev-net 192.168.1. --dev-only ip,ip`: signs in to the named cameras with the login a
+        // go2rtc relay already holds for each address. Logins are read and used here and never printed.
+        if let relay = arg("--dev-setup-relay"), let cfg = URL(string: relay + "/api/config").flatMap({ try? String(contentsOf: $0, encoding: .utf8) }) {
+            let net = arg("--dev-net") ?? ""
+            let only = Set((arg("--dev-only") ?? "").split(separator: ",").map(String.init))
+            var logins = [String: Credentials]()
+            for raw in cfg.components(separatedBy: .whitespacesAndNewlines) {
+                guard let r = raw.range(of: "rtsp://") else { continue }
+                let text = String(raw[r.lowerBound...]).components(separatedBy: "#")[0]
+                guard let c = URLComponents(string: text), let host = c.host, host.hasPrefix(net), only.contains(host), let u = c.user, !u.isEmpty, logins[host] == nil else { continue }
+                logins[host] = Credentials(user: u.removingPercentEncoding ?? u, password: (c.password ?? "").removingPercentEncoding ?? "")
+            }
+            say("the relay holds logins for \(logins.count) of the named addresses")
+            setup.scan {
+                let rows = setup.rows.filter { logins[$0.device.ip] != nil }
+                say("scan found \(setup.rows.count) devices, \(rows.count) of them named")
+                DispatchQueue.global(qos: .userInitiated).async {
+                    var added = 0
+                    for r in rows {
+                        guard let c = logins[r.device.ip] else { continue }
+                        switch CameraLogin.login(r.device, c) {
+                        case .ok(let det): DispatchQueue.main.sync { if lib.add(r.device, det, c) { added += det.channels.count } }; say("\(r.device.ip) signed in, \(det.channels.count) picture(s), ptz \(det.ptzService != nil)")
+                        case .wrongPassword: say("\(r.device.ip) refused the login")
+                        case .noVideo(let why): say("\(r.device.ip) no video: \(why)")
+                        case .unreachable: say("\(r.device.ip) did not answer")
+                        }
+                    }
+                    DispatchQueue.main.async { say("\(added) pictures added") }
+                }
+            }
+        }
+    }
+}
+#endif

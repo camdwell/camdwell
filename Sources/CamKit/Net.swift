@@ -225,6 +225,9 @@ func arpTable() -> [UInt32: String] {
         if f.count >= 4, let ip = ipValue(String(f[0])), f[3] != "00:00:00:00:00:00" { table[ip] = f[3].lowercased() }
     }
     return table
+    #elseif os(iOS) || os(tvOS) || os(visionOS)
+    // a phone cannot read the table: cameras are then matched by address alone
+    return [:]
     #else
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/sbin/arp")

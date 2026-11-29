@@ -80,12 +80,24 @@ final class Library: ObservableObject {
         return g.isEmpty ? "Home" : g
     }
     /// A camera that streams all the time and is recorded here (not a view-only wall from a recorder).
-    func alwaysOn(_ c: SavedCamera) -> Bool { !(c.liveOnly ?? false) }
+    func alwaysOn(_ c: SavedCamera) -> Bool {
+        #if os(iOS)
+        return false            // a phone records nothing: only the wall on screen is connected
+        #else
+        return !(c.liveOnly ?? false)
+        #endif
+    }
     /// Every wall, Home first, then the others in the order they first appear.
     var walls: [String] {
-        var out = ["Home"]
+        var out = [String]()
         for c in cameras { let g = group(of: c); if !out.contains(g) { out.append(g) } }
-        return out
+        // Home leads when it has cameras; an empty Home is not offered beside walls that have some
+        if let i = out.firstIndex(of: "Home") { out.remove(at: i); out.insert("Home", at: 0) }
+        return out.isEmpty ? ["Home"] : out
+    }
+    /// After cameras come or go: a wall that no longer exists gives way to the first that does.
+    private func settleWall() {
+        if !walls.contains(wall) { wall = walls[0]; UserDefaults.standard.set(wall, forKey: "wall") }
     }
     /// The cameras shown on the wall now selected.
     var visible: [SavedCamera] { cameras.filter { group(of: $0) == wall } }
@@ -100,6 +112,11 @@ final class Library: ObservableObject {
         startStreams()
     }
     private var secrets = [String: DeviceSecret]()
+    #if os(iOS)
+    private static let unseenCountsAsDown = false       // a tile that is off screen is simply resting
+    #else
+    private static let unseenCountsAsDown = true
+    #endif
     private var watch: Timer?
     private var lastSearch = 0.0
     private var searching = false
@@ -110,7 +127,7 @@ final class Library: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = dir.appendingPathComponent("cameras.json")
         if let d = try? Data(contentsOf: file), let c = try? JSONDecoder().decode([SavedCamera].self, from: d) { cameras = c }
-        if !walls.contains(wall) { wall = "Home" }
+        settleWall()
         startStreams()
         watch = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.check() }
     }
@@ -129,7 +146,61 @@ final class Library: ObservableObject {
     private func startStreams() {
         let active = activeIDs
         for (id, p) in Players.wall where !active.contains(id) { p.stop(); Players.wall[id] = nil }
-        for c in cameras where active.contains(c.id) { _ = player(c) }
+        #if !os(iOS)
+        for c in cameras where active.contains(c.id) { _ = player(c) }      // on a phone a tile connects when it comes on screen
+        #endif
+    }
+
+    /// Lets go of a camera whose tile has left the screen (the phone and tablet app).
+    func rest(_ cam: SavedCamera) {
+        guard let p = Players.wall[cam.id] else { return }
+        p.stop(); Players.wall[cam.id] = nil
+    }
+
+    /// Adds cameras that need no login from a camera list saved by another copy of Camdwell (its cameras.json). Cameras whose
+    /// login is in that other device's Keychain cannot come across this way. Returns how many were added and how many were left out.
+    @discardableResult func importList(_ data: Data) -> (added: Int, skipped: Int) {
+        guard let list = try? JSONDecoder().decode([SavedCamera].self, from: data) else { return (0, 0) }
+        var added = 0, skipped = 0
+        for var c in list {
+            guard let m = c.mainURL, !m.isEmpty else { skipped += 1; continue }
+            if cameras.contains(where: { $0.mainURL == m }) { continue }
+            if cameras.contains(where: { $0.id == c.id }) { c.id = UUID() }
+            cameras.append(c); added += 1
+        }
+        if added > 0 { save(); settleWall(); startStreams() }
+        return (added, skipped)
+    }
+
+    /// Adds one stream by its address (no login in the Keychain; a login may be written into the address itself).
+    func addStream(name: String, main: String, sub: String, wall: String) {
+        let w = wall.trimmingCharacters(in: .whitespaces)
+        cameras.append(SavedCamera(name: name, ip: URL(string: main)?.host ?? "", picture: 0, width: 0, height: 0,
+                                   group: w.isEmpty || w == "Home" ? nil : w, liveOnly: true, mainURL: main, subURL: sub.isEmpty ? main : sub))
+        save(); settleWall(); startStreams()
+    }
+
+    enum RecorderCheck { case ok, refused, unknown }
+    /// Asks the recorder once whether it accepts a login (by asking it to describe one live stream). Call off the main thread.
+    func checkRecorder(host: String, user: String, password: String) -> RecorderCheck {
+        let cam = cameras.first { $0.nvrHost == host }
+        let track = cam?.nvrTrack ?? "101"
+        let path = cam?.nvrVendor == "uniview" ? "/unicast/c\(track)/s0/live" : "/Streaming/Channels/\(track)"
+        let r = CameraLogin.describe("rtsp://\(host):554\(path)", Credentials(user: user, password: password, allowPlain: true))
+        return r.status == 200 ? .ok : (r.status == 401 || r.status == 403 || r.status == -401) ? .refused : .unknown
+    }
+
+    /// A copy of the camera list for another device: names, walls and addresses, never a login from the Keychain.
+    func exportList() -> Data? {
+        let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try? e.encode(cameras)
+    }
+
+    /// The recorders the cameras name, and whether a login is saved for each.
+    var recorders: [(host: String, saved: Bool)] {
+        var seen = [String]()
+        for c in cameras { if let h = c.nvrHost, !h.isEmpty, !seen.contains(h) { seen.append(h) } }
+        return seen.sorted().map { ($0, nvrSecret($0) != nil) }
     }
 
     private func check() {
@@ -138,12 +209,15 @@ final class Library: ObservableObject {
         let active = activeIDs
         let down = cameras.filter { c in
             guard active.contains(c.id) else { return false }
-            guard let p = Players.wall[c.id] else { return true }
+            guard let p = Players.wall[c.id] else { return Library.unseenCountsAsDown }
             return !p.live && (p.downSince.map { now - $0 > 10 } ?? false)
         }
         if down.count != offline { offline = down.count }
         // A camera that has been gone for a minute may have been given a new address by the router: look for it by its
         // hardware address, at most once every five minutes.
+        #if os(iOS)
+        return          // a phone cannot read hardware addresses, so it cannot follow a camera to a new address
+        #else
         let lost = down.filter { c in c.mac != nil && (Players.wall[c.id]?.downSince).map { now - $0 > 60 } == true }
         guard !lost.isEmpty, !searching, now - lastSearch > 300 else { return }
         searching = true; lastSearch = now
@@ -156,6 +230,7 @@ final class Library: ObservableObject {
                 }
             }
         }
+        #endif
     }
 
     /// A device turned up at a new address: its login and stream addresses follow it.
@@ -217,6 +292,7 @@ final class Library: ObservableObject {
             if let k = kept[i] { cameras[cameras.count - 1].id = k.id }          // and their place in the recording
         }
         save()
+        settleWall()
         startStreams()
         for c in cameras where c.ip == d.ip { if let (url, cr) = stream(c, main: false) { Players.wall[c.id]?.play(url, cr) } }
         return true
@@ -269,7 +345,7 @@ final class Library: ObservableObject {
         let n = name.trimmingCharacters(in: .whitespaces)
         cameras[i].group = n.isEmpty || n == "Home" ? nil : String(n.prefix(40))
         save()
-        if !walls.contains(wall) { wall = "Home"; UserDefaults.standard.set("Home", forKey: "wall") }
+        settleWall()
         startStreams()
     }
 
@@ -292,6 +368,7 @@ final class Library: ObservableObject {
         cameras.removeAll { $0.id == cam.id }
         if !cameras.contains(where: { $0.ip == cam.ip }) { Keychain.delete(cam.ip); secrets[cam.ip] = nil }
         save()
+        settleWall()
         startStreams()
     }
 
@@ -299,6 +376,7 @@ final class Library: ObservableObject {
         for ip in Set(cameras.map { $0.ip }) { Keychain.delete(ip) }
         cameras = []; secrets = [:]
         save()
+        settleWall()
         startStreams()
     }
 }

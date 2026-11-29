@@ -5,3 +5,5 @@ App/build/
 App/build-release/
 App/*.xcodeproj/xcuserdata/
 dist/
+iOS/build/
+iOS/CamdwellIOS.xcodeproj/xcuserdata/

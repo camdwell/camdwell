@@ -1,0 +1,254 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import CamKit
+
+// MARK: finding cameras
+
+struct FindScreen: View {
+    @EnvironmentObject var lib: Library
+    @ObservedObject var model: SetupModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch model.phase {
+                case .welcome, .scanning:
+                    VStack(spacing: 14) {
+                        ProgressView().controlSize(.large)
+                        Text(model.progress.isEmpty ? "Looking for cameras on your network…" : model.progress).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Text("This takes about half a minute.").font(.footnote).foregroundStyle(.secondary)
+                    }.padding(30)
+                case .results, .connecting: results
+                }
+            }
+            .navigationTitle("Find Cameras").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if model.connected > 0 { Button("Add \(model.connected)") { _ = model.finish(into: lib); if model.note.isEmpty { dismiss() } }.fontWeight(.semibold) }
+                }
+            }
+        }
+        .onAppear {
+            model.existing = Set(lib.cameras.map { $0.ip })
+            if model.phase == .welcome || model.rows.isEmpty { model.scan() }
+        }
+    }
+
+    private var results: some View {
+        Form {
+            if !model.note.isEmpty { Section { Label(model.note, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) } }
+            Section {
+                TextField("User name", text: $model.user).textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.username)
+                SecureField("Password", text: $model.password).textContentType(.password)
+                Button { model.connect() } label: {
+                    HStack { Text(model.phase == .connecting ? "Signing in…" : "Sign In to the Ticked Cameras"); if model.phase == .connecting { Spacer(); ProgressView() } }
+                }
+                .disabled(model.phase == .connecting || model.password.isEmpty || model.waiting == 0)
+            } header: { Text("The cameras' login") } footer: {
+                Text(model.refused > 0 ? "\(model.refused) refused that login. Type their login and sign in again: only those are asked. Cameras lock after a few wrong passwords, so nothing is tried twice for you."
+                     : "The user name and password you use for the cameras themselves. Each camera is asked once per press.")
+            }
+            Section {
+                if model.rows.isEmpty { Text("No cameras were found. Check that this device is on the same Wi-Fi as the cameras and that Camdwell is allowed to find devices on your local network (Settings, Privacy & Security, Local Network).").foregroundStyle(.secondary) }
+                ForEach($model.rows) { $row in
+                    Toggle(isOn: $row.selected) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(FindScreen.title(row.device)).lineLimit(1)
+                            Text(row.device.ip + " · " + FindScreen.state(row)).font(.caption).foregroundStyle(FindScreen.colour(row.state)).lineLimit(2)
+                        }
+                    }
+                    .disabled(row.state == .have || row.state == .trying || { if case .ok = row.state { return true } else { return false } }())
+                }
+            } header: { Text(model.rows.isEmpty ? "Found" : "Found \(model.rows.count)") }
+            Section {
+                HStack {
+                    TextField("192.168.1.50", text: $model.manualIP).keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
+                    Button("Add") { model.addManual() }.disabled(ipValue(model.manualIP.trimmingCharacters(in: .whitespaces)) == nil)
+                }
+                Button("Look Again") { model.scan() }.disabled(model.phase == .connecting)
+            } header: { Text("A camera that was not found") } footer: { Text("Type its address. Its login may then be sent without scrambling if the camera asks for that.") }
+        }
+    }
+
+    static func title(_ d: FoundDevice) -> String {
+        let what = [d.brand, d.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+        return what.isEmpty ? (d.brand == "go2rtc" ? "Relay" : d.kind == .recorder ? "Recorder" : "Camera") : what
+    }
+    static func state(_ r: SetupModel.Row) -> String {
+        switch r.state {
+        case .idle: return r.device.kind == .possible ? "May be a camera" : (r.device.kind == .recorder ? "A recorder: every camera on it is added" : "Ready to sign in")
+        case .trying: return "Signing in…"
+        case .ok(let n): return n == 1 ? "Signed in" : "Signed in · \(n) pictures"
+        case .wrong: return "Refused that login"
+        case .noVideo(let why): return "Signed in, but no video: \(why)"
+        case .unreachable: return "Did not answer"
+        case .have: return "Already on your wall"
+        }
+    }
+    static func colour(_ s: SetupModel.Status) -> Color {
+        switch s { case .ok: return .green; case .wrong, .noVideo, .unreachable: return .orange; default: return .secondary }
+    }
+}
+
+// MARK: a stream by its address
+
+struct AddStreamScreen: View {
+    @EnvironmentObject var lib: Library
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var main = "rtsp://"
+    @State private var sub = ""
+    @State private var wall = "Home"
+
+    private var ok: Bool {
+        guard let u = URL(string: main.trimmingCharacters(in: .whitespaces)), u.scheme == "rtsp", let h = u.host, !h.isEmpty else { return false }
+        let s = sub.trimmingCharacters(in: .whitespaces)
+        return !name.trimmingCharacters(in: .whitespaces).isEmpty && (s.isEmpty || URL(string: s)?.scheme == "rtsp")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section { TextField("Name, for example Front Gate", text: $name) }
+                Section {
+                    TextField("rtsp://192.168.1.50:554/stream1", text: $main).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    TextField("Lighter stream for the wall (optional)", text: $sub).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                } header: { Text("Stream address") } footer: {
+                    Text("For a camera or relay whose stream address you know. A login can be written into the address (rtsp://user:password@…); it is then kept in this app's own files on this device, not in the Keychain.")
+                }
+                Section { TextField("Home", text: $wall) } header: { Text("Wall") }
+            }
+            .navigationTitle("Add a Stream").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") {
+                        lib.addStream(name: name.trimmingCharacters(in: .whitespaces), main: main.trimmingCharacters(in: .whitespaces), sub: sub.trimmingCharacters(in: .whitespaces), wall: wall)
+                        dismiss()
+                    }.disabled(!ok).fontWeight(.semibold)
+                }
+            }
+        }
+    }
+}
+
+// MARK: settings
+
+struct SettingsScreen: View {
+    @EnvironmentObject var lib: Library
+    @Environment(\.dismiss) private var dismiss
+    @State private var importing = false
+    @State private var note = ""
+    @State private var confirmRemove = false
+    @State private var openRecorder: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !lib.recorders.isEmpty {
+                    Section {
+                        ForEach(lib.recorders, id: \.host) { r in
+                            NavigationLink(value: r.host) {
+                                HStack { Text(r.host); Spacer(); Text(r.saved ? "Login saved" : "Needs a login").foregroundStyle(r.saved ? .green : .orange).font(.callout) }
+                            }
+                        }
+                    } header: { Text("Recorders") } footer: { Text("A recorder's login lets you look back through its footage from a camera's large view. It is kept in this device's Keychain.") }
+                }
+                Section {
+                    Button { importing = true } label: { Label("Bring In a Camera List…", systemImage: "square.and.arrow.down") }
+                    if !note.isEmpty { Text(note).font(.callout).foregroundStyle(.secondary) }
+                } header: { Text("Camera list") } footer: {
+                    Text("Choose the cameras.json file from another copy of Camdwell. Cameras that need no login come across with their names and walls. Cameras whose login is in the other device's Keychain do not: find those again here.")
+                }
+                Section {
+                    Button(role: .destructive) { confirmRemove = true } label: { Label("Remove All Cameras", systemImage: "trash") }.disabled(lib.cameras.isEmpty)
+                }
+                Section {
+                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                    Link(destination: URL(string: "https://camdwell.com")!) { Label("camdwell.com", systemImage: "safari") }
+                } footer: { Text("Camdwell talks to your cameras and recorders and nothing else. No account, nothing sent anywhere. Nothing is recorded on this device.") }
+            }
+            .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: String.self) { RecorderLoginScreen(host: $0) }
+            .navigationDestination(item: $openRecorder) { RecorderLoginScreen(host: $0) }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                guard case .success(let url) = result else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard let d = try? Data(contentsOf: url) else { note = "That file could not be read."; return }
+                note = SettingsScreen.importNote(lib.importList(d))
+            }
+            .confirmationDialog("Remove every camera from Camdwell on this device?", isPresented: $confirmRemove, titleVisibility: .visible) {
+                Button("Remove All", role: .destructive) { lib.removeAll(); dismiss() }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("The cameras themselves are not changed. Saved camera logins are removed from this device.") }
+            #if DEVTOOLS
+            .onAppear { if let h = DevTest.arg("--dev-recorder") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { openRecorder = h } } }
+            #endif
+        }
+    }
+
+    static func importNote(_ r: (added: Int, skipped: Int)) -> String {
+        if r.added == 0 && r.skipped == 0 { return "No new cameras were in that file." }
+        var s = r.added == 1 ? "1 camera added." : "\(r.added) cameras added."
+        if r.skipped > 0 { s += " \(r.skipped) left out because their login is kept on the other device: use Find Cameras for those." }
+        return s
+    }
+}
+
+struct RecorderLoginScreen: View {
+    @EnvironmentObject var lib: Library
+    let host: String
+    @State private var user = "admin"
+    @State private var password = ""
+    @State private var checking = false
+    @State private var outcome = ""
+    @State private var good = false
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("User name", text: $user).textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.username)
+                SecureField("Password", text: $password).textContentType(.password)
+            } footer: { Text("The login of the recorder at \(host). Camdwell asks the recorder once whether it accepts it; a recorder locks an account after a few wrong passwords, so check it before trying again.") }
+            Section {
+                Button { save() } label: { HStack { Text(checking ? "Asking the recorder…" : "Save"); if checking { Spacer(); ProgressView() } } }
+                    .disabled(checking || password.isEmpty || user.trimmingCharacters(in: .whitespaces).isEmpty)
+                if !outcome.isEmpty { Label(outcome, systemImage: good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(good ? .green : .orange) }
+            }
+        }
+        .navigationTitle(host).navigationBarTitleDisplayMode(.inline)
+        #if DEVTOOLS
+        .onAppear {
+            // `--dev-recorder-check <file>`: fills in this recorder's login from a logins file and presses Save
+            if let p = DevTest.arg("--dev-recorder-check"), let d = try? Data(contentsOf: URL(fileURLWithPath: p)),
+               let m = try? JSONDecoder().decode([String: [String: String]].self, from: d), let cr = m[host] {
+                user = cr["user"] ?? ""; password = cr["pass"] ?? ""
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { save() }
+            }
+        }
+        #endif
+    }
+
+    private func save() {
+        let u = user.trimmingCharacters(in: .whitespaces), p = password
+        checking = true; outcome = ""
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = lib.checkRecorder(host: host, user: u, password: p)
+            DispatchQueue.main.async {
+                checking = false
+                switch r {
+                case .refused: good = false; outcome = "The recorder refused that login. Nothing was saved."
+                case .ok: good = lib.saveNVRLogin(host: host, user: u, password: p); outcome = good ? "The recorder accepted it. Saved in the Keychain." : "It could not be saved on this device."
+                case .unknown: good = lib.saveNVRLogin(host: host, user: u, password: p); outcome = good ? "Saved, but the recorder could not be reached to check it." : "It could not be saved on this device."
+                }
+                #if DEVTOOLS
+                DevTest.say("recorder \(host): \(outcome)")
+                #endif
+            }
+        }
+    }
+}

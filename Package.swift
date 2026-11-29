@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Camdwell",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v13), .iOS(.v17)],
     products: [
         .library(name: "CamKit", targets: ["CamKit"]),
         .executable(name: "camdwell-scan", targets: ["camdwell-scan"]),

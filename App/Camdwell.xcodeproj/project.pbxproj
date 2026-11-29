@@ -12,6 +12,7 @@
 		35CE12F93E9E459CB5D5C69A /* CamKit in Frameworks */ = {isa = PBXBuildFile; productRef = 85D9B1D9F81B00B1D9138182 /* CamKit */; };
 		50E185A03C4823F29BF05873 /* Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21F3872D79D909DAB47DD7CC /* Setup.swift */; };
 		56F378F2A0F3CF3EEDCF057B /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81909ADDC0900070A157826 /* App.swift */; };
+		6BBE01B2C896E08264F98BD3 /* SetupModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E0E8DAAF2271D58C519AA5F /* SetupModel.swift */; };
 		7CB5E23C7DF9821065A36A35 /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59B00916D726E01815034BB8 /* Remote.swift */; };
 		7E0EDA160594C20C3BCE2AD5 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EDA5842410CB6ACF19552FE /* Recorder.swift */; };
 		9CAB912EA886B97CBBD4F6F3 /* PTZ.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B3F41CC091A7A0C5BD94E28 /* PTZ.swift */; };
@@ -24,6 +25,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		1E0E8DAAF2271D58C519AA5F /* SetupModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupModel.swift; sourceTree = "<group>"; };
 		21F3872D79D909DAB47DD7CC /* Setup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Setup.swift; sourceTree = "<group>"; };
 		264196EB879D8F5B7E7E41B2 /* Camdwell.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Camdwell.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2B3F41CC091A7A0C5BD94E28 /* PTZ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTZ.swift; sourceTree = "<group>"; };
@@ -87,6 +89,7 @@
 				8EDA5842410CB6ACF19552FE /* Recorder.swift */,
 				59B00916D726E01815034BB8 /* Remote.swift */,
 				21F3872D79D909DAB47DD7CC /* Setup.swift */,
+				1E0E8DAAF2271D58C519AA5F /* SetupModel.swift */,
 				8953D5F9C5C53BB470B5F3CB /* Snapshot.swift */,
 				DD1F049EC92E37175CAC6705 /* Sound.swift */,
 				B43FEF972C84909BC2486EB2 /* Store.swift */,
@@ -189,6 +192,7 @@
 				7E0EDA160594C20C3BCE2AD5 /* Recorder.swift in Sources */,
 				7CB5E23C7DF9821065A36A35 /* Remote.swift in Sources */,
 				50E185A03C4823F29BF05873 /* Setup.swift in Sources */,
+				6BBE01B2C896E08264F98BD3 /* SetupModel.swift in Sources */,
 				A8ED2655CE703F434D3944ED /* Snapshot.swift in Sources */,
 				3034C3BFA381A5FAF32FE2BE /* Sound.swift in Sources */,
 				B217778756414859303DB03C /* Store.swift in Sources */,

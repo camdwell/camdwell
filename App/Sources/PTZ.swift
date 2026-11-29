@@ -12,6 +12,11 @@ final class PTZController: ObservableObject {
     private var moving = false
     private var last = (0.0, 0.0, 0.0)
     private var observer: NSObjectProtocol?
+    #if os(iOS)
+    private static let resigned = UIApplication.willResignActiveNotification
+    #else
+    private static let resigned = NSApplication.didResignActiveNotification
+    #endif
 
     func attach(_ cam: SavedCamera, _ login: Credentials?) {
         guard let login, let s = cam.ptzService.flatMap({ URL(string: $0) }), let p = cam.ptzProfile else { return }
@@ -23,7 +28,7 @@ final class PTZController: ObservableObject {
             DispatchQueue.main.async { self.presets = list }
         }
         // a button still held when the app loses focus never reports its release: stop the camera
-        observer = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.stop() }
+        observer = NotificationCenter.default.addObserver(forName: PTZController.resigned, object: nil, queue: .main) { [weak self] _ in self?.stop() }
     }
 
     func move(pan: Double, tilt: Double, zoom: Double) {
@@ -58,6 +63,7 @@ final class PTZController: ObservableObject {
     }
 }
 
+#if os(macOS)
 /// On-screen controls for a camera that can turn and zoom. Hold a button to move; let go to stop.
 struct PTZPad: View {
     @EnvironmentObject var lib: Library
@@ -101,3 +107,4 @@ struct PTZPad: View {
         .onDisappear { ptz.stop() }
     }
 }
+#endif

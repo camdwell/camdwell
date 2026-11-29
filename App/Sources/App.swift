@@ -70,6 +70,20 @@ struct CamdwellApp: App {
 
     var body: some Scene {
         Settings { SettingsView(remote: delegate.remote) }
+            .commands {
+                CommandGroup(replacing: .importExport) {
+                    Button("Export Camera List…") { CamdwellApp.exportList(delegate.lib) }
+                }
+            }
+    }
+
+    /// Saves the camera list as a file that Camdwell on an iPhone or iPad can bring in (Settings there).
+    static func exportList(_ lib: Library) {
+        guard let d = lib.exportList() else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Camdwell cameras.json"
+        panel.message = "Cameras that need no login come across with their names and walls. Logins kept in this Mac's Keychain are not in the file."
+        if panel.runModal() == .OK, let url = panel.url { try? d.write(to: url, options: .atomic) }
     }
 }
 

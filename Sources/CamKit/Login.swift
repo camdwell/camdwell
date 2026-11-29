@@ -17,16 +17,20 @@ public enum CameraLogin {
 
     /// Asks an RTSP address to describe itself, logging in if asked. Returns the status (0 = no answer) and the video codec found.
     public static func describe(_ url: String, _ c: Credentials?) -> (status: Int, codec: String?) {
-        guard let u = URL(string: url), let host = u.host, let ip = ipValue(host), let conn = TCPConn(ip, UInt16(u.port ?? 554)) else { return (0, nil) }
+        guard let u = URL(string: url), let host = u.host, let ip = ipValue(host), var conn = TCPConn(ip, UInt16(u.port ?? 554)) else { return (0, nil) }
         var auth: AuthChallenge?
         var text = ""
-        for seq in 1...2 {
+        var fresh = false               // the answer was sent over a second connection, whose first reply may be a new challenge
+        for seq in 1...3 {
             var req = "DESCRIBE \(url) RTSP/1.0\r\nCSeq: \(seq)\r\nAccept: application/sdp\r\nUser-Agent: Camdwell/0.1\r\n"
             if let c, auth != nil { req += "Authorization: " + auth!.header(method: "DESCRIBE", uri: url, c) + "\r\n" }
             text = conn.ask(Data((req + "\r\n").utf8))
+            // some recorders hang up after asking for a login: the answer then goes over a fresh connection
+            if seq == 2, !text.hasPrefix("RTSP/"), let again = TCPConn(ip, UInt16(u.port ?? 554)) { conn = again; fresh = true; text = conn.ask(Data((req + "\r\n").utf8)) }
             guard text.hasPrefix("RTSP/") else { return (0, nil) }
             let status = Int(text.split(separator: " ").dropFirst().first ?? "") ?? 0
-            if status == 401, seq == 1, let c {
+            // a login is sent once; once more only where the fresh connection handed out a new challenge to answer
+            if status == 401, seq == 1 || (seq == 2 && fresh), let c {
                 let asked = headerValues("WWW-Authenticate", text.components(separatedBy: "\r\n\r\n")[0])
                 if let ch = AuthChallenge(asked, allowPlain: c.allowPlain) { auth = ch; continue }
                 if asked.contains(where: { $0.lowercased().hasPrefix("basic") }) { return (-401, nil) }      // only an unscrambled login is offered
