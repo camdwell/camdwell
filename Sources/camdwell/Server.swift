@@ -345,7 +345,7 @@ final class Server {
                 else {
                     let u = URL(fileURLWithPath: f, isDirectory: true)
                     if (try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)) == nil || !FileManager.default.isWritableFile(atPath: u.path) {
-                        problem = "Homestead cannot write to \(f). Check that the folder exists and that the service may write there."
+                        problem = "Camdwell cannot write to \(f). Check that the folder exists and that the service may write there."
                     } else { store.updateSettings { $0.recFolder = u.path; $0.recFolderUsed = u.path }; rec?.use(folder: u) }
                 }
             }
@@ -524,8 +524,8 @@ final class Server {
 
     func run(port: UInt16) {
         let l = listenTCP(port: port, loopbackOnly: false)
-        guard l >= 0 else { log("Port \(port) is already in use. Is Homestead running twice?"); exit(1) }
-        log("Homestead is serving on port \(port)")
+        guard l >= 0 else { log("Port \(port) is already in use. Is Camdwell running twice?"); exit(1) }
+        log("Camdwell is serving on port \(port)")
         let cl = NSLock()
         var open = 0
         while let c = acceptTCP(l) {

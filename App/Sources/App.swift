@@ -47,10 +47,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             host.sceneBridgingOptions = [.toolbars, .title]
             let w = NSWindow(contentViewController: host)
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            w.title = "Homestead"
+            w.title = "Camdwell"
             w.isReleasedWhenClosed = false
-            if !w.setFrameUsingName("HomesteadMain") { w.setContentSize(NSSize(width: 1280, height: 800)); w.center() }
-            w.setFrameAutosaveName("HomesteadMain")
+            if !w.setFrameUsingName("CamdwellMain") { w.setContentSize(NSSize(width: 1280, height: 800)); w.center() }
+            w.setFrameAutosaveName("CamdwellMain")
             window = w
         }
         window?.makeKeyAndOrderFront(nil)
@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct HomesteadCamerasApp: App {
+struct CamdwellApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
@@ -123,7 +123,7 @@ struct WallView: View {
                                             Button("Rename…") { newName = cam.name; renaming = cam }
                                             Button("Open This Camera's Own Settings Page") { if let u = URL(string: "http://\(cam.ip)") { NSWorkspace.shared.open(u) } }
                                             Divider()
-                                            Button("Remove from Homestead", role: .destructive) { lib.remove(cam) }
+                                            Button("Remove from Camdwell", role: .destructive) { lib.remove(cam) }
                                         }
                                         .help("Click to see \(cam.name) large. Right-click to rename or remove it.")
                                 }
@@ -307,7 +307,7 @@ struct RecordingSettings: View {
         let line = "Your cameras record about \(gb(perDay)) a day, so \(dayText(days)) needs about \(gb(need)). "
         if room >= need { return (line + "\(place.volume) has room for that (\(gb(place.freeBytes)) free).", .secondary) }
         let fits = max(Double(room) / Double(perDay), 0)
-        return (line + "\(place.volume) only has room for about \(fits < 1 ? String(format: "%.0f hours", fits * 24) : String(format: "%.1f days", fits)). Homestead will keep as much as fits and delete the oldest video first.", .orange)
+        return (line + "\(place.volume) only has room for about \(fits < 1 ? String(format: "%.0f hours", fits * 24) : String(format: "%.1f days", fits)). Camdwell will keep as much as fits and delete the oldest video first.", .orange)
     }
 
     private func dayText(_ d: Double) -> String { d == 1 ? "1 day" : "\(Int(d)) days" }
@@ -340,7 +340,7 @@ struct RecordingSettings: View {
                 LabeledContent("Recorded so far") { Text(gb(used)).monospacedDigit() }
                 Button("Delete the Recording…") { confirm = true }.disabled(used == 0)
             } header: { Text("Recording") } footer: {
-                Text("The recording lets you look back at what happened. It stays on the disk you choose and is never sent anywhere. Video is stored as the cameras send it, so recording costs almost no processing. For a network share, connect it in Finder first, then choose it here. A drive that is always plugged in is more dependable than a network share. Turning recording on or off takes effect the next time Homestead starts.")
+                Text("The recording lets you look back at what happened. It stays on the disk you choose and is never sent anywhere. Video is stored as the cameras send it, so recording costs almost no processing. For a network share, connect it in Finder first, then choose it here. A drive that is always plugged in is more dependable than a network share. Turning recording on or off takes effect the next time Camdwell starts.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Section {
@@ -350,7 +350,7 @@ struct RecordingSettings: View {
         }
         .formStyle(.grouped)
         .frame(width: 520)
-        .confirmationDialog("Delete everything Homestead has recorded?", isPresented: $confirm) {
+        .confirmationDialog("Delete everything Camdwell has recorded?", isPresented: $confirm) {
             Button("Delete the Recording", role: .destructive) { rec.wipe(); refresh() }
         } message: { Text("This cannot be undone. Live pictures are not affected.") }
         .onAppear { refresh() }
@@ -366,7 +366,7 @@ struct GeneralSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Open Homestead when I log in", isOn: Binding(get: { atLogin }, set: { on in
+                Toggle("Open Camdwell when I log in", isOn: Binding(get: { atLogin }, set: { on in
                     do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; note = "" }
                     catch { note = "macOS would not change this: \(error.localizedDescription)" }
                     atLogin = SMAppService.mainApp.status == .enabled
@@ -374,7 +374,7 @@ struct GeneralSettings: View {
                 Toggle("Keep this Mac awake while recording", isOn: $keepAwake)
                 if !note.isEmpty { Text(note).font(.callout).foregroundStyle(.orange) }
             } footer: {
-                Text("Homestead records and shows your cameras only while it is open and the Mac is awake. With both switches on, a Mac that stays plugged in looks after your cameras by itself. The screen can still turn off, and a laptop still sleeps when its lid is closed.")
+                Text("Camdwell records and shows your cameras only while it is open and the Mac is awake. With both switches on, a Mac that stays plugged in looks after your cameras by itself. The screen can still turn off, and a laptop still sleeps when its lid is closed.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }

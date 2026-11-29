@@ -178,8 +178,8 @@ public enum CamDiscovery {
             let host = ipString(ip)
             for port in [554, 8554] as [UInt16] where e.open.contains(port) || (!opt.sweep && e.onvif != nil && port == 554) {
                 let base = "rtsp://\(host):\(port)/"
-                let r = exchange(ip, port, [Data("OPTIONS \(base) RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: CamScout\r\n\r\n".utf8),
-                                            Data("DESCRIBE \(base) RTSP/1.0\r\nCSeq: 2\r\nAccept: application/sdp\r\nUser-Agent: CamScout\r\n\r\n".utf8)])
+                let r = exchange(ip, port, [Data("OPTIONS \(base) RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: Camdwell\r\n\r\n".utf8),
+                                            Data("DESCRIBE \(base) RTSP/1.0\r\nCSeq: 2\r\nAccept: application/sdp\r\nUser-Agent: Camdwell\r\n\r\n".utf8)])
                 let texts = r.map { String(decoding: $0, as: UTF8.self) }
                 guard let first = texts.first, first.hasPrefix("RTSP/") else { continue }
                 lock.lock()
@@ -208,7 +208,7 @@ public enum CamDiscovery {
                 }
             }
             for port in [80, 8080] as [UInt16] where e.open.contains(port) {
-                let t = exchange(ip, port, [Data("GET / HTTP/1.0\r\nHost: \(host)\r\nUser-Agent: CamScout\r\n\r\n".utf8)], whole: true).first.map { String(decoding: $0, as: UTF8.self) } ?? ""
+                let t = exchange(ip, port, [Data("GET / HTTP/1.0\r\nHost: \(host)\r\nUser-Agent: Camdwell\r\n\r\n".utf8)], whole: true).first.map { String(decoding: $0, as: UTF8.self) } ?? ""
                 guard t.hasPrefix("HTTP/") else { continue }
                 lock.lock()
                 if let s = header("Server", t) { e.texts.append(s) }

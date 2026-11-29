@@ -21,7 +21,7 @@ public enum CameraLogin {
         var auth: AuthChallenge?
         var text = ""
         for seq in 1...2 {
-            var req = "DESCRIBE \(url) RTSP/1.0\r\nCSeq: \(seq)\r\nAccept: application/sdp\r\nUser-Agent: Homestead/0.1\r\n"
+            var req = "DESCRIBE \(url) RTSP/1.0\r\nCSeq: \(seq)\r\nAccept: application/sdp\r\nUser-Agent: Camdwell/0.1\r\n"
             if let c, auth != nil { req += "Authorization: " + auth!.header(method: "DESCRIBE", uri: url, c) + "\r\n" }
             text = conn.ask(Data((req + "\r\n").utf8))
             guard text.hasPrefix("RTSP/") else { return (0, nil) }

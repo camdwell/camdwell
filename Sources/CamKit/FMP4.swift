@@ -180,7 +180,7 @@ public enum FMP4 {
         let stbl = box("stbl", full("stsd", u32(1), entry), full("stts", u32(0)), full("stsc", u32(0)), full("stsz", u32(0), u32(0)), full("stco", u32(0)))
         let minf = box("minf", full("vmhd", flags: 1, [0, 0, 0, 0, 0, 0, 0, 0]), box("dinf", full("dref", u32(1), full("url ", flags: 1))), stbl)
         let mdia = box("mdia", full("mdhd", u32(0), u32(0), u32(timescale), u32(0), [0x55, 0xc4, 0, 0]),
-                       full("hdlr", u32(0), Array("vide".utf8), u32(0), u32(0), u32(0), Array("Homestead\0".utf8)), minf)
+                       full("hdlr", u32(0), Array("vide".utf8), u32(0), u32(0), u32(0), Array("Camdwell\0".utf8)), minf)
         let trak = box("trak", full("tkhd", flags: 3, u32(0), u32(0), u32(1), u32(0), u32(0), u32(0), u32(0), [0, 0, 0, 0], [0, 0, 0, 0], matrix,
                                     u32(UInt32(t.width) << 16), u32(UInt32(t.height) << 16)), mdia)
         let mvhd = full("mvhd", u32(0), u32(0), u32(timescale), u32(0), u32(0x10000), [1, 0, 0, 0], u32(0), u32(0), matrix, [UInt8](repeating: 0, count: 24), u32(2))

@@ -16,13 +16,13 @@ final class Recorder: ObservableObject {
     @Published private(set) var notice = ""
 
     static var defaultFolder: URL {
-        FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0].appendingPathComponent("Homestead Cameras Recordings.noindex", isDirectory: true)
+        FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0].appendingPathComponent("Camdwell Recordings.noindex", isDirectory: true)
     }
 
     /// The folder for a place the user picked. Recordings go in a folder of their own whose name ends in ".noindex",
     /// which keeps Spotlight from indexing thousands of video pieces.
     static func folder(inside picked: URL) -> URL {
-        picked.lastPathComponent.hasSuffix(".noindex") ? picked : picked.appendingPathComponent("Homestead Cameras Recordings.noindex", isDirectory: true)
+        picked.lastPathComponent.hasSuffix(".noindex") ? picked : picked.appendingPathComponent("Camdwell Recordings.noindex", isDirectory: true)
     }
 
     static func reserve(total: Int64) -> Int64 { Recording.reserve(total: total) }
@@ -31,7 +31,7 @@ final class Recorder: ObservableObject {
         let d = UserDefaults.standard
         let fm = FileManager.default
         // the first version kept its recording in the Caches folder: that is no longer used
-        try? fm.removeItem(at: fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Homestead Cameras/rec"))
+        try? fm.removeItem(at: fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Camdwell/rec"))
         let folder = d.string(forKey: "recFolder").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? Recorder.defaultFolder
         // a folder that has been recorded to before must still be there; the default folder on this Mac may always be made
         let usedBefore = d.string(forKey: "recFolder") != nil && d.string(forKey: "recFolderUsed") == folder.path

@@ -1,7 +1,7 @@
 /// The whole web interface: one page, nothing loaded from anywhere else.
 enum Web {
     static let page = #"""
-<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Homestead</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Camdwell</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
 <style>
 :root{color-scheme:dark;--bg:#0b0c0e;--card:#17181b;--line:#2a2c30;--text:#e8eaed;--dim:#9aa0a6;--accent:#8ab4f8;--ok:#6fd08c;--warn:#f6ae5c}
@@ -77,15 +77,15 @@ function cols(n){const w=innerWidth-16,h=innerHeight-122;let best=1,bw=0;for(let
 function wall(){
   Object.values(players).forEach(p=>p.stop()); players={};
   const n=state.cameras.length;
-  app.innerHTML='<header><b>Homestead</b><span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><button onclick="addCameras()">+ Add cameras</button><button onclick="settings()">Settings</button><button onclick="signOut()">Sign out</button></header><div id="banner" style="display:none"></div>'+
-    (n?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(n)+',1fr);padding-bottom:58px"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Homestead can look for the cameras on your network.</p><button class="primary" onclick="addCameras()">Find my cameras</button></div>');
+  app.innerHTML='<header><b>Camdwell</b><span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><button onclick="addCameras()">+ Add cameras</button><button onclick="settings()">Settings</button><button onclick="signOut()">Sign out</button></header><div id="banner" style="display:none"></div>'+
+    (n?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(n)+',1fr);padding-bottom:58px"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Camdwell can look for the cameras on your network.</p><button class="primary" onclick="addCameras()">Find my cameras</button></div>');
   const grid=$('#grid'); if(!grid)return;
   for(const cam of state.cameras){
     const t=document.createElement('div'); t.className='tile';
-    t.innerHTML='<video muted autoplay playsinline></video><div class="msg">'+esc(cam.live?'':cam.status)+'</div><div class="name">'+esc(cam.name)+'</div>'+(cam.trouble?'<div class="warn" title="This camera sends a complete picture only now and then, so it is slow to appear. In the camera\'s own settings, set the I-frame interval (or GOP) of this stream to about twice its frame rate.">⚠ '+esc(cam.trouble)+'</div>':'')+'<div class="menu"><button title="Rename">✎</button> <button title="Remove from Homestead">✕</button></div>';
+    t.innerHTML='<video muted autoplay playsinline></video><div class="msg">'+esc(cam.live?'':cam.status)+'</div><div class="name">'+esc(cam.name)+'</div>'+(cam.trouble?'<div class="warn" title="This camera sends a complete picture only now and then, so it is slow to appear. In the camera\'s own settings, set the I-frame interval (or GOP) of this stream to about twice its frame rate.">⚠ '+esc(cam.trouble)+'</div>':'')+'<div class="menu"><button title="Rename">✎</button> <button title="Remove from Camdwell">✕</button></div>';
     const [ren,rem]=t.querySelectorAll('.menu button');
     ren.onclick=async e=>{e.stopPropagation();const name=prompt('A name for this camera',cam.name);if(name){await api('/api/rename',{id:cam.id,name});refresh()}};
-    rem.onclick=async e=>{e.stopPropagation();if(confirm('Remove '+cam.name+' from Homestead? The camera itself is not changed.')){await api('/api/remove',{id:cam.id});refresh()}};
+    rem.onclick=async e=>{e.stopPropagation();if(confirm('Remove '+cam.name+' from Camdwell? The camera itself is not changed.')){await api('/api/remove',{id:cam.id});refresh()}};
     t.onclick=()=>openBig(cam); grid.append(t); if(!mode.paused)players[cam.id]=attach(t,cam);
   }
   timeline();
@@ -134,7 +134,7 @@ function verdict(r){
   if(r.perDay<=0)return['Measuring how much your cameras send. An estimate appears after about a minute of recording.',false];
   const need=r.perDay*r.days, room=r.freeBytes+r.usedBytes-r.reserve, line='Your cameras record about '+gb(r.perDay)+' a day, so '+r.days+(r.days==1?' day':' days')+' needs about '+gb(need)+'. ';
   if(room>=need)return[line+'This disk has room for that ('+gb(r.freeBytes)+' free).',false];
-  const fits=Math.max(room/r.perDay,0);return[line+'This disk only has room for about '+(fits<1?(Math.round(fits*24)==1?'1 hour':Math.round(fits*24)+' hours'):fits.toFixed(1)+' days')+'. Homestead will keep as much as fits and delete the oldest video first.',true]}
+  const fits=Math.max(room/r.perDay,0);return[line+'This disk only has room for about '+(fits<1?(Math.round(fits*24)==1?'1 hour':Math.round(fits*24)+' hours'):fits.toFixed(1)+' days')+'. Camdwell will keep as much as fits and delete the oldest video first.',true]}
 async function settings(note){
   dlg.showModal(); let r; try{r=await api('/api/recording')}catch(e){r={on:false,days:3,path:''}}
   const v=r.on?verdict(r):['',false];
@@ -146,10 +146,10 @@ async function settings(note){
     (r.on?'<p style="color:'+(v[1]?'var(--warn)':'var(--dim)')+'">'+esc(v[0])+'</p><div class="field"><span>Recorded so far</span><b>'+gb(r.usedBytes||0)+'</b><button id="recDel" '+(r.usedBytes?'':'disabled')+'>Delete the recording…</button></div>':'')+
     '<h3>Password</h3><div class="field"><span>Change it</span><input type="password" id="pwOld" placeholder="Current password"><input type="password" id="pwNew" placeholder="New password (8 or more)"><button id="pwGo">Change</button></div><p>Changing the password signs out every other browser.</p>'+
     '<div class="note">'+esc(note||'')+'</div><div class="line"><span class="sp"></span><button id="close">Done</button></div>';
-  const post=async(body,msg)=>{try{const x=await api('/api/recording',body);settings(x.restartNeeded?'Restart Homestead for this to take effect (systemctl restart homestead).':msg||'')}catch(e){settings(e.message)}};
+  const post=async(body,msg)=>{try{const x=await api('/api/recording',body);settings(x.restartNeeded?'Restart Camdwell for this to take effect (systemctl restart camdwell).':msg||'')}catch(e){settings(e.message)}};
   $('#recOn').onchange=e=>post({on:e.target.checked}); $('#recDays').onchange=e=>post({days:parseFloat(e.target.value)},'Saved.');
   $('#recUse').onclick=()=>post({folder:$('#recPath').value},'Recording to that folder from now on. What was recorded before stays where it was.');
-  if($('#recDel'))$('#recDel').onclick=async()=>{if(confirm('Delete everything Homestead has recorded? This cannot be undone. Live pictures are not affected.')){await api('/api/recording/delete',{});settings('The recording was deleted.')}};
+  if($('#recDel'))$('#recDel').onclick=async()=>{if(confirm('Delete everything Camdwell has recorded? This cannot be undone. Live pictures are not affected.')){await api('/api/recording/delete',{});settings('The recording was deleted.')}};
   $('#pwGo').onclick=async()=>{try{await api('/api/password',{old:$('#pwOld').value,new:$('#pwNew').value});settings('The password was changed.')}catch(e){settings(e.message)}};
   $('#close').onclick=()=>{dlg.close();refresh()};
 }
@@ -158,7 +158,7 @@ function closeBig(){$('#big').style.display='none';bigPlayer&&bigPlayer.stop();b
 addEventListener('keydown',e=>{if(e.key==='Escape')closeBig()}); addEventListener('resize',()=>{const g=$('#grid');if(g)g.style.gridTemplateColumns='repeat('+cols(state.cameras.length)+',1fr)'});
 
 function passwordScreen(first){
-  app.innerHTML='<div class="center"><h1>'+(first?'Welcome to Homestead':'Homestead')+'</h1><p>'+(first?'Choose a password for this page. Anyone who can reach this address will need it to see your cameras.':'Type the password for this page.')+'</p>'+
+  app.innerHTML='<div class="center"><h1>'+(first?'Welcome to Camdwell':'Camdwell')+'</h1><p>'+(first?'Choose a password for this page. Anyone who can reach this address will need it to see your cameras.':'Type the password for this page.')+'</p>'+
     '<input id="pw" type="password" placeholder="Password'+(first?' (8 characters or more)':'')+'" autofocus>'+(first?'<input id="pw2" type="password" placeholder="The same password again">':'')+
     '<button class="primary" id="go">'+(first?'Continue':'Sign in')+'</button><div class="note" id="note"></div></div>';
   const go=async()=>{const p=$('#pw').value; if(first&&p!==$('#pw2').value){$('#note').textContent='The two passwords are not the same.';return}
@@ -170,11 +170,11 @@ async function signOut(){await api('/api/signout',{});refresh()}
 // ---- finding cameras
 const kindWord=d=>d.kind==='recorder'?'Recorder':d.kind==='possible'?'Might be a camera':'Camera';
 function deviceRows(){return devices.map((d,i)=>'<label class="row"><input type="checkbox" data-i="'+i+'" '+(d.sel?'checked':'')+' '+(d.have||d.res==='ok'?'disabled':'')+'><span><b>'+esc([d.maker,d.model].filter(Boolean).join(' ')||kindWord(d))+'</b><small>'+esc(d.ip)+'</small></span>'+
-  '<span class="st '+(d.res==='ok'?'ok':d.res&&d.res!=='trying'?'bad':'')+'">'+(d.have?'already in Homestead':d.res==='ok'?'connected'+(d.pictures>1?' · '+d.pictures+' pictures':''):d.res==='wrong'?'wrong username or password':d.res==='novideo'?'no video found':d.res==='unreachable'?'did not answer':d.res==='trying'?'<span class="spin"></span> signing in…':kindWord(d)==='Might be a camera'?'might be a camera':'found')+'</span></label>').join('')}
+  '<span class="st '+(d.res==='ok'?'ok':d.res&&d.res!=='trying'?'bad':'')+'">'+(d.have?'already in Camdwell':d.res==='ok'?'connected'+(d.pictures>1?' · '+d.pictures+' pictures':''):d.res==='wrong'?'wrong username or password':d.res==='novideo'?'no video found':d.res==='unreachable'?'did not answer':d.res==='trying'?'<span class="spin"></span> signing in…':kindWord(d)==='Might be a camera'?'might be a camera':'found')+'</span></label>').join('')}
 function showDevices(note){
   const waiting=devices.filter(d=>d.sel&&!d.have&&d.res!=='ok').length, done=devices.filter(d=>d.res==='ok').length, refused=devices.filter(d=>d.sel&&d.res==='wrong').length;
   dlg.innerHTML='<h2>'+(devices.length?'Found '+devices.filter(d=>d.kind!=='possible').length+' cameras and recorders':'No cameras found')+'</h2>'+
-    '<p>'+(devices.length?'Type the username and password you use for your cameras (leave the password empty if they have none). Homestead tries it once on each ticked device.':'Check that this machine is on the same network as the cameras. You can also add a camera by its stream address below.')+'</p>'+
+    '<p>'+(devices.length?'Type the username and password you use for your cameras (leave the password empty if they have none). Camdwell tries it once on each ticked device.':'Check that this machine is on the same network as the cameras. You can also add a camera by its stream address below.')+'</p>'+
     (devices.length>3?'<div class="line"><button class="link" id="all">Tick all</button><button class="link" id="none">Untick all</button><span style="color:var(--dim)">'+waiting+' ticked</span></div>':'')+
     '<div class="rows">'+deviceRows()+'</div>'+
     '<div class="line"><input type="text" id="u" placeholder="Username" value="'+esc(window._u||'admin')+'" style="width:150px"><input type="password" id="p" placeholder="Password" style="width:190px"><button class="primary" id="sign" '+(waiting?'':'disabled')+'>'+(refused?'Try on the ones that refused':'Sign in')+'</button></div>'+
@@ -193,7 +193,7 @@ async function scan(){dlg.innerHTML='<h2>Looking for cameras on your network…<
   try{const r=await api('/api/scan',{});devices=r.devices.map(d=>({...d,sel:!d.have&&d.kind!=='possible'&&d.maker!=='go2rtc'}));showDevices()}catch(e){devices=[];showDevices(e.message)}}
 function addCameras(){dlg.showModal();scan()}
 
-async function refresh(){try{state=await api('/api/state')}catch(e){app.innerHTML='<div class="center"><h1>Homestead is not answering</h1><p>'+esc(e.message)+'</p><button onclick="refresh()">Try again</button></div>';return}
+async function refresh(){try{state=await api('/api/state')}catch(e){app.innerHTML='<div class="center"><h1>Camdwell is not answering</h1><p>'+esc(e.message)+'</p><button onclick="refresh()">Try again</button></div>';return}
   if(state.needsSetup)passwordScreen(true);else if(!state.signedIn)passwordScreen(false);else wall()}
 refresh();
 </script></body></html>

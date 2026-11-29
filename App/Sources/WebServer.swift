@@ -162,12 +162,12 @@ enum WebPages {
     """
 
     static func login(note: String) -> String {
-        "<!doctype html><title>Homestead</title>\(style)<form method=post action=/login><h2>Homestead</h2><p style=\"color:#9aa0a6\">Type the passcode shown in Homestead's settings on the Mac.</p><input name=passcode autocomplete=off autocapitalize=off autofocus placeholder=Passcode><button>See my cameras</button><div class=note>\(note)</div></form>"
+        "<!doctype html><title>Camdwell</title>\(style)<form method=post action=/login><h2>Camdwell</h2><p style=\"color:#9aa0a6\">Type the passcode shown in Camdwell's settings on the Mac.</p><input name=passcode autocomplete=off autocapitalize=off autofocus placeholder=Passcode><button>See my cameras</button><div class=note>\(note)</div></form>"
     }
 
     static let wall = """
-    <!doctype html><title>Homestead</title>\(style)
-    <header><b>Homestead</b><span id=count></span><a href=/logout>Sign out</a></header>
+    <!doctype html><title>Camdwell</title>\(style)
+    <header><b>Camdwell</b><span id=count></span><a href=/logout>Sign out</a></header>
     <div class=grid id=grid></div><div id=big><img></div>
     <script>
     const grid=document.getElementById('grid'),big=document.getElementById('big'),bigImg=big.querySelector('img');let open=null;

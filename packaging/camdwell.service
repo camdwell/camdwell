@@ -1,12 +1,12 @@
 [Unit]
-Description=Homestead camera server
+Description=Camdwell camera server
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/homestead-server --data /var/lib/homestead
-User=homestead
-Group=homestead
+ExecStart=/usr/local/bin/camdwell --data /var/lib/camdwell
+User=camdwell
+Group=camdwell
 Restart=on-failure
 RestartSec=3
 # The service needs the network and its own folders, and nothing else.
@@ -31,8 +31,8 @@ SystemCallArchitectures=native
 CapabilityBoundingSet=
 AmbientCapabilities=
 UMask=0077
-ReadWritePaths=/var/lib/homestead
-# Recording to another disk? Add its folder here with:  systemctl edit homestead   then   [Service]  ReadWritePaths=/mnt/your-disk
+ReadWritePaths=/var/lib/camdwell
+# Recording to another disk? Add its folder here with:  systemctl edit camdwell   then   [Service]  ReadWritePaths=/mnt/your-disk
 
 [Install]
 WantedBy=multi-user.target

@@ -1,0 +1,400 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		05EB60000B8F71C5DEBF6FFB /* LivePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0B9552897CCA97598FBA50 /* LivePlayer.swift */; };
+		35CE12F93E9E459CB5D5C69A /* CamKit in Frameworks */ = {isa = PBXBuildFile; productRef = 85D9B1D9F81B00B1D9138182 /* CamKit */; };
+		50E185A03C4823F29BF05873 /* Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21F3872D79D909DAB47DD7CC /* Setup.swift */; };
+		56F378F2A0F3CF3EEDCF057B /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81909ADDC0900070A157826 /* App.swift */; };
+		7CB5E23C7DF9821065A36A35 /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59B00916D726E01815034BB8 /* Remote.swift */; };
+		7E0EDA160594C20C3BCE2AD5 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EDA5842410CB6ACF19552FE /* Recorder.swift */; };
+		9CAB912EA886B97CBBD4F6F3 /* PTZ.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B3F41CC091A7A0C5BD94E28 /* PTZ.swift */; };
+		A8ED2655CE703F434D3944ED /* Snapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8953D5F9C5C53BB470B5F3CB /* Snapshot.swift */; };
+		B217778756414859303DB03C /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43FEF972C84909BC2486EB2 /* Store.swift */; };
+		B42AF15A3586B09B78C95344 /* WebServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DC17CF2F81C107E4A58A58E /* WebServer.swift */; };
+		DD686EFDD84567C6CC8B0AE4 /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E82DBB43600B103C1B62E0D /* Timeline.swift */; };
+		F5B1190F55281D15A453B9DA /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 6E3AD78B59736BD1688B28FA /* AppIcon.icns */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		21F3872D79D909DAB47DD7CC /* Setup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Setup.swift; sourceTree = "<group>"; };
+		264196EB879D8F5B7E7E41B2 /* Camdwell.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Camdwell.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2B3F41CC091A7A0C5BD94E28 /* PTZ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTZ.swift; sourceTree = "<group>"; };
+		3DC17CF2F81C107E4A58A58E /* WebServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebServer.swift; sourceTree = "<group>"; };
+		4F52E88A6A0533C5212F0DD9 /* claude-camdwell */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "claude-camdwell"; path = ..; sourceTree = SOURCE_ROOT; };
+		59B00916D726E01815034BB8 /* Remote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Remote.swift; sourceTree = "<group>"; };
+		5E0B9552897CCA97598FBA50 /* LivePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePlayer.swift; sourceTree = "<group>"; };
+		5E82DBB43600B103C1B62E0D /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
+		6E3AD78B59736BD1688B28FA /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
+		8953D5F9C5C53BB470B5F3CB /* Snapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Snapshot.swift; sourceTree = "<group>"; };
+		8EDA5842410CB6ACF19552FE /* Recorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recorder.swift; sourceTree = "<group>"; };
+		B43FEF972C84909BC2486EB2 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
+		E81909ADDC0900070A157826 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		6C59C561365EDB658A922CC5 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				35CE12F93E9E459CB5D5C69A /* CamKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1B1389E45E5A1138DD513A6E /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				6E3AD78B59736BD1688B28FA /* AppIcon.icns */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		4BE18D9484226A362C884F0C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				264196EB879D8F5B7E7E41B2 /* Camdwell.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		61800B0E24DD253FE0CC7D4E /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				4F52E88A6A0533C5212F0DD9 /* claude-camdwell */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		C54A3D35BA6FD59E19FFA26D /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				E81909ADDC0900070A157826 /* App.swift */,
+				5E0B9552897CCA97598FBA50 /* LivePlayer.swift */,
+				2B3F41CC091A7A0C5BD94E28 /* PTZ.swift */,
+				8EDA5842410CB6ACF19552FE /* Recorder.swift */,
+				59B00916D726E01815034BB8 /* Remote.swift */,
+				21F3872D79D909DAB47DD7CC /* Setup.swift */,
+				8953D5F9C5C53BB470B5F3CB /* Snapshot.swift */,
+				B43FEF972C84909BC2486EB2 /* Store.swift */,
+				5E82DBB43600B103C1B62E0D /* Timeline.swift */,
+				3DC17CF2F81C107E4A58A58E /* WebServer.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		E8ED44DF4A1DDE03D233673B = {
+			isa = PBXGroup;
+			children = (
+				61800B0E24DD253FE0CC7D4E /* Packages */,
+				1B1389E45E5A1138DD513A6E /* Resources */,
+				C54A3D35BA6FD59E19FFA26D /* Sources */,
+				4BE18D9484226A362C884F0C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		06F6A94DA78DED85356220A3 /* Camdwell */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1018EF12894E9ECCC31FCF7C /* Build configuration list for PBXNativeTarget "Camdwell" */;
+			buildPhases = (
+				209A3E8FC20372A38E8A2565 /* Sources */,
+				B0C4B59C176A4F546615086B /* Resources */,
+				6C59C561365EDB658A922CC5 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Camdwell;
+			packageProductDependencies = (
+				85D9B1D9F81B00B1D9138182 /* CamKit */,
+			);
+			productName = Camdwell;
+			productReference = 264196EB879D8F5B7E7E41B2 /* Camdwell.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		ECCD4D3C99003A8E23240DAF /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					06F6A94DA78DED85356220A3 = {
+						DevelopmentTeam = 264RG4C7C6;
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = 7EB6952C2FD0B3943D6B6720 /* Build configuration list for PBXProject "Camdwell" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = E8ED44DF4A1DDE03D233673B;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				6628E708EC5F4C7B72F1A2F5 /* XCLocalSwiftPackageReference ".." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4BE18D9484226A362C884F0C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				06F6A94DA78DED85356220A3 /* Camdwell */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B0C4B59C176A4F546615086B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F5B1190F55281D15A453B9DA /* AppIcon.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		209A3E8FC20372A38E8A2565 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				56F378F2A0F3CF3EEDCF057B /* App.swift in Sources */,
+				05EB60000B8F71C5DEBF6FFB /* LivePlayer.swift in Sources */,
+				9CAB912EA886B97CBBD4F6F3 /* PTZ.swift in Sources */,
+				7E0EDA160594C20C3BCE2AD5 /* Recorder.swift in Sources */,
+				7CB5E23C7DF9821065A36A35 /* Remote.swift in Sources */,
+				50E185A03C4823F29BF05873 /* Setup.swift in Sources */,
+				A8ED2655CE703F434D3944ED /* Snapshot.swift in Sources */,
+				B217778756414859303DB03C /* Store.swift in Sources */,
+				DD686EFDD84567C6CC8B0AE4 /* Timeline.swift in Sources */,
+				B42AF15A3586B09B78C95344 /* WebServer.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		30229C8BDA51389300DAA13B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		BCB853A1CDC5494E80E0C2D6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 264RG4C7C6;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.stephentemkin.camdwell;
+				PRODUCT_NAME = Camdwell;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEVTOOLS;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		E1B2D4410A52CCA5B2291FA0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 264RG4C7C6;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.stephentemkin.camdwell;
+				PRODUCT_NAME = Camdwell;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEVTOOLS;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		E6F2D5D7261698265F9D61F1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1018EF12894E9ECCC31FCF7C /* Build configuration list for PBXNativeTarget "Camdwell" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E1B2D4410A52CCA5B2291FA0 /* Debug */,
+				BCB853A1CDC5494E80E0C2D6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7EB6952C2FD0B3943D6B6720 /* Build configuration list for PBXProject "Camdwell" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E6F2D5D7261698265F9D61F1 /* Debug */,
+				30229C8BDA51389300DAA13B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		6628E708EC5F4C7B72F1A2F5 /* XCLocalSwiftPackageReference ".." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		85D9B1D9F81B00B1D9138182 /* CamKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CamKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = ECCD4D3C99003A8E23240DAF /* Project object */;
+}

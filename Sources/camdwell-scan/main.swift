@@ -1,12 +1,12 @@
 import Foundation
 import CamKit
 
-// camscout: the command-line front end used to test CamKit.
-//   camscout [--json] [--no-sweep]                    find cameras and recorders on the local network
-//   camscout login <ip> <login> [--brand B] [--json]  log in and list the device's streams
-//   camscout watch <ip> <login> [--seconds N] [--main] play a stream and report how it runs
+// camdwell-scan: the command-line front end used to test CamKit.
+//   camdwell-scan [--json] [--no-sweep]                    find cameras and recorders on the local network
+//   camdwell-scan login <ip> <login> [--brand B] [--json]  log in and list the device's streams
+//   camdwell-scan watch <ip> <login> [--seconds N] [--main] play a stream and report how it runs
 // <login> is one of:  --homestead-key K   (the PTZ entry K of the Homestead app's config.json)
-//                     --user U            (password taken from the CAMSCOUT_PASSWORD environment variable)
+//                     --user U            (password taken from the CAMDWELL_PASSWORD environment variable)
 // Passwords are never printed.
 
 let argv = Array(CommandLine.arguments.dropFirst())
@@ -21,7 +21,7 @@ func credentials() -> Credentials? {
               let e = (o["ptz"] as? [String: Any])?[k] as? [String: Any], let u = e["user"] as? String, let p = e["pass"] as? String else { return nil }
         return Credentials(user: u, password: p)
     }
-    if let u = value("--user"), let p = ProcessInfo.processInfo.environment["CAMSCOUT_PASSWORD"] { return Credentials(user: u, password: p) }
+    if let u = value("--user"), let p = ProcessInfo.processInfo.environment["CAMDWELL_PASSWORD"] { return Credentials(user: u, password: p) }
     return nil
 }
 
@@ -39,7 +39,7 @@ func encode<T: Encodable>(_ v: T) -> String {
 }
 
 func loginOrExit(_ ip: String) -> (CameraDetails, Credentials) {
-    guard let c = credentials() else { err("No login given. Use --homestead-key K, or --user U with CAMSCOUT_PASSWORD set."); exit(2) }
+    guard let c = credentials() else { err("No login given. Use --homestead-key K, or --user U with CAMDWELL_PASSWORD set."); exit(2) }
     let dev = FoundDevice(ip: ip, brand: value("--brand"), rtspPort: Int(value("--rtsp-port") ?? "554") ?? 554)
     switch CameraLogin.login(dev, c) {
     case .ok(let d): return (d, c)
@@ -50,7 +50,7 @@ func loginOrExit(_ ip: String) -> (CameraDetails, Credentials) {
 }
 
 if flags.contains("--help") || flags.contains("-h") {
-    print("usage: camscout [--json] [--no-sweep] | login <ip> <login> | watch <ip> <login> [--seconds N] [--main]")
+    print("usage: camdwell-scan [--json] [--no-sweep] | login <ip> <login> | watch <ip> <login> [--seconds N] [--main]")
     exit(0)
 }
 

@@ -32,14 +32,14 @@ struct DeviceSecret: Codable {
 
 /// Passwords live in the Mac's Keychain, never in a file.
 enum Keychain {
-    static let service = "Homestead Cameras"
+    static let service = "Camdwell"
 
     static func save(_ account: String, _ data: Data) -> Bool {
         let q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
         SecItemDelete(q as CFDictionary)
         var add = q
         add[kSecValueData] = data
-        add[kSecAttrLabel] = "Homestead camera login (\(account))"
+        add[kSecAttrLabel] = "Camdwell camera login (\(account))"
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
@@ -67,7 +67,7 @@ final class Library: ObservableObject {
     private let file: URL
 
     init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Homestead Cameras", isDirectory: true)
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Camdwell", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = dir.appendingPathComponent("cameras.json")
         if let d = try? Data(contentsOf: file), let c = try? JSONDecoder().decode([SavedCamera].self, from: d) { cameras = c }

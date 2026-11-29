@@ -122,21 +122,21 @@ struct SetupView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 520)
-        .navigationTitle(lib.cameras.isEmpty ? "Homestead" : "Add Cameras")
+        .navigationTitle(lib.cameras.isEmpty ? "Camdwell" : "Add Cameras")
     }
 
     var welcome: some View {
         VStack(spacing: 18) {
             Spacer()
             Image(systemName: "video.fill").font(.system(size: 54)).foregroundStyle(.tint)
-            Text(lib.cameras.isEmpty ? "Welcome to Homestead" : "Add more cameras").font(.largeTitle.weight(.semibold))
-            Text(lib.cameras.isEmpty ? "Homestead finds the cameras on your network and shows them all on one screen. Your video stays on your network."
-                 : "Homestead looks at your network again. Cameras you already have stay as they are.")
+            Text(lib.cameras.isEmpty ? "Welcome to Camdwell" : "Add more cameras").font(.largeTitle.weight(.semibold))
+            Text(lib.cameras.isEmpty ? "Camdwell finds the cameras on your network and shows them all on one screen. Your video stays on your network."
+                 : "Camdwell looks at your network again. Cameras you already have stay as they are.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 460)
             Button { model.scan() } label: { Text(lib.cameras.isEmpty ? "Find my cameras" : "Look for cameras").frame(minWidth: 180) }
                 .controlSize(.large).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             if lib.cameras.isEmpty {
-                Text("macOS will ask to let Homestead find devices on your local network. Choose Allow, or it cannot see your cameras.")
+                Text("macOS will ask to let Camdwell find devices on your local network. Choose Allow, or it cannot see your cameras.")
                     .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
             }
             Spacer()
@@ -167,7 +167,7 @@ struct SetupView: View {
             case .wrong: Label("wrong username or password", systemImage: "lock.fill").foregroundStyle(.orange)
             case .noVideo(let why): Label("no video found", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).help(why)
             case .unreachable: Label("did not answer", systemImage: "wifi.slash").foregroundStyle(.orange)
-            case .have: Text("already in Homestead").foregroundStyle(.secondary)
+            case .have: Text("already in Camdwell").foregroundStyle(.secondary)
             }
         }
         .font(.callout)
@@ -181,7 +181,7 @@ struct SetupView: View {
                 Text("Check that this Mac is on the same network as the cameras, and that you chose Allow when macOS asked about your local network (System Settings → Privacy & Security → Local Network). You can also add a camera by its address below.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Type the username and password you use for your cameras (leave the password empty if they have none). Homestead tries it once on each ticked device and keeps it in your Mac's Keychain.")
+                Text("Type the username and password you use for your cameras (leave the password empty if they have none). Camdwell tries it once on each ticked device and keeps it in your Mac's Keychain.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if model.rows.count > 3 {

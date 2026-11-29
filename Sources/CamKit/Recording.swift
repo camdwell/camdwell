@@ -88,7 +88,7 @@ public final class Recording {
 
     // MARK: where
 
-    private func marker(_ u: URL) -> URL { u.appendingPathComponent(".homestead-recordings") }
+    private func marker(_ u: URL) -> URL { u.appendingPathComponent(".camdwell-recordings") }
     /// True once the folder holds its marker file: the caller should remember that, and say so next time (`usedBefore`).
     public var markerFound: Bool { FileManager.default.fileExists(atPath: marker(wanted).path) }
 
@@ -104,7 +104,7 @@ public final class Recording {
         }
         if expectMarker, u == wanted, !fm.fileExists(atPath: marker(u).path) { return false }
         guard (try? fm.createDirectory(at: u, withIntermediateDirectories: true)) != nil, fm.isWritableFile(atPath: u.path) else { return false }
-        if u == wanted, !fm.fileExists(atPath: marker(u).path) { fm.createFile(atPath: marker(u).path, contents: Data("Homestead keeps its recording in this folder.\n".utf8)) }
+        if u == wanted, !fm.fileExists(atPath: marker(u).path) { fm.createFile(atPath: marker(u).path, contents: Data("Camdwell keeps its recording in this folder.\n".utf8)) }
         return true
     }
 
@@ -121,7 +121,7 @@ public final class Recording {
             else {
                 if fd >= 0 { close(fd) }
                 scratch = true
-                root = FileManager.default.temporaryDirectory.appendingPathComponent("homestead-rec-\(getpid())", isDirectory: true)
+                root = FileManager.default.temporaryDirectory.appendingPathComponent("camdwell-rec-\(getpid())", isDirectory: true)
                 try? FileManager.default.removeItem(at: root)
                 try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             }
@@ -430,7 +430,7 @@ public final class Recording {
         return measured ? Int64(rate * 86_400) : nil
     }
 
-    /// Free space Homestead never eats into: recorders that fill a disk to the last byte break it for everything else.
+    /// Free space Camdwell never eats into: recorders that fill a disk to the last byte break it for everything else.
     public static func reserve(total: Int64) -> Int64 { max(5_000_000_000, total / 20) }
 
     private func remove(_ id: String, _ t: Track, _ chunk: Int32) {
@@ -476,7 +476,7 @@ public final class Recording {
             early += 1
         }
         let short = early > 0 || free < floor
-        setState(available: true, notice: short ? "The recording disk is nearly full, so Homestead is keeping fewer days than you asked for. Choose a larger disk or fewer days in Settings." : "")
+        setState(available: true, notice: short ? "The recording disk is nearly full, so Camdwell is keeping fewer days than you asked for. Choose a larger disk or fewer days in Settings." : "")
     }
 
     /// Deletes everything recorded so far. Recording carries on from each camera's next complete picture.

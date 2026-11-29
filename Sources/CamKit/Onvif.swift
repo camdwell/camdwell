@@ -157,7 +157,7 @@ public final class OnvifClient {
         }
         let profs = call(media, "<GetProfiles xmlns=\"http://www.onvif.org/ver10/media/wsdl\"/>")
         if refused(profs) { return .wrongPassword }
-        if ProcessInfo.processInfo.environment["CAMSCOUT_DEBUG"] != nil {
+        if ProcessInfo.processInfo.environment["CAMDWELL_DEBUG"] != nil {
             let all = blocks("Profiles", profs.xml)
             FileHandle.standardError.write(Data("profiles: \(all.count) [\(all.compactMap { attr("token", $0.attrs) }.joined(separator: ", "))] xml \(profs.xml.count) bytes\n".utf8))
         }
@@ -221,7 +221,7 @@ public final class OnvifClient {
     public func presets(service: URL, profile: String) -> [Preset] {
         prepareClock()
         let r = call(service, "<GetPresets xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(profile)</ProfileToken></GetPresets>")
-        if ProcessInfo.processInfo.environment["CAMSCOUT_DEBUG"] != nil {
+        if ProcessInfo.processInfo.environment["CAMDWELL_DEBUG"] != nil {
             let body = r.xml.range(of: "GetPresetsResponse").map { String(r.xml[$0.lowerBound...].prefix(700)) } ?? String(r.xml.prefix(300))
             FileHandle.standardError.write(Data(("presets xml: " + body + "\n").utf8))
         }

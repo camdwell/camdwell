@@ -106,7 +106,7 @@ public final class RTSPClient {
     private func send(_ method: String, _ target: String, _ headers: [String] = []) {
         cseq += 1
         lastRequest = (method, target, headers)
-        var s = "\(method) \(target) RTSP/1.0\r\nCSeq: \(cseq)\r\nUser-Agent: Homestead/0.1\r\n"
+        var s = "\(method) \(target) RTSP/1.0\r\nCSeq: \(cseq)\r\nUser-Agent: Camdwell/0.1\r\n"
         if let c = creds, challenge != nil { s += "Authorization: " + challenge!.header(method: method, uri: target, c) + "\r\n" }
         if !session.isEmpty { s += "Session: \(session)\r\n" }
         for h in headers { s += h + "\r\n" }

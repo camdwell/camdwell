@@ -24,7 +24,7 @@ final class RemoteAccess: ObservableObject {
     private let binDir: URL
 
     init() {
-        binDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Homestead Cameras/bin", isDirectory: true)
+        binDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Camdwell/bin", isDirectory: true)
         passcode = Keychain.load("remote-passcode").flatMap { String(data: $0, encoding: .utf8) } ?? ""
         if passcode.isEmpty { newPasscode() }
         hasToken = Keychain.load("remote-tunnel-token") != nil
@@ -84,7 +84,7 @@ final class RemoteAccess: ObservableObject {
         p.executableURL = connector
         var env = ProcessInfo.processInfo.environment
         // The connector gets a home folder of its own: a quick link refuses to start if it finds an existing
-        // Cloudflare configuration, and Homestead must not disturb one the user already has.
+        // Cloudflare configuration, and Camdwell must not disturb one the user already has.
         let home = binDir.deletingLastPathComponent().appendingPathComponent("cloudflared-home", isDirectory: true)
         try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         env["HOME"] = home.path
@@ -181,7 +181,7 @@ struct RemoteSettings: View {
         case .off: EmptyView()
         case .needsConnector:
             VStack(alignment: .leading, spacing: 6) {
-                Text("This needs Cloudflare's connector, a small program made and signed by Cloudflare (about 40 MB). Homestead downloads it from Cloudflare's own release page and checks the signature before using it.")
+                Text("This needs Cloudflare's connector, a small program made and signed by Cloudflare (about 40 MB). Camdwell downloads it from Cloudflare's own release page and checks the signature before using it.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("Download Cloudflare's Connector") { remote.downloadConnector() }
             }
@@ -190,7 +190,7 @@ struct RemoteSettings: View {
         case .failed(let why): Label(why, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         case .on(let link):
             if link.isEmpty {
-                Label(remote.way == .own ? "Homestead is answering on this Mac, port \(WebServer.port). Type your web address below to get a link and a code to scan."
+                Label(remote.way == .own ? "Camdwell is answering on this Mac, port \(WebServer.port). Type your web address below to get a link and a code to scan."
                       : "Connected to Cloudflare. Type the web address you gave the tunnel below to get a link and a code to scan.", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
             } else {
@@ -223,7 +223,7 @@ struct RemoteSettings: View {
                     .pickerStyle(.radioGroup)
                     switch remote.way {
                     case .quick:
-                        Text("Cloudflare gives you a web address straight away, free and without an account. The address is a random one and changes every time Homestead starts, and Cloudflare offers it for trying things out, not as a permanent service. For an address that stays the same, use one of the other two ways.")
+                        Text("Cloudflare gives you a web address straight away, free and without an account. The address is a random one and changes every time Camdwell starts, and Cloudflare offers it for trying things out, not as a permanent service. For an address that stays the same, use one of the other two ways.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     case .tunnel:
                         VStack(alignment: .leading, spacing: 6) {
@@ -237,7 +237,7 @@ struct RemoteSettings: View {
                         }
                     case .own:
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("If you already run a reverse proxy or forward a port on your router, point it at this Mac on port \(WebServer.port). Homestead then also answers other devices on your home network. Use HTTPS on the outside: without it the passcode travels in the clear.")
+                            Text("If you already run a reverse proxy or forward a port on your router, point it at this Mac on port \(WebServer.port). Camdwell then also answers other devices on your home network. Use HTTPS on the outside: without it the passcode travels in the clear.")
                                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             TextField("Your address, e.g. cameras.example.com", text: $remote.hostname)
                         }
@@ -255,7 +255,7 @@ struct RemoteSettings: View {
                         }
                     }
                 } footer: {
-                    Text("Anyone who opens your link must type this passcode. After five wrong guesses nobody can try again for five minutes. Away from home you see still pictures that refresh every two seconds; your cameras' logins and the recording are never offered over the link. Homestead has to be open on this Mac, and the Mac awake, for the link to work.")
+                    Text("Anyone who opens your link must type this passcode. After five wrong guesses nobody can try again for five minutes. Away from home you see still pictures that refresh every two seconds; your cameras' logins and the recording are never offered over the link. Camdwell has to be open on this Mac, and the Mac awake, for the link to work.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
