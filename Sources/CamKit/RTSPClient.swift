@@ -309,6 +309,9 @@ public final class RTSPClient {
         guard let first = nal.first else { return }
         if codec == .h265 {
             let t = (first >> 1) & 0x3f
+            // Only the base layer is video a decoder can use. Some cameras follow each keyframe with a few private
+            // bytes on another layer that read as a keyframe slice; passing them on gets the keyframe refused.
+            guard nal.count >= 2, (first & 1) == 0, nal[nal.startIndex + 1] >> 3 == 0 else { return }
             switch t {
             case 32, 33, 34: param(t, nal, need: [32, 33, 34])
             case 35, 39, 40: break
