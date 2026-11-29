@@ -305,7 +305,7 @@ struct DetectionSettings: View {
             }
             Section {
                 Toggle("Recognise people, cats and dogs", isOn: $recognise).disabled(!detect)
-                Text("When something moves, your Mac looks at the picture and marks the event if it sees a person, a cat or a dog. This is done on this Mac by macOS itself, using its graphics chip. No picture leaves your Mac. Cars and other objects are not recognised yet.")
+                Text("When something moves, your Mac looks at the picture and marks the event if it sees a person, a cat or a dog. This is done on this Mac by macOS itself, using its graphics chip. No picture leaves your Mac. It works best where people are seen from the front or the side: a camera looking steeply down on them may not recognise them. Cars and other objects are not recognised yet.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }

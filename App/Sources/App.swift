@@ -485,6 +485,8 @@ enum DevTest {
     static func start(lib: Library, setup: SetupModel, playback: Playback, closeSetup: @escaping () -> Void) {
         let args = CommandLine.arguments
         if args.contains("--dev-reset") { lib.removeAll() }
+        // `--dev-sound`: the enlarged view's sound is switched on, decoded and played, but at no volume
+        if args.contains("--dev-sound") { SoundPlayer.silent = true; UserDefaults.standard.set(true, forKey: "sound") }
         if let key = arg("--dev-setup") {
             let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Homestead/config.json")
             guard let d = try? Data(contentsOf: url), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
@@ -541,10 +543,11 @@ enum DevTest {
                         }
                         let pl = Recorder.shared.place
                         let out: [String: Any] = ["cameras": rows, "recordingBytes": Recorder.shared.bytesOnDisk, "lookBackEndedEarly": wasLive,
-                                                  "soundFiles": ((try? FileManager.default.subpathsOfDirectory(atPath: pl.path)) ?? []).filter { $0.hasSuffix(".aud") }.count,
+                                                  "soundFramesPlayed": SoundPlayer.played, "soundFiles": ((try? FileManager.default.subpathsOfDirectory(atPath: pl.path)) ?? []).filter { $0.hasSuffix(".aud") }.count,
                                                   "recAvailable": Recorder.shared.available, "recNotice": Recorder.shared.notice, "recPath": pl.path,
                                                   "recVolume": pl.volume, "recFreeGB": Double(pl.freeBytes) / 1e9, "perDayGB": Double(Recorder.shared.bytesPerDay() ?? -1) / 1e9]
                         func finish(_ out: [String: Any]) {
+                            if args.contains("--dev-sound") { UserDefaults.standard.set(false, forKey: "sound") }
                             let data = (try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])) ?? Data()
                             try? data.write(to: URL(fileURLWithPath: path))
                             print("dev: report written"); fflush(stdout)

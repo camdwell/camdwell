@@ -12,6 +12,10 @@ final class SoundPlayer {
     private var converter: AVAudioConverter?
     private var aac: AVAudioFormat?
     private var pending = 0                    // sample frames handed to the speakers and not yet played
+    /// Sample frames that have finished playing since launch, over every player (for the tests).
+    static var played = 0
+    /// Set by the tests: everything is decoded and played as usual, at no volume.
+    static var silent = false
     private let lock = NSLock()
 
     /// One packet of sound as the camera sent it.
@@ -27,7 +31,7 @@ final class SoundPlayer {
             lock.lock(); pending += n; lock.unlock()
             node.scheduleBuffer(buf) { [weak self] in
                 guard let self else { return }
-                self.lock.lock(); self.pending = max(0, self.pending - n); self.lock.unlock()
+                self.lock.lock(); self.pending = max(0, self.pending - n); SoundPlayer.played += n; self.lock.unlock()
             }
             if !node.isPlaying { node.play() }
         }
@@ -56,6 +60,7 @@ final class SoundPlayer {
         let e = AVAudioEngine(), n = AVAudioPlayerNode()
         e.attach(n)
         e.connect(n, to: e.mainMixerNode, format: out)
+        if SoundPlayer.silent { e.mainMixerNode.outputVolume = 0 }
         do { try e.start() } catch { return false }
         engine = e; node = n; format = f; pcm = out; converter = nil; aac = nil
         lock.lock(); pending = 0; lock.unlock()
