@@ -355,3 +355,39 @@ final class TCPConn {
         return String(decoding: got, as: UTF8.self)
     }
 }
+
+// MARK: listening (the server's side of a connection)
+
+/// Opens a listening TCP socket on `port`. `loopbackOnly` accepts connections from this machine alone.
+public func listenTCP(port: UInt16, loopbackOnly: Bool) -> Int32 {
+    let s = socket(AF_INET, kStream, 0)
+    guard s >= 0 else { return -1 }
+    var one: Int32 = 1
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+    var a = sockaddrIn(loopbackOnly ? 0x7f00_0001 : 0, port)
+    let r = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+    guard r == 0, listen(s, 64) == 0 else { close(s); return -1 }
+    return s
+}
+
+/// Waits for the next incoming connection. Returns its socket and the caller's address, or nil when the listener closed.
+public func acceptTCP(_ listener: Int32) -> (fd: Int32, from: String)? {
+    var src = sockaddr_in()
+    var sl = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let fd = withUnsafeMutablePointer(to: &src) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { accept(listener, $0, &sl) } }
+    guard fd >= 0 else { return nil }
+    quietPipe(fd)
+    return (fd, ipString(UInt32(bigEndian: src.sin_addr.s_addr)))
+}
+
+/// Reads up to `max` bytes, waiting at most `timeout` seconds. nil when the other side has gone.
+public func tcpRead(_ fd: Int32, max: Int = 16384, timeout: Double = 15) -> Data? {
+    var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+    guard poll(&pfd, 1, Int32(timeout * 1000)) > 0 else { return nil }
+    var buf = [UInt8](repeating: 0, count: max)
+    let n = recv(fd, &buf, max, 0)
+    return n > 0 ? Data(buf[0..<n]) : nil
+}
+
+public func tcpWrite(_ fd: Int32, _ data: Data) -> Bool { tcpSend(fd, data) }
+public func tcpClose(_ fd: Int32) { shutClose(fd) }

@@ -7,6 +7,8 @@ public final class RTSPClient {
 
     public var onParams: ((Codec, [Data]) -> Void)?
     public var onAU: (([Data], Bool) -> Void)?
+    /// Like `onAU`, with the frame's own clock reading from the camera (1/90000 s units, wrapping every 13 hours).
+    public var onFrame: (([Data], Bool, UInt32) -> Void)?
     public var onBytes: ((Int) -> Void)?
     /// Called once when the stream ends, with a reason a person can read.
     public var onClose: ((String) -> Void)?
@@ -341,6 +343,7 @@ public final class RTSPClient {
     private func flush() {
         guard !au.isEmpty else { return }
         onAU?(au, auKey)
+        onFrame?(au, auKey, curTS)
         au = []
         auKey = false
     }

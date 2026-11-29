@@ -1,0 +1,210 @@
+import Foundation
+
+// Video for web browsers. A browser cannot play a camera's stream as it comes, but it can play the very same
+// compressed pictures once they are wrapped as "fragmented MP4". Nothing is decoded or re-encoded here: each frame
+// is put in an envelope the browser understands, which is why this costs almost no processing.
+
+/// Reads a run of bits (used to pull the picture size out of a stream's parameter sets).
+struct BitReader {
+    private let b: [UInt8]
+    private var pos = 0
+    var ok = true
+
+    /// `nal` is one parameter set; the "emulation prevention" bytes the stream adds (00 00 03) are taken out first.
+    init(nal: Data) {
+        var out = [UInt8]()
+        var zeros = 0
+        for x in nal {
+            if zeros >= 2 && x == 3 { zeros = 0; continue }
+            zeros = x == 0 ? zeros + 1 : 0
+            out.append(x)
+        }
+        b = out
+    }
+
+    mutating func bits(_ n: Int) -> UInt32 {
+        var v: UInt32 = 0
+        for _ in 0..<n {
+            guard pos < b.count * 8 else { ok = false; return 0 }
+            v = v << 1 | UInt32((b[pos / 8] >> UInt8(7 - pos % 8)) & 1)
+            pos += 1
+        }
+        return v
+    }
+    mutating func skip(_ n: Int) { pos += n; if pos > b.count * 8 { ok = false } }
+    mutating func ue() -> UInt32 {
+        var zeros = 0
+        while bits(1) == 0 { zeros += 1; if !ok || zeros > 31 { ok = false; return 0 } }
+        return zeros == 0 ? 0 : (1 << UInt32(zeros)) - 1 + bits(zeros)
+    }
+    mutating func se() -> Int32 { let k = ue(); return k & 1 == 1 ? Int32((k + 1) / 2) : -Int32(k / 2) }
+}
+
+/// What a browser needs to know about a stream before it can play it.
+public struct VideoTrack: Equatable {
+    public let codec: RTSPClient.Codec
+    public let width: Int
+    public let height: Int
+    /// The parameter sets, in the order the stream gives them (H.264: SPS, PPS; H.265: VPS, SPS, PPS).
+    public let sets: [Data]
+    /// The codec name in the form browsers ask for, e.g. "avc1.640028".
+    public let codecString: String
+    public var mime: String { "video/mp4; codecs=\"\(codecString)\"" }
+    // H.265 only: the profile fields copied into the MP4 header
+    let ptl: [UInt8]            // 12 bytes: space/tier/profile, 4 compatibility, 6 constraint, level
+    let chroma: UInt8, lumaDepth: UInt8, chromaDepth: UInt8
+}
+
+public enum FMP4 {
+    public static let timescale: UInt32 = 90_000
+
+    /// Works out the picture size and codec name from a stream's parameter sets. nil when they cannot be read.
+    public static func track(_ codec: RTSPClient.Codec, _ sets: [Data]) -> VideoTrack? {
+        codec == .h264 ? h264(sets) : h265(sets)
+    }
+
+    private static func h264(_ sets: [Data]) -> VideoTrack? {
+        guard sets.count >= 2, sets[0].count > 4 else { return nil }
+        let sps = sets[0]
+        var r = BitReader(nal: sps)
+        r.skip(8)                                   // NAL header
+        let profile = r.bits(8); r.skip(16)
+        _ = r.ue()
+        var chroma: UInt32 = 1
+        if [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135].contains(profile) {
+            chroma = r.ue()
+            if chroma == 3 { r.skip(1) }
+            _ = r.ue(); _ = r.ue(); r.skip(1)
+            if r.bits(1) == 1 {                      // scaling matrices: read past them
+                for i in 0..<(chroma == 3 ? 12 : 8) where r.bits(1) == 1 {
+                    var last: Int32 = 8, next: Int32 = 8
+                    for _ in 0..<(i < 6 ? 16 : 64) {
+                        if next != 0 { next = (last + r.se() + 256) % 256 }
+                        last = next == 0 ? last : next
+                    }
+                }
+            }
+        }
+        _ = r.ue()
+        let poc = r.ue()
+        if poc == 0 { _ = r.ue() } else if poc == 1 {
+            r.skip(1); _ = r.se(); _ = r.se()
+            let n = r.ue(); guard n < 256 else { return nil }
+            for _ in 0..<n { _ = r.se() }
+        }
+        _ = r.ue(); r.skip(1)
+        let wMbs = r.ue() + 1, hUnits = r.ue() + 1
+        let frameOnly = r.bits(1)
+        if frameOnly == 0 { r.skip(1) }
+        r.skip(1)
+        var cl: UInt32 = 0, cr: UInt32 = 0, ct: UInt32 = 0, cb: UInt32 = 0
+        if r.bits(1) == 1 { cl = r.ue(); cr = r.ue(); ct = r.ue(); cb = r.ue() }
+        guard r.ok, wMbs < 1000, hUnits < 1000 else { return nil }
+        let cx: UInt32 = chroma == 0 || chroma == 3 ? 1 : 2, cy: UInt32 = (chroma == 1 ? 2 : 1) * (2 - frameOnly)
+        let w = Int(wMbs * 16) - Int((cl + cr) * cx), h = Int((2 - frameOnly) * hUnits * 16) - Int((ct + cb) * cy)
+        guard w > 0, h > 0 else { return nil }
+        let name = "avc1." + [sps[sps.startIndex + 1], sps[sps.startIndex + 2], sps[sps.startIndex + 3]].map { String(format: "%02x", $0) }.joined()
+        return VideoTrack(codec: .h264, width: w, height: h, sets: Array(sets.prefix(2)), codecString: name, ptl: [], chroma: 1, lumaDepth: 0, chromaDepth: 0)
+    }
+
+    private static func h265(_ sets: [Data]) -> VideoTrack? {
+        guard sets.count >= 3, sets[1].count > 15 else { return nil }
+        var r = BitReader(nal: sets[1])
+        r.skip(16)                                  // NAL header
+        r.skip(4)
+        let subLayers = Int(r.bits(3))
+        r.skip(1)
+        var ptl = [UInt8]()
+        for _ in 0..<12 { ptl.append(UInt8(r.bits(8))) }
+        var present = [(Bool, Bool)]()
+        for _ in 0..<subLayers { present.append((r.bits(1) == 1, r.bits(1) == 1)) }
+        if subLayers > 0 { r.skip(2 * (8 - subLayers)) }
+        for p in present { if p.0 { r.skip(88) }; if p.1 { r.skip(8) } }
+        _ = r.ue()
+        let chroma = r.ue()
+        if chroma == 3 { r.skip(1) }
+        var w = Int(r.ue()), h = Int(r.ue())
+        if r.bits(1) == 1 {
+            let l = Int(r.ue()), rr = Int(r.ue()), t = Int(r.ue()), bb = Int(r.ue())
+            let cx = chroma == 1 || chroma == 2 ? 2 : 1, cy = chroma == 1 ? 2 : 1
+            w -= cx * (l + rr); h -= cy * (t + bb)
+        }
+        let luma = r.ue(), chromaDepth = r.ue()
+        guard r.ok, w > 0, h > 0, w < 20000, h < 20000, luma < 8, chromaDepth < 8 else { return nil }
+        // the name browsers want: profile, compatibility flags (bit-reversed), tier and level, then the constraint bytes
+        let space = ["", "A", "B", "C"][Int(ptl[0] >> 6)]
+        var compat = UInt32(ptl[1]) << 24 | UInt32(ptl[2]) << 16 | UInt32(ptl[3]) << 8 | UInt32(ptl[4])
+        var rev: UInt32 = 0
+        for _ in 0..<32 { rev = rev << 1 | (compat & 1); compat >>= 1 }
+        var constraint = Array(ptl[5...10])
+        while let last = constraint.last, last == 0 { constraint.removeLast() }
+        var name = "hvc1.\(space)\(ptl[0] & 0x1f).\(String(rev, radix: 16)).\((ptl[0] >> 5) & 1 == 1 ? "H" : "L")\(ptl[11])"
+        for c in constraint { name += "." + String(c, radix: 16) }
+        return VideoTrack(codec: .h265, width: w, height: h, sets: Array(sets.prefix(3)), codecString: name, ptl: ptl,
+                          chroma: UInt8(chroma), lumaDepth: UInt8(luma), chromaDepth: UInt8(chromaDepth))
+    }
+
+    // MARK: boxes
+
+    private static func u32(_ v: UInt32) -> [UInt8] { [UInt8(v >> 24), UInt8(v >> 16 & 255), UInt8(v >> 8 & 255), UInt8(v & 255)] }
+    private static func u16(_ v: Int) -> [UInt8] { [UInt8(v >> 8 & 255), UInt8(v & 255)] }
+    private static func u64(_ v: UInt64) -> [UInt8] { u32(UInt32(v >> 32)) + u32(UInt32(v & 0xffff_ffff)) }
+    private static func box(_ type: String, _ parts: [UInt8]...) -> [UInt8] {
+        let body = parts.flatMap { $0 }
+        return u32(UInt32(body.count + 8)) + Array(type.utf8) + body
+    }
+    private static func full(_ type: String, version: UInt8 = 0, flags: UInt32 = 0, _ parts: [UInt8]...) -> [UInt8] {
+        let body = parts.flatMap { $0 }
+        return u32(UInt32(body.count + 12)) + Array(type.utf8) + [version, UInt8(flags >> 16 & 255), UInt8(flags >> 8 & 255), UInt8(flags & 255)] + body
+    }
+    private static let matrix: [UInt8] = u32(0x10000) + u32(0) + u32(0) + u32(0) + u32(0x10000) + u32(0) + u32(0) + u32(0) + u32(0x4000_0000)
+
+    /// The header a browser needs once, before any pictures.
+    public static func initSegment(_ t: VideoTrack) -> Data {
+        var config: [UInt8]
+        if t.codec == .h264 {
+            let sps = [UInt8](t.sets[0]), pps = [UInt8](t.sets[1])
+            config = box("avcC", [1, sps[1], sps[2], sps[3], 0xff, 0xe1], u16(sps.count), sps, [1], u16(pps.count), pps)
+        } else {
+            var body: [UInt8] = [1] + Array(t.ptl[0...11])
+            body += [0xf0, 0x00, 0xfc, 0xfc | t.chroma, 0xf8 | t.lumaDepth, 0xf8 | t.chromaDepth, 0, 0, 0x0f, 3]
+            for (i, type) in [UInt8(32), 33, 34].enumerated() {
+                let s = [UInt8](t.sets[i])
+                body += [0x80 | type] + u16(1) + u16(s.count) + s
+            }
+            config = box("hvcC", body)
+        }
+        let entry = box(t.codec == .h264 ? "avc1" : "hvc1",
+                        [0, 0, 0, 0, 0, 0], u16(1), [UInt8](repeating: 0, count: 16), u16(t.width), u16(t.height),
+                        u32(0x0048_0000), u32(0x0048_0000), u32(0), u16(1), [UInt8](repeating: 0, count: 32), u16(0x18), [0xff, 0xff], config)
+        let stbl = box("stbl", full("stsd", u32(1), entry), full("stts", u32(0)), full("stsc", u32(0)), full("stsz", u32(0), u32(0)), full("stco", u32(0)))
+        let minf = box("minf", full("vmhd", flags: 1, [0, 0, 0, 0, 0, 0, 0, 0]), box("dinf", full("dref", u32(1), full("url ", flags: 1))), stbl)
+        let mdia = box("mdia", full("mdhd", u32(0), u32(0), u32(timescale), u32(0), [0x55, 0xc4, 0, 0]),
+                       full("hdlr", u32(0), Array("vide".utf8), u32(0), u32(0), u32(0), Array("Homestead\0".utf8)), minf)
+        let trak = box("trak", full("tkhd", flags: 3, u32(0), u32(0), u32(1), u32(0), u32(0), u32(0), u32(0), [0, 0, 0, 0], [0, 0, 0, 0], matrix,
+                                    u32(UInt32(t.width) << 16), u32(UInt32(t.height) << 16)), mdia)
+        let mvhd = full("mvhd", u32(0), u32(0), u32(timescale), u32(0), u32(0x10000), [1, 0, 0, 0], u32(0), u32(0), matrix, [UInt8](repeating: 0, count: 24), u32(2))
+        let moov = box("moov", mvhd, trak, box("mvex", full("trex", u32(1), u32(1), u32(0), u32(0), u32(0))))
+        let ftyp = box("ftyp", Array("isom".utf8), u32(0x200), Array("isomiso6mp41".utf8), Array((t.codec == .h264 ? "avc1" : "hvc1").utf8))
+        return Data(ftyp + moov)
+    }
+
+    /// One picture in its envelope. `time` and `duration` are in units of 1/90000 s.
+    public static func fragment(sequence: UInt32, time: UInt64, duration: UInt32, nals: [Data], key: Bool) -> Data {
+        var size = 0
+        for n in nals { size += 4 + n.count }
+        let flags: UInt32 = key ? 0x0200_0000 : 0x0101_0000
+        // trun: data offset, then one sample with its duration, size and flags
+        func moof(_ offset: UInt32) -> [UInt8] {
+            box("moof", full("mfhd", u32(sequence)),
+                box("traf", full("tfhd", flags: 0x020000, u32(1)), full("tfdt", version: 1, u64(time)),
+                    full("trun", flags: 0x000701, u32(1), u32(offset), u32(duration), u32(UInt32(size)), u32(flags))))
+        }
+        let head = moof(UInt32(moof(0).count + 8))
+        var out = Data(capacity: head.count + 8 + size)
+        out.append(contentsOf: head)
+        out.append(contentsOf: u32(UInt32(size + 8)) + Array("mdat".utf8))
+        for n in nals { out.append(contentsOf: u32(UInt32(n.count))); out.append(n) }
+        return out
+    }
+}
