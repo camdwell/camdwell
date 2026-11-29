@@ -87,12 +87,18 @@ if argv.first == "ptz", argv.count > 1 {
     exit(0)
 }
 
-if argv.first == "watch", argv.count > 1 {
-    let (d, c) = loginOrExit(argv[1])
+if (argv.first == "watch" || argv.first == "watch-url"), argv.count > 1 {
+    // watch <ip> <login> logs in and plays the device's stream; watch-url <rtsp address> plays an address as it is
     let seconds = Double(value("--seconds") ?? "8") ?? 8
-    let index = max(0, (Int(value("--picture") ?? "1") ?? 1) - 1)
-    let ch = d.channels[min(index, d.channels.count - 1)]
-    let s = flags.contains("--main") ? ch.main : ch.sub
+    var s = StreamInfo(name: "", codec: "?", width: 0, height: 0, fps: nil, url: argv[1], source: "0")
+    var c: Credentials? = credentials()
+    if argv.first == "watch" {
+        let (d, cr) = loginOrExit(argv[1])
+        let index = max(0, (Int(value("--picture") ?? "1") ?? 1) - 1)
+        let ch = d.channels[min(index, d.channels.count - 1)]
+        s = flags.contains("--main") ? ch.main : ch.sub
+        c = cr
+    }
     guard let url = URL(string: s.url) else { err("bad stream address"); exit(6) }
     let q = DispatchQueue(label: "watch")
     let client = RTSPClient(url: url, credentials: c, queue: q)
@@ -108,9 +114,10 @@ if argv.first == "watch", argv.count > 1 {
         client.stop()
         let gaps = zip(keys, keys.dropFirst()).map { $1 - $0 }
         let first = keys.first.map { String(format: "%.1f s", $0) } ?? "never"
-        print(String(format: "%@  %@  %d frames in %.0f s (%.1f fps)  %.0f kbps  first picture after %@  keyframes every %@",
-                     shown(s.url), codec, frames, seconds, Double(frames) / seconds, Double(bytes) * 8 / 1000 / seconds, first,
-                     gaps.isEmpty ? "?" : String(format: "%.1f s", gaps.reduce(0, +) / Double(gaps.count))))
+        // (no "%@" here: on Linux that format only takes Objective-C objects)
+        let every = gaps.isEmpty ? "?" : String(format: "%.1f s", gaps.reduce(0, +) / Double(gaps.count))
+        let rate = String(format: "%d frames in %.0f s (%.1f fps)  %.0f kbps", frames, seconds, Double(frames) / seconds, Double(bytes) * 8 / 1000 / seconds)
+        print("\(shown(s.url))  \(codec)  \(rate)  first picture after \(first)  keyframes every \(every)")
         if let closed { print("stream ended: \(closed)") }
     }
     exit(frames > 0 ? 0 : 7)

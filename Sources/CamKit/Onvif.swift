@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 
 /// One video stream a camera offers.
 public struct StreamInfo: Codable, Equatable {
@@ -12,6 +11,10 @@ public struct StreamInfo: Codable, Equatable {
     public var url: String
     /// Which lens or recorder channel this stream belongs to.
     public var source: String
+
+    public init(name: String, codec: String, width: Int, height: Int, fps: Int?, url: String, source: String) {
+        self.name = name; self.codec = codec; self.width = width; self.height = height; self.fps = fps; self.url = url; self.source = source
+    }
 }
 
 /// One picture source: a camera, one lens of a multi-lens camera, or one channel of a recorder.
@@ -90,7 +93,7 @@ public final class OnvifClient {
         let f = ISO8601DateFormatter()
         let created = f.string(from: Date().addingTimeInterval(clockOffset))
         var d = Data(nonce); d.append(Data(created.utf8)); d.append(Data(creds.password.utf8))
-        let digest = Data(Insecure.SHA1.hash(data: d)).base64EncodedString()
+        let digest = Data(sha1([UInt8](d))).base64EncodedString()
         func esc(_ s: String) -> String { s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
         return "<s:Header><Security s:mustUnderstand=\"1\" xmlns=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd\"><UsernameToken><Username>\(esc(creds.user))</Username><Password Type=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest\">\(digest)</Password><Nonce EncodingType=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary\">\(Data(nonce).base64EncodedString())</Nonce><Created xmlns=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd\">\(created)</Created></UsernameToken></Security></s:Header>"
     }
@@ -100,17 +103,22 @@ public final class OnvifClient {
         let port = UInt16(url.port ?? 80)
         let path = url.path.isEmpty ? "/" : url.path
         let env = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:tt=\"http://www.onvif.org/ver10/schema\">\(auth ? security() : "")<s:Body>\(body)</s:Body></s:Envelope>"
-        for attempt in 0..<2 {
+        var silent = 0
+        var attempt = 0
+        while attempt < 2 {
             var head = "POST \(path) HTTP/1.1\r\nHost: \(ipString(ip)):\(port)\r\nContent-Type: application/soap+xml; charset=utf-8\r\nContent-Length: \(env.utf8.count)\r\nConnection: close\r\n"
             if auth, httpAuth != nil { head += "Authorization: " + httpAuth!.header(method: "POST", uri: path, creds) + "\r\n" }
             let raw = exchange(ip, port, [Data((head + "\r\n" + env).utf8)], timeout: 4, whole: true).first ?? Data()
             let text = String(decoding: raw, as: UTF8.self)
-            guard text.hasPrefix("HTTP/") else { return (0, "") }
+            // older cameras sometimes drop a request when several arrive close together: ask once more before giving up
+            guard text.hasPrefix("HTTP/") else { silent += 1; if silent > 2 { return (0, "") }; usleep(silent == 1 ? 500_000 : 1_500_000); continue }
             let status = Int(text.split(separator: " ").dropFirst().first ?? "") ?? 0
             let parts = text.components(separatedBy: "\r\n\r\n")
             let xml = parts.dropFirst().joined(separator: "\r\n\r\n")
             // some cameras want the web-style login as well as (or instead of) the ONVIF one
-            if status == 401, attempt == 0, auth, let ch = AuthChallenge(headerValues("WWW-Authenticate", parts[0]), allowPlain: creds.allowPlain) { httpAuth = ch; continue }
+            if status == 401, attempt == 0, auth, let ch = AuthChallenge(headerValues("WWW-Authenticate", parts[0]), allowPlain: creds.allowPlain) { httpAuth = ch; attempt += 1; continue }
+            // an answer cut off part-way (the same older cameras do this under load) is asked for once more
+            if status == 200, !xml.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("Envelope>"), silent < 2 { silent += 1; usleep(silent == 1 ? 500_000 : 1_500_000); continue }
             return (status, xml)
         }
         return (401, "")
@@ -177,7 +185,13 @@ public final class OnvifClient {
             return .noVideo(profs.status == 200 ? "The device answered ONVIF but listed no video streams." : "The device does not answer ONVIF stream requests (HTTP \(profs.status)).")
         }
         out.channels = OnvifClient.group(streams)
-        if !ptzBySource.isEmpty, let x = blocks("PTZ", caps.xml).first.flatMap({ tag("XAddr", $0.body) }), let u = URL(string: x),
+        var ptzAddr = blocks("PTZ", caps.xml).first.flatMap { tag("XAddr", $0.body) }
+        if !ptzBySource.isEmpty, ptzAddr == nil {
+            // the profiles say the camera moves but the first answer did not say where to send moves: ask again
+            let again = call(device, "<GetCapabilities xmlns=\"http://www.onvif.org/ver10/device/wsdl\"><Category>PTZ</Category></GetCapabilities>")
+            ptzAddr = blocks("PTZ", again.xml).first.flatMap { tag("XAddr", $0.body) }
+        }
+        if !ptzBySource.isEmpty, let x = ptzAddr, let u = URL(string: x),
            var c = URLComponents(url: device, resolvingAgainstBaseURL: false) {
             c.port = u.port ?? device.port; c.path = u.path
             out.ptzService = c.string

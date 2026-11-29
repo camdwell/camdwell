@@ -11,6 +11,16 @@ final class CamKitTests: XCTestCase {
         XCTAssertTrue(h.contains("opaque=\"5ccc069c403ebaf9f0171e9517f40e41\""))
     }
 
+    /// The standard check values for both hashes (RFC 1321 and FIPS 180), including messages longer than one block.
+    func testHashesMatchTheirPublishedCheckValues() {
+        XCTAssertEqual(hex(md5([])), "d41d8cd98f00b204e9800998ecf8427e")
+        XCTAssertEqual(hex(md5(Array("abc".utf8))), "900150983cd24fb0d6963f7d28e17f72")
+        XCTAssertEqual(hex(md5(Array("12345678901234567890123456789012345678901234567890123456789012345678901234567890".utf8))), "57edf4a22be3c955ac49da2e2107b67a")
+        XCTAssertEqual(hex(sha1([])), "da39a3ee5e6b4b0d3255bfef95601890afd80709")
+        XCTAssertEqual(hex(sha1(Array("abc".utf8))), "a9993e364706816aba3e25717850c26c9cd0d89d")
+        XCTAssertEqual(hex(sha1(Array("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".utf8))), "84983e441c3bd26ebaae4aa1f95129e5e54670f1")
+    }
+
     func testPlainLoginIsRefusedUnlessAllowed() {
         XCTAssertNil(AuthChallenge(["Basic realm=\"cam\""], allowPlain: false))
         XCTAssertNotNil(AuthChallenge(["Basic realm=\"cam\""], allowPlain: true))

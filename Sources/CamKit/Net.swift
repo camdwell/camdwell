@@ -1,4 +1,39 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+private let kStream = SOCK_STREAM, kDgram = SOCK_DGRAM
+private let kSendFlags: Int32 = 0
+#elseif canImport(Glibc)
+import Glibc
+private let kStream = Int32(SOCK_STREAM.rawValue), kDgram = Int32(SOCK_DGRAM.rawValue)
+private let kSendFlags = Int32(MSG_NOSIGNAL)
+#elseif canImport(Musl)
+import Musl
+private let kStream = Int32(SOCK_STREAM), kDgram = Int32(SOCK_DGRAM)
+private let kSendFlags = Int32(MSG_NOSIGNAL)
+#endif
+private let kIPProto = Int32(0)          // IPPROTO_IP
+
+/// A broken connection must end in an error, not kill the whole program (macOS needs this set per socket; Linux per send).
+func quietPipe(_ fd: Int32) {
+    #if canImport(Darwin)
+    var one: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+    #endif
+}
+
+/// Sends all of `data`. False when the connection is gone.
+func tcpSend(_ fd: Int32, _ data: Data) -> Bool {
+    data.withUnsafeBytes { raw -> Bool in
+        var sent = 0
+        while sent < raw.count {
+            let n = send(fd, raw.baseAddress! + sent, raw.count - sent, kSendFlags)
+            if n <= 0 { return false }
+            sent += n
+        }
+        return true
+    }
+}
 
 // Small POSIX socket helpers. Addresses are IPv4 in host byte order unless a name says otherwise.
 
@@ -33,7 +68,8 @@ public func localNetworks() -> [LocalNet] {
     while let i = p {
         defer { p = i.pointee.ifa_next }
         let flags = Int32(i.pointee.ifa_flags)
-        guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, flags & IFF_POINTOPOINT == 0,
+        // up, not loopback, not point-to-point (the same flag values on macOS and Linux)
+        guard flags & 0x1 != 0, flags & 0x8 == 0, flags & 0x10 == 0,
               let sa = i.pointee.ifa_addr, sa.pointee.sa_family == sa_family_t(AF_INET), let nm = i.pointee.ifa_netmask else { continue }
         let addr = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
         let mask = nm.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
@@ -45,7 +81,9 @@ public func localNetworks() -> [LocalNet] {
 
 func sockaddrIn(_ ip: UInt32, _ port: UInt16) -> sockaddr_in {
     var a = sockaddr_in()
+    #if canImport(Darwin)
     a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    #endif
     a.sin_family = sa_family_t(AF_INET)
     a.sin_port = port.bigEndian
     a.sin_addr = in_addr(s_addr: ip.bigEndian)
@@ -56,13 +94,13 @@ private func now() -> Double { Date().timeIntervalSince1970 }
 
 /// Sends one datagram to a multicast group out of the interface with address `from`, and collects every answer for `wait` seconds.
 func multicastQuery(from: UInt32, group: UInt32, port: UInt16, payload: Data, wait: Double) -> [(ip: UInt32, data: Data)] {
-    let fd = socket(AF_INET, SOCK_DGRAM, 0)
+    let fd = socket(AF_INET, kDgram, 0)
     guard fd >= 0 else { return [] }
     defer { close(fd) }
     var ifa = in_addr(s_addr: from.bigEndian)
-    setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &ifa, socklen_t(MemoryLayout<in_addr>.size))
+    setsockopt(fd, kIPProto, IP_MULTICAST_IF, &ifa, socklen_t(MemoryLayout<in_addr>.size))
     var ttl: UInt8 = 2
-    setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, 1)
+    setsockopt(fd, kIPProto, IP_MULTICAST_TTL, &ttl, 1)
     var local = sockaddrIn(from, 0)
     _ = withUnsafePointer(to: &local) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
     var dst = sockaddrIn(group, port)
@@ -101,7 +139,7 @@ func sweep(hosts: [UInt32], ports: [UInt16], timeout: Double, progress: ((Int, I
         let part = Array(targets[done..<min(done + chunk, targets.count)])
         var fds = [pollfd]()
         for (h, p) in part {
-            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            let fd = socket(AF_INET, kStream, 0)
             if fd < 0 { fds.append(pollfd(fd: -1, events: 0, revents: 0)); continue }
             _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK)
             var a = sockaddrIn(h, p)
@@ -134,11 +172,10 @@ func sweep(hosts: [UInt32], ports: [UInt16], timeout: Double, progress: ((Int, I
 /// One short conversation over TCP: each request is sent in turn and whatever comes back is collected.
 /// `whole` keeps reading until the far end stops (HTTP bodies); otherwise reading stops at the end of the headers.
 func exchange(_ ip: UInt32, _ port: UInt16, _ requests: [Data], timeout: Double = 1.5, whole: Bool = false) -> [Data] {
-    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    let fd = socket(AF_INET, kStream, 0)
     guard fd >= 0 else { return [] }
     defer { close(fd) }
-    var one: Int32 = 1
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+    quietPipe(fd)
     let fl = fcntl(fd, F_GETFL, 0)
     _ = fcntl(fd, F_SETFL, fl | O_NONBLOCK)
     var a = sockaddrIn(ip, port)
@@ -156,8 +193,7 @@ func exchange(_ ip: UInt32, _ port: UInt16, _ requests: [Data], timeout: Double 
     var out = [Data]()
     let sep = Data("\r\n\r\n".utf8)
     for q in requests {
-        let sent = q.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, 0) }
-        guard sent == q.count else { break }
+        guard tcpSend(fd, q) else { break }
         var got = Data()
         var buf = [UInt8](repeating: 0, count: 8192)
         let end = now() + timeout
@@ -179,6 +215,17 @@ func exchange(_ ip: UInt32, _ port: UInt16, _ requests: [Data], timeout: Double 
 
 /// MAC addresses the Mac has learned for local addresses (after a sweep every live host is in this table).
 func arpTable() -> [UInt32: String] {
+    #if os(Linux)
+    // IP address  HW type  Flags  HW address  Mask  Device
+    var table = [UInt32: String]()
+    // read to the end by hand: files under /proc report a size of zero, and reading "the whole file" by size stops early
+    let raw = FileHandle(forReadingAtPath: "/proc/net/arp")?.readDataToEndOfFile() ?? Data()
+    for line in String(decoding: raw, as: UTF8.self).split(separator: "\n").dropFirst() {
+        let f = line.split(separator: " ", omittingEmptySubsequences: true)
+        if f.count >= 4, let ip = ipValue(String(f[0])), f[3] != "00:00:00:00:00:00" { table[ip] = f[3].lowercased() }
+    }
+    return table
+    #else
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/sbin/arp")
     p.arguments = ["-an"]
@@ -198,6 +245,55 @@ func arpTable() -> [UInt32: String] {
         out[ip] = mac.lowercased()
     }
     return out
+    #endif
+}
+
+/// Opens a TCP connection, giving up after `timeout` seconds. Returns the socket, or -1.
+func connectTCP(_ ip: UInt32, _ port: UInt16, timeout: Double) -> Int32 {
+    let s = socket(AF_INET, kStream, 0)
+    guard s >= 0 else { return -1 }
+    quietPipe(s)
+    let fl = fcntl(s, F_GETFL, 0)
+    _ = fcntl(s, F_SETFL, fl | O_NONBLOCK)
+    var a = sockaddrIn(ip, port)
+    let r = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+    if r != 0 {
+        var ok = false
+        if errno == EINPROGRESS {
+            var pfd = pollfd(fd: s, events: Int16(POLLOUT), revents: 0)
+            if poll(&pfd, 1, Int32(timeout * 1000)) > 0 {
+                var err: Int32 = 0
+                var el = socklen_t(MemoryLayout<Int32>.size)
+                getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &el)
+                ok = err == 0
+            }
+        }
+        if !ok { close(s); return -1 }
+    }
+    _ = fcntl(s, F_SETFL, fl)
+    return s
+}
+
+/// The IPv4 address of a host given by name or by number.
+func resolveIPv4(_ host: String) -> UInt32? {
+    if let v = ipValue(host) { return v }
+    var hints = addrinfo()
+    hints.ai_family = AF_INET
+    hints.ai_socktype = kStream
+    var res: UnsafeMutablePointer<addrinfo>?
+    guard getaddrinfo(host, nil, &hints, &res) == 0, let first = res else { return nil }
+    defer { freeaddrinfo(res) }
+    guard let sa = first.pointee.ai_addr else { return nil }
+    return sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+}
+
+/// Stops a socket so that a thread waiting on it wakes up, then closes it.
+func shutClose(_ fd: Int32) { shutdown(fd, Int32(2)); close(fd) }
+
+/// How long a read may wait before it gives up (so a camera that falls silent is noticed).
+func setReadTimeout(_ fd: Int32, seconds: Int) {
+    var tv = timeval(tv_sec: seconds, tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 }
 
 /// One TCP connection kept open for a short question-and-answer exchange (an RTSP login needs two turns on the same connection).
@@ -206,10 +302,9 @@ final class TCPConn {
     private let timeout: Double
 
     init?(_ ip: UInt32, _ port: UInt16, timeout: Double = 3) {
-        let s = socket(AF_INET, SOCK_STREAM, 0)
+        let s = socket(AF_INET, kStream, 0)
         guard s >= 0 else { return nil }
-        var one: Int32 = 1
-        setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        quietPipe(s)
         let fl = fcntl(s, F_GETFL, 0)
         _ = fcntl(s, F_SETFL, fl | O_NONBLOCK)
         var a = sockaddrIn(ip, port)
@@ -236,7 +331,7 @@ final class TCPConn {
 
     /// Sends a request and returns the reply: headers, and the body when the headers give its length.
     func ask(_ q: Data) -> String {
-        guard q.withUnsafeBytes({ send(fd, $0.baseAddress, $0.count, 0) }) == q.count else { return "" }
+        guard tcpSend(fd, q) else { return "" }
         var got = Data()
         var buf = [UInt8](repeating: 0, count: 8192)
         let end = Date().timeIntervalSince1970 + timeout

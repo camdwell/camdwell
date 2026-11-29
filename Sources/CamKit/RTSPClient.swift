@@ -1,5 +1,4 @@
 import Foundation
-import Network
 
 /// Minimal RTSP-over-TCP (interleaved) client for H.264 / H.265 video, talking straight to a camera or recorder
 /// (Basic and Digest logins). Delivers complete access units as arrays of raw NAL units (no start codes, no length prefixes).
@@ -23,7 +22,7 @@ public final class RTSPClient {
     private let port: UInt16
     private let url: String
     private let q: DispatchQueue
-    private var conn: NWConnection?
+    private var fd: Int32 = -1
     private var buf = [UInt8]()
     private var cseq = 0
     private enum Step { case describe, setup, play, playing }
@@ -55,40 +54,50 @@ public final class RTSPClient {
     }
 
     public func start() {
-        let tcp = NWProtocolTCP.Options()
-        tcp.noDelay = true
-        tcp.connectionTimeout = 6
-        let c = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!,
-                             using: NWParameters(tls: nil, tcp: tcp))
-        conn = c
-        c.stateUpdateHandler = { [weak self] st in
-            guard let self else { return }
-            switch st {
-            case .ready:
-                self.send("DESCRIBE", self.url, ["Accept: application/sdp"])
-                self.receive()
-            case .failed(let e): self.fail("connection failed: \(e)")
-            case .waiting(let e): self.fail("unreachable: \(e)")
-            default: break
+        let host = self.host, port = self.port
+        // connecting and reading wait on the network, so they have a thread of their own; everything else happens on `q`
+        Thread.detachNewThread { [weak self] in
+            guard let ip = resolveIPv4(host) else { self?.q.async { self?.fail("the camera's address could not be found") }; return }
+            let fd = connectTCP(ip, port, timeout: 6)
+            guard fd >= 0 else { self?.q.async { self?.fail("the camera did not answer") }; return }
+            setReadTimeout(fd, seconds: 15)
+            guard let me = self else { shutClose(fd); return }
+            me.q.async {
+                if me.closed { shutClose(fd); return }
+                me.fd = fd
+                me.send("DESCRIBE", me.url, ["Accept: application/sdp"])
+            }
+            var chunk = [UInt8](repeating: 0, count: 1 << 16)
+            while true {
+                let n = recv(fd, &chunk, chunk.count, 0)
+                if n <= 0 {
+                    let why = n == 0 ? "the camera closed the connection" : "the camera stopped sending"
+                    me.q.async { me.fail(why) }
+                    return
+                }
+                let got = Array(chunk[0..<n])
+                me.q.async {
+                    guard !me.closed else { return }
+                    me.onBytes?(got.count)
+                    me.buf.append(contentsOf: got)
+                    me.parse()
+                }
             }
         }
-        c.start(queue: q)
     }
 
     public func stop() {
         closed = true
         keepalive?.cancel()
         keepalive = nil
-        conn?.cancel()
-        conn = nil
+        if fd >= 0 { shutClose(fd); fd = -1 }
     }
 
     private func fail(_ why: String) {
         guard !closed else { return }
         closed = true
         keepalive?.cancel()
-        conn?.cancel()
-        conn = nil
+        if fd >= 0 { shutClose(fd); fd = -1 }
         onClose?(why)
     }
 
@@ -100,21 +109,7 @@ public final class RTSPClient {
         if !session.isEmpty { s += "Session: \(session)\r\n" }
         for h in headers { s += h + "\r\n" }
         s += "\r\n"
-        conn?.send(content: s.data(using: .utf8), completion: .contentProcessed { _ in })
-    }
-
-    private func receive() {
-        conn?.receive(minimumIncompleteLength: 1, maximumLength: 1 << 18) { [weak self] data, _, done, err in
-            guard let self, !self.closed else { return }
-            if let data, !data.isEmpty {
-                self.onBytes?(data.count)
-                self.buf.append(contentsOf: data)
-                self.parse()
-            }
-            if let err { self.fail("receive: \(err)"); return }
-            if done { self.fail("closed by server"); return }
-            self.receive()
-        }
+        if fd >= 0, !tcpSend(fd, Data(s.utf8)) { fail("the connection to the camera was lost") }
     }
 
     // MARK: stream parsing

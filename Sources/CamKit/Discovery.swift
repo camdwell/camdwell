@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Network)
 import Network
+#endif
 
 /// One device on the local network that looks like a camera or a video recorder.
 public struct FoundDevice: Codable {
@@ -241,6 +243,7 @@ public enum CamDiscovery {
         return out
     }
 
+    #if canImport(Network)
     /// Devices that announce a video service over Bonjour, with the address each one resolves to.
     static func bonjour(wait: Double) -> [(UInt32, String, String)] {
         let types = ["_rtsp._tcp", "_onvif._tcp", "_axis-video._tcp", "_psia._tcp", "_camera._tcp"]
@@ -291,6 +294,10 @@ public enum CamDiscovery {
         q.sync { result = out }
         return result
     }
+    #else
+    /// Bonjour is asked through Apple's Network framework; on Linux the other three ways of finding cameras are used.
+    static func bonjour(wait: Double) -> [(UInt32, String, String)] { [] }
+    #endif
 }
 
 extension FoundDevice {

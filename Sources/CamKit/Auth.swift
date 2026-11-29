@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 
 /// A camera login. Never logged or printed.
 public struct Credentials: Equatable {
@@ -11,7 +10,7 @@ public struct Credentials: Equatable {
     public init(user: String, password: String, allowPlain: Bool = false) { self.user = user; self.password = password; self.allowPlain = allowPlain }
 }
 
-func md5hex(_ s: String) -> String { Insecure.MD5.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined() }
+func md5hex(_ s: String) -> String { hex(md5(Array(s.utf8))) }
 
 /// The login question a camera asks (HTTP and RTSP use the same scheme).
 struct AuthChallenge {
