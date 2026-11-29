@@ -257,6 +257,16 @@ final class Library: ObservableObject {
         return true
     }
 
+    /// Puts a camera on another wall ("Home" or an empty name = the main wall).
+    func move(_ cam: SavedCamera, toWall name: String) {
+        guard let i = cameras.firstIndex(where: { $0.id == cam.id }) else { return }
+        let n = name.trimmingCharacters(in: .whitespaces)
+        cameras[i].group = n.isEmpty || n == "Home" ? nil : String(n.prefix(40))
+        save()
+        if !walls.contains(wall) { wall = "Home"; UserDefaults.standard.set("Home", forKey: "wall") }
+        startStreams()
+    }
+
     func rename(_ cam: SavedCamera, _ name: String) {
         guard let i = cameras.firstIndex(where: { $0.id == cam.id }), !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         cameras[i].name = name

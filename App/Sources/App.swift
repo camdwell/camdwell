@@ -104,6 +104,8 @@ struct WallView: View {
     @State private var enlarged: SavedCamera?
     @State private var renaming: SavedCamera?
     @State private var newName = ""
+    @State private var moving: SavedCamera?
+    @State private var newWall = ""
     @State private var showEvents = false
 
     var body: some View {
@@ -123,6 +125,7 @@ struct WallView: View {
                                         .onTapGesture { enlarged = cam }
                                         .contextMenu {
                                             Button("Rename…") { newName = cam.name; renaming = cam }
+                                            Button("Move to Another Wall…") { newWall = lib.group(of: cam); moving = cam }
                                             Menu("Movement on This Camera") {
                                                 let id = cam.id.uuidString, now = Detection.level(id)
                                                 ForEach([("", "The Same as the Other Cameras"), ("low", "Only Large Movement"), ("medium", "Normal"), ("high", "Small Movement Too"), ("off", "Nothing: Leave This Camera Out")], id: \.0) { v, title in
@@ -185,6 +188,11 @@ struct WallView: View {
             }
             #endif
         }
+        .alert("Which wall should this camera be on?", isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } })) {
+            TextField("Wall name", text: $newWall)
+            Button("Move") { if let c = moving { lib.move(c, toWall: newWall) }; moving = nil }
+            Button("Cancel", role: .cancel) { moving = nil }
+        } message: { Text("Type a new name to make a new wall. Home is the main wall.") }
         .alert("Rename camera", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
             Button("Rename") { if let c = renaming { lib.rename(c, newName) }; renaming = nil }
