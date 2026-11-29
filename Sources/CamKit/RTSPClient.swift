@@ -84,7 +84,8 @@ public final class RTSPClient {
                 let n = recv(fd, &chunk, chunk.count, 0)
                 if n <= 0 {
                     let why = n == 0 ? "the camera closed the connection" : "the camera stopped sending"
-                    me.q.async { me.fail(why) }
+                    // Some cameras (Tapo) accept the sign-in and then hang up at the last step when as many are watching as they allow.
+                    me.q.async { me.fail(n == 0 && me.step == .play ? "the camera hung up as the picture was about to start; it may already have as many viewers as it allows" : why) }
                     return
                 }
                 let got = Array(chunk[0..<n])
