@@ -18,7 +18,7 @@ input[type=text],input[type=password]{background:var(--card);border:1px solid va
 .tile .name{position:absolute;left:8px;bottom:8px;background:#000a;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600}
 .tile .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;color:var(--dim);font-size:13px;pointer-events:none}
 .tile .menu{position:absolute;right:6px;top:6px;display:none}.tile:hover .menu{display:block}.tile .menu button{padding:3px 9px;background:#000a;border-color:#fff3}
-#big{position:fixed;inset:0;background:#000;display:none;flex-direction:column}#big .bar{display:flex;align-items:center;gap:12px;padding:10px 14px}#big video{flex:1;min-height:0;width:100%;object-fit:contain}
+#big{position:fixed;inset:0;background:#000;display:none;flex-direction:column}#big .bar{display:flex;align-items:center;gap:12px;padding:10px 14px}#big video{flex:1;min-height:0;width:100%;object-fit:contain;touch-action:manipulation}
 dialog{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:20px;width:min(720px,94vw);max-height:90vh}dialog::backdrop{background:#000a}
 dialog h2{margin:0 0 6px}dialog p{color:var(--dim);margin:6px 0}.rows{max-height:44vh;overflow:auto;border:1px solid var(--line);border-radius:10px;margin:10px 0}
 .row{display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid var(--line)}.row:last-child{border:0}.row small{color:var(--dim);display:block}.row .st{margin-left:auto;font-size:13px;color:var(--dim);text-align:right}
@@ -260,6 +260,9 @@ function soundOn(cam){
       for(let i=0;i<n;i++){const v=dv.getInt16(i*2,true)/32768;for(let k=0;k<up;k++)ch[i*up+k]=last+(v-last)*(k+1)/up;last=v}
       const src=ctx.createBufferSource();src.buffer=ab;src.connect(gain);const now=ctx.currentTime;if(next<now+.03||next>now+1.2)next=now+.12;src.start(next);next+=n/rate}}catch(e){}})();
 }
+// a double click, or a double tap on a phone, on the large picture goes back to all cameras
+{const v=$('#bigVideo');let lastTap=0;v.addEventListener('dblclick',()=>closeBig());
+ v.addEventListener('touchend',e=>{if(e.touches.length||e.changedTouches.length!==1)return;const now=Date.now();if(now-lastTap<350){e.preventDefault();lastTap=0;closeBig()}else lastTap=now},{passive:false})}
 addEventListener('keydown',e=>{if(e.key==='Escape')closeBig()}); addEventListener('resize',()=>{const g=$('#grid');if(g)g.style.gridTemplateColumns='repeat('+cols(state.cameras.length)+',1fr)'});
 
 function passwordScreen(first){
