@@ -438,10 +438,10 @@ enum DevTest {
 
     /// Exercises the remote-viewing page on this Mac only (nothing is opened to the network): a wrong passcode must be
     /// refused, the right one accepted, and a signed-in visitor must get the camera list and a JPEG of each camera.
-    static func webCheck(_ done: @escaping ([String: Any]) -> Void) {
+    static func webCheck(base given: String? = nil, _ done: @escaping ([String: Any]) -> Void) {
         guard let remote else { done(["error": "no remote object"]); return }
-        remote.server.start(lan: false)
-        let base = "http://127.0.0.1:\(WebServer.port)"
+        if given == nil { remote.server.start(lan: false) }
+        let base = given ?? "http://127.0.0.1:\(WebServer.port)"
         let cfg = URLSessionConfiguration.ephemeral
         cfg.httpCookieStorage = nil; cfg.httpShouldSetCookies = false
         final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -551,6 +551,44 @@ enum DevTest {
                 }
             }
         }
+        // `--dev-tunnel <file>`: switches remote viewing on through a Cloudflare quick link (fetching Cloudflare's connector if it
+        // is not there yet), runs the passcode checks against the public address from this Mac, switches it off again and quits.
+        if let path = arg("--dev-tunnel") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            guard let remote = DevTest.remote else { print("dev: no remote object"); exit(2) }
+            let was = (remote.enabled, remote.way)
+            var out = [String: Any]()
+            func finish() {
+                remote.enabled = was.0; remote.way = was.1
+                try? (try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]))?.write(to: URL(fileURLWithPath: path))
+                print("dev: tunnel test written"); fflush(stdout)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { exit(0) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+                remote.way = .quick; remote.enabled = true
+                var waited = 0, asked = false
+                Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { t in
+                    waited += 2
+                    switch remote.state {
+                    case .needsConnector: if !asked { asked = true; out["connectorDownloaded"] = true; remote.downloadConnector() }
+                    case .on(let url) where url.hasPrefix("https://"):
+                        t.invalidate()
+                        out["address"] = url.replacingOccurrences(of: #"//[a-z0-9-]+\."#, with: "//<random>.", options: .regularExpression)
+                        out["secondsToStart"] = waited
+                        // a new public address takes a few seconds to answer everywhere
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { webCheck(base: url) { web in DispatchQueue.main.async { out["checks"] = web; finish() } } }
+                    case .failed(let why): t.invalidate(); out["failed"] = why; finish()
+                    default: if waited > 150 { t.invalidate(); out["failed"] = "no public address after 150 s (state \(remote.state))"; finish() }
+                    }
+                }
+            }
+        } }
+        // `--dev-remove-ip a.b.c.d`: removes every picture of one device
+        if let ip = arg("--dev-remove-ip") { for c in lib.cameras where c.ip == ip { lib.remove(c) }; print("dev: removed \(ip)"); fflush(stdout) }
+        // `--dev-move real fake`: pretends a camera's address was `fake` all along, to test finding it again at `real` by its hardware address
+        if let real = arg("--dev-move"), let i = args.firstIndex(of: "--dev-move"), i + 2 < args.count {
+            let fake = args[i + 2]
+            print("dev: move \(real) -> \(fake): \(lib.pretendMoved(from: real, to: fake))"); fflush(stdout)
+        }
         // `--dev-add-urls rtsp://a,rtsp://b`: adds streams by address (no login), as one device with several pictures
         if let list = arg("--dev-add-urls") {
             let urls = list.split(separator: ",").map(String.init)
@@ -583,7 +621,7 @@ enum DevTest {
                             let p = Players.all[c.id]?()
                             rows.append(["name": c.name, "ip": c.ip, "picture": c.picture, "live": p?.live ?? false, "frames": p?.frames ?? 0,
                                          "framesBeforeLookBack": before[c.id] ?? 0, "recordedFramesShown": replayed[c.id] ?? 0, "status": p?.status ?? "no tile",
-                                         "hasSound": p?.hasSound ?? false,
+                                         "hasSound": p?.hasSound ?? false, "mac": c.mac ?? "",
                                          "events": Detection.shared.events.list(from: 0, to: .greatestFiniteMagnitude, camera: c.id.uuidString).map { ["start": $0.start, "seconds": $0.end - $0.start, "labels": $0.labels, "picture": $0.hasPicture] as [String: Any] }])
                         }
                         let pl = Recorder.shared.place

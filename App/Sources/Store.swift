@@ -194,6 +194,14 @@ final class Library: ObservableObject {
         save()
     }
 
+    #if DEVTOOLS
+    /// For the tests: records a camera (and its login) under another address, as if that were where it used to be.
+    func pretendMoved(from real: String, to fake: String) -> Bool {
+        moved(from: real, to: fake)
+        return cameras.contains { $0.ip == fake }
+    }
+    #endif
+
     func remove(_ cam: SavedCamera) {
         Detection.shared.forget(camera: cam.id.uuidString)
         cameras.removeAll { $0.id == cam.id }

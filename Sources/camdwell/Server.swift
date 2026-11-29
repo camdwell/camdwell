@@ -263,7 +263,7 @@ final class Server {
         if s.record ?? true {
             let folder = s.recFolder.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? defaultRecFolder
             let r = Recording(folder: folder, usedBefore: s.recFolder != nil && s.recFolderUsed == folder.path, days: { [store] in store.current().recDays ?? 3 })
-            r.onState = { ok, note in log(ok ? "Recording to \(folder.path)" + (note.isEmpty ? "" : " · " + note) : "Recording paused: " + note) }
+            r.onState = { [weak r] ok, note in log(ok ? "Recording to \(r?.place.path ?? folder.path)" + (note.isEmpty ? "" : " · " + note) : "Recording paused: " + note) }
             if r.markerFound { store.updateSettings { $0.recFolderUsed = folder.path } }
             rec = r
             log(r.available ? "Recording to \(folder.path), keeping \(Int(s.recDays ?? 3)) days" : "Recording paused: " + r.notice)
@@ -341,7 +341,7 @@ final class Server {
         case ("GET", "/"): send(r, type: "text/html; charset=utf-8", Data(Web.page.utf8)); return
         case ("GET", "/api/state"):
             let ok = !needsSetup && signedIn(r)
-            json(r, ["needsSetup": needsSetup, "signedIn": ok, "cameras": ok ? store.all().map(cameraJSON) : [], "version": "0.2.2"]); return
+            json(r, ["needsSetup": needsSetup, "signedIn": ok, "cameras": ok ? store.all().map(cameraJSON) : [], "version": "0.2.3"]); return
         case ("POST", "/api/setup"):
             // the very first visitor chooses the password; after that this door is shut
             guard needsSetup else { fail(r, "409 Conflict", "A password has already been chosen."); return }

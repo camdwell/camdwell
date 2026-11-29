@@ -50,6 +50,7 @@ public final class Recording {
     private static let recLen = 19            // time 8, offset 4, size 4, key 1, parameter set 2
     private var root: URL
     private var tracks = [String: Track]()
+    private var latest = [String: (RTSPClient.Codec, [Data])]()      // what each camera is sending now, whatever folder is open
     private let tl = NSLock()
     private var total: Int64 = 0
     private var lockFD: Int32 = -1
@@ -111,7 +112,7 @@ public final class Recording {
 
     private func openRoot() {
         tl.lock()
-        for t in tracks.values { t.lock.lock(); try? t.fh?.close(); try? t.ix?.close(); t.fh = nil; t.ix = nil; t.lock.unlock() }
+        for t in tracks.values { t.lock.lock(); try? t.fh?.close(); try? t.ix?.close(); try? t.ah?.close(); t.fh = nil; t.ix = nil; t.ah = nil; t.lock.unlock() }
         tracks = [:]; total = 0
         tl.unlock()
         if lockFD >= 0 { close(lockFD); lockFD = -1 }
@@ -128,6 +129,11 @@ public final class Recording {
             }
         }
         setState(available: ok || scratch, notice: ok || scratch ? "" : "The disk chosen for recordings is not connected, so nothing is being recorded. Connect it, or choose another place in Settings.")
+        // Cameras only announce their video settings when they connect or change them. A folder that has just been
+        // opened (a new place, or a disk that came back) must be told what each camera is sending, or nothing of
+        // theirs could be recorded until they next reconnected.
+        tl.lock(); let known = latest; tl.unlock()
+        for (id, p) in known { params(id, p.0, p.1) }
     }
 
     private func setState(available a: Bool, notice n: String) {
@@ -240,6 +246,7 @@ public final class Recording {
     }
 
     public func params(_ id: String, _ codec: RTSPClient.Codec, _ sets: [Data]) {
+        tl.lock(); latest[id] = (codec, sets); tl.unlock()
         guard available else { return }
         let t = track(id)
         t.lock.lock(); defer { t.lock.unlock() }
@@ -524,7 +531,8 @@ public final class Recording {
     }
 
     /// Free space Camdwell never eats into: recorders that fill a disk to the last byte break it for everything else.
-    public static func reserve(total: Int64) -> Int64 { max(5_000_000_000, total / 20) }
+    /// 5 GB or a twentieth of the disk, whichever is more; on a small disk, where 5 GB would be most or all of it, a quarter.
+    public static func reserve(total: Int64) -> Int64 { max(min(5_000_000_000, total / 4), total / 20) }
 
     private func remove(_ id: String, _ t: Track, _ chunk: Int32) {
         let freed = Recording.size(url(id, chunk)) + Recording.size(audURL(id, chunk))

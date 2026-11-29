@@ -32,6 +32,12 @@ final class DetectionTests: XCTestCase {
         XCTAssertEqual([UInt8](RTSPClient.bareAAC(plain[...])), plain)
     }
 
+    func testSpaceKeptFreeFitsTheDisk() {
+        XCTAssertEqual(Recording.reserve(total: 1_000_000_000_000), 50_000_000_000)      // a large disk: a twentieth
+        XCTAssertEqual(Recording.reserve(total: 64_000_000_000), 5_000_000_000)          // an ordinary one: 5 GB
+        XCTAssertEqual(Recording.reserve(total: 2_000_000_000), 500_000_000)             // a small one: a quarter, not more than the disk holds
+    }
+
     func testStillSceneIsQuiet() {
         let d = MotionDetector(width: 160, height: 90)
         for _ in 0..<40 { XCTAssertFalse(feed(d, frame(160, 90, noise: true)).moving) }
