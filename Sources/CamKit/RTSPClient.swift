@@ -320,7 +320,7 @@ public final class RTSPClient {
                 // types (e.g. 10) carrying private data; VideoToolbox rejects them and every frame up to the next keyframe.
                 guard !fromSDP, t <= 9 || (t >= 16 && t <= 21) else { return }
                 if t >= 16 && t <= 21 { auKey = true }
-                au.append(Data(nal))
+                au.append(Data(trimmed(nal)))
             }
         } else {
             let t = first & 0x1f
@@ -333,6 +333,21 @@ public final class RTSPClient {
                 au.append(Data(nal))
             }
         }
+    }
+
+    /// Some cameras (AK 8MP PTZ) tack private bytes on after the video data of every frame: a fixed marker followed by a
+    /// counter. Software decoders ignore them, VideoToolbox refuses the frame. Cut them off, with any padding before them.
+    private func trimmed(_ nal: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+        var end = nal.endIndex
+        let from = max(nal.startIndex + 2, end - 40)
+        var i = end - 4
+        while i >= from {
+            if nal[i] == 0x4d, nal[i + 1] == 0x3c, nal[i + 2] == 0x2b, nal[i + 3] == 0x1a { end = i; break }
+            i -= 1
+        }
+        guard end != nal.endIndex else { return nal }
+        while end > nal.startIndex + 2, nal[end - 1] == 0 { end -= 1 }
+        return nal[nal.startIndex..<end]
     }
 
     private func param(_ t: UInt8, _ nal: ArraySlice<UInt8>, need: [UInt8]) {
