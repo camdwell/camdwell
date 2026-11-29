@@ -28,13 +28,15 @@ public final class MotionDetector {
     /// How often each cell has been changing lately, 0...1. A cell that changes most of the time is a clock printed
     /// on the picture, water, a flag, a busy tree: it is left out, so it neither sets off events nor hides real ones.
     private var busy = [Float]()
+    /// How much each pixel usually differs from the remembered scene: high where leaves, water or glare never settle.
+    private var restless = [Float]()
 
     public init(width: Int, height: Int, sensitivity: Sensitivity = .medium) {
         self.width = width; self.height = height; self.sensitivity = sensitivity
     }
 
     /// Starts afresh, for when the camera has been moved or reconnected.
-    public func reset() { background = []; busy = []; seen = 0; settle = 0 }
+    public func reset() { background = []; busy = []; restless = []; seen = 0; settle = 0 }
 
     /// `grey` holds `width * height` brightness values, row by row.
     public func feed(_ grey: UnsafeBufferPointer<UInt8>) -> Reading {
@@ -42,6 +44,7 @@ public final class MotionDetector {
         guard grey.count >= n, n > 0 else { return Reading(changed: 0, moving: false, box: nil) }
         if background.count != n {
             background = (0..<n).map { Float(grey[$0]) }
+            restless = [Float](repeating: 0, count: n)
             seen = 1
             return Reading(changed: 0, moving: false, box: nil)
         }
@@ -62,14 +65,28 @@ public final class MotionDetector {
         for y in 0..<height {
             let row = y * width, cy = (y / cell) * cw
             for x in 0..<width {
-                let v = Float(grey[row + x])
-                if abs(v - background[row + x]) > threshold { changed += 1; cells[cy + x / cell] += 1 }
+                let i = row + x
+                let diff = abs(Float(grey[i]) - background[i])
+                // A pixel that is never still (leaves in the wind, water, glare) must change by more than it usually
+                // does before it counts; a pixel that is normally steady counts as soon as it passes the plain threshold.
+                if diff > max(threshold, min(restless[i] * 3.5 + 4, 110)) { changed += 1; cells[cy + x / cell] += 1 }
+                restless[i] += (min(diff, 80) - restless[i]) * 0.04
             }
         }
         let rawShare = Double(changed) / Double(n)
-        // The whole view changing at once is the light, the lens or the camera moving, not something in the scene:
-        // learn the new look quickly and say nothing for a few pictures.
-        let global = rawShare > 0.45
+        if busy.count != cw * ch { busy = [Float](repeating: 0, count: cw * ch) }
+        // which cells changed, and how far across the picture they reach
+        var hot = [Bool](repeating: false, count: cw * ch)
+        var minX = cw, minY = ch, maxX = -1, maxY = -1, hotCount = 0
+        for c in 0..<(cw * ch) where cells[c] >= UInt16(cell * cell / 4) {
+            hot[c] = true; hotCount += 1
+            minX = min(minX, c % cw); maxX = max(maxX, c % cw); minY = min(minY, c / cw); maxY = max(maxY, c / cw)
+        }
+        let reach = hotCount > 0 ? Double((maxX - minX + 1) * (maxY - minY + 1)) / Double(cw * ch) : 0
+        // The whole view changing at once is the light, the lens or the camera itself moving (a camera that turns
+        // changes edges everywhere), not something in the scene: learn the new look quickly and say nothing for a
+        // few pictures.
+        let global = rawShare > 0.30 || (reach > 0.6 && hotCount >= 8)
         if global { settle = 3 }
         let rate: Float = global || settle > 0 || seen < 4 ? 0.5 : 0.06
         for i in 0..<n { background[i] += (Float(grey[i]) - background[i]) * rate }
@@ -77,24 +94,40 @@ public final class MotionDetector {
             if settle > 0 && !global { settle -= 1 }
             return Reading(changed: rawShare, moving: false, box: nil)
         }
-        if busy.count != cw * ch { busy = [Float](repeating: 0, count: cw * ch) }
-        var minX = cw, minY = ch, maxX = -1, maxY = -1, hot = 0, counted = 0
-        for cyi in 0..<ch {
-            for cxi in 0..<cw {
-                let c = cyi * cw + cxi
-                let isHot = cells[c] >= UInt16(cell * cell / 4)
-                let wasBusy = busy[c] > 0.4
-                busy[c] += ((isHot ? 1 : 0) - busy[c]) * 0.08
-                guard isHot, !wasBusy else { continue }
-                hot += 1; counted += Int(cells[c])
-                minX = min(minX, cxi); maxX = max(maxX, cxi); minY = min(minY, cyi); maxY = max(maxY, cyi)
-            }
+        // cells that change most of the time are left out
+        var live = [Bool](repeating: false, count: cw * ch)
+        for c in 0..<(cw * ch) {
+            let wasBusy = busy[c] > 0.4
+            busy[c] += ((hot[c] ? 1 : 0) - busy[c]) * 0.08
+            live[c] = hot[c] && !wasBusy
         }
+        // Something real is one thing in one place: the largest patch of touching cells is what is judged. Scattered
+        // specks (noise, a few leaves) never add up to a patch.
+        var best = [Int](), seenCell = [Bool](repeating: false, count: cw * ch)
+        for start in 0..<(cw * ch) where live[start] && !seenCell[start] {
+            var patch = [Int](), stack = [start]
+            seenCell[start] = true
+            while let c = stack.popLast() {
+                patch.append(c)
+                let x = c % cw, y = c / cw
+                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                    let nx = x + dx, ny = y + dy
+                    guard nx >= 0, ny >= 0, nx < cw, ny < ch else { continue }
+                    let k = ny * cw + nx
+                    if live[k], !seenCell[k] { seenCell[k] = true; stack.append(k) }
+                }
+            }
+            if patch.count > best.count { best = patch }
+        }
+        var counted = 0
+        for c in best { counted += Int(cells[c]) }
         let share = Double(counted) / Double(n)
         // the first quarter of a minute is spent learning the scene, including which parts of it never keep still
-        let moving = seen >= 15 && share >= minShare && hot >= 2
-        guard moving, maxX >= 0 else { return Reading(changed: share, moving: false, box: nil) }
-        let box = (Double(minX) / Double(cw), Double(minY) / Double(ch), Double(maxX - minX + 1) / Double(cw), Double(maxY - minY + 1) / Double(ch))
+        let moving = seen >= 15 && share >= minShare && best.count >= 2
+        guard moving else { return Reading(changed: share, moving: false, box: nil) }
+        var bx0 = cw, by0 = ch, bx1 = -1, by1 = -1
+        for c in best { bx0 = min(bx0, c % cw); bx1 = max(bx1, c % cw); by0 = min(by0, c / cw); by1 = max(by1, c / cw) }
+        let box = (Double(bx0) / Double(cw), Double(by0) / Double(ch), Double(bx1 - bx0 + 1) / Double(cw), Double(by1 - by0 + 1) / Double(ch))
         return Reading(changed: share, moving: true, box: box)
     }
 

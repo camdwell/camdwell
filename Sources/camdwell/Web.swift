@@ -112,8 +112,9 @@ function wall(){
   const grid=$('#grid'); if(!grid)return; const shown=[];
   for(const cam of state.cameras){
     const t=document.createElement('div'); t.className='tile';
-    t.innerHTML='<video muted autoplay playsinline></video><div class="msg">'+esc(cam.live?'':cam.status)+'</div><div class="name">'+esc(cam.name)+'</div>'+(cam.trouble?'<div class="warn" title="This camera sends a complete picture only now and then, so it is slow to appear. In the camera\'s own settings, set the I-frame interval (or GOP) of this stream to about twice its frame rate.">⚠ '+esc(cam.trouble)+'</div>':'')+'<div class="menu"><button title="Rename">✎</button> <button title="Remove from Camdwell">✕</button></div>';
-    const [ren,rem]=t.querySelectorAll('.menu button');
+    t.innerHTML='<video muted autoplay playsinline></video><div class="msg">'+esc(cam.live?'':cam.status)+'</div><div class="name">'+esc(cam.name)+'</div>'+(cam.trouble?'<div class="warn" title="This camera sends a complete picture only now and then, so it is slow to appear. In the camera\'s own settings, set the I-frame interval (or GOP) of this stream to about twice its frame rate.">⚠ '+esc(cam.trouble)+'</div>':'')+'<div class="menu"><button title="Movement detection for this camera">'+(cam.detect==='off'?'◌':'◉')+'</button> <button title="Rename">✎</button> <button title="Remove from Camdwell">✕</button></div>';
+    const [mov,ren,rem]=t.querySelectorAll('.menu button');
+    mov.onclick=e=>{e.stopPropagation();cameraMovement(cam)};
     ren.onclick=async e=>{e.stopPropagation();const name=prompt('A name for this camera',cam.name);if(name){await api('/api/rename',{id:cam.id,name});refresh()}};
     rem.onclick=async e=>{e.stopPropagation();if(confirm('Remove '+cam.name+' from Camdwell? The camera itself is not changed.')){await api('/api/remove',{id:cam.id});refresh()}};
     t.onclick=()=>openBig(cam); grid.append(t); shown.push({cam,video:t.querySelector('video'),msg:t.querySelector('.msg')});
@@ -166,6 +167,15 @@ async function eventsList(){
   $('#evCam').onchange=e=>{evFilter.camera=e.target.value;eventsList()}; if($('#evKnown'))$('#evKnown').onchange=e=>{evFilter.known=e.target.checked;eventsList()};
   dlg.querySelectorAll('.ev').forEach(x=>x.onclick=()=>{const e=list[x.dataset.i];dlg.close();const c=state.cameras.find(c=>c.id===e.camera);if(c)bigCam=c;goTo(e.start-3)});
   $('#close').onclick=()=>dlg.close();
+}
+
+function cameraMovement(cam){
+  dlg.showModal();
+  dlg.innerHTML='<h2>Movement on '+esc(cam.name)+'</h2><p>A camera that looks at a road, a flag or a busy tree fills the Events list with things you do not care about. Give it a setting of its own.</p>'+
+    '<div class="field"><span>Notice</span><select id="cmv"><option value="">The same as the other cameras</option><option value="low">Only large movement</option><option value="medium">Normal</option><option value="high">Small movement too</option><option value="off">Nothing: leave this camera out</option></select></div>'+
+    '<div class="line"><span class="sp"></span><button id="close">Done</button></div>';
+  $('#cmv').value=cam.detect||''; $('#cmv').onchange=async e=>{try{await api('/api/camera-detect',{id:cam.id,level:e.target.value});cam.detect=e.target.value}catch(x){}};
+  $('#close').onclick=()=>{dlg.close();refresh()};
 }
 
 // ---- turning and zooming

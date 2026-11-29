@@ -22,8 +22,8 @@ targets:
       properties:
         CFBundleDisplayName: Camdwell
         CFBundleName: Camdwell
-        CFBundleShortVersionString: "0.2.4"
-        CFBundleVersion: "6"
+        CFBundleShortVersionString: "0.2.5"
+        CFBundleVersion: "7"
         CFBundleIconFile: AppIcon
         NSHighResolutionCapable: true
         LSApplicationCategoryType: public.app-category.utilities
@@ -35,7 +35,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.stephentemkin.camdwell
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "0.2"
-        CURRENT_PROJECT_VERSION: "6"
+        CURRENT_PROJECT_VERSION: "7"
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "Apple Development"
         DEVELOPMENT_TEAM: 264RG4C7C6

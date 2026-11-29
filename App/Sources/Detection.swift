@@ -25,6 +25,10 @@ final class Detection: ObservableObject {
     static var on: Bool { UserDefaults.standard.bool(forKey: "detect") }
     static var recognise: Bool { UserDefaults.standard.bool(forKey: "recognise") }
     static var sensitivity: MotionDetector.Sensitivity { MotionDetector.Sensitivity(rawValue: UserDefaults.standard.string(forKey: "sensitivity") ?? "") ?? .medium }
+    /// One camera's own setting: "off", "low", "medium", "high", or "" to follow the main one.
+    static func level(_ id: String) -> String { UserDefaults.standard.string(forKey: "detect." + id) ?? "" }
+    static func setLevel(_ id: String, _ level: String) { if level.isEmpty { UserDefaults.standard.removeObject(forKey: "detect." + id) } else { UserDefaults.standard.set(level, forKey: "detect." + id) } }
+    static func sensitivity(_ id: String) -> MotionDetector.Sensitivity { MotionDetector.Sensitivity(rawValue: level(id)) ?? sensitivity }
 
     private init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Camdwell/Events", isDirectory: true)
@@ -42,7 +46,7 @@ final class Detection: ObservableObject {
 
     /// Called by a wall player for every complete picture its camera sends.
     func keyframe(_ id: String, codec: RTSPClient.Codec, sets: [Data], nals: [Data]) {
-        guard Detection.on else { return }
+        guard Detection.on, Detection.level(id) != "off" else { return }
         lock.lock()
         let w = watchers[id] ?? { let n = CamWatcher(camera: id, owner: self); watchers[id] = n; return n }()
         lock.unlock()
@@ -131,13 +135,13 @@ private final class CamWatcher {
         guard VTDecompressionSessionCreate(allocator: nil, formatDescription: fmt, decoderSpecification: nil, imageBufferAttributes: attrs as CFDictionary,
                                            outputCallback: nil, decompressionSessionOut: &s) == noErr, let s else { return false }
         session = s; format = fmt; paramsKey = key; size = (w, h)
-        motion = MotionDetector(width: w / 4, height: h / 4, sensitivity: Detection.sensitivity)
+        motion = MotionDetector(width: w / 4, height: h / 4, sensitivity: Detection.sensitivity(camera))
         return true
     }
 
     private func look(_ pb: CVPixelBuffer, at now: Double) {
         guard let motion else { return }
-        motion.sensitivity = Detection.sensitivity
+        motion.sensitivity = Detection.sensitivity(camera)
         let gw = motion.width, gh = motion.height
         var grey = [UInt8](repeating: 0, count: gw * gh)
         CVPixelBufferLockBaseAddress(pb, .readOnly)

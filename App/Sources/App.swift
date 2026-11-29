@@ -123,6 +123,12 @@ struct WallView: View {
                                         .onTapGesture { enlarged = cam }
                                         .contextMenu {
                                             Button("Rename…") { newName = cam.name; renaming = cam }
+                                            Menu("Movement on This Camera") {
+                                                let id = cam.id.uuidString, now = Detection.level(id)
+                                                ForEach([("", "The Same as the Other Cameras"), ("low", "Only Large Movement"), ("medium", "Normal"), ("high", "Small Movement Too"), ("off", "Nothing: Leave This Camera Out")], id: \.0) { v, title in
+                                                    Button((now == v ? "✓ " : "    ") + title) { Detection.setLevel(id, v) }
+                                                }
+                                            }
                                             Button("Open This Camera's Own Settings Page") { if let u = URL(string: "http://\(cam.ip)") { NSWorkspace.shared.open(u) } }
                                             Divider()
                                             Button("Remove from Camdwell", role: .destructive) { lib.remove(cam) }

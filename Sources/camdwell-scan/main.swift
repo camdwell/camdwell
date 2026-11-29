@@ -54,6 +54,29 @@ if flags.contains("--help") || flags.contains("-h") {
     exit(0)
 }
 
+// camdwell-scan motion-test <file> <width> <height> [low|medium|high]
+// Replays grey pictures (one a second, width*height bytes each) through the movement detector and says what it would
+// have reported. For measuring a change to the detector on the same footage.
+if argv.first == "motion-test", argv.count > 3, let w = Int(argv[2]), let h = Int(argv[3]), let d = FileManager.default.contents(atPath: argv[1]) {
+    let det = MotionDetector(width: w, height: h, sensitivity: MotionDetector.Sensitivity(rawValue: argv.count > 4 ? argv[4] : "medium") ?? .medium)
+    let tracker = EventTracker(camera: "t")
+    var events = 0, seconds = 0.0, moving = 0, t = 0.0
+    let n = d.count / (w * h)
+    d.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
+        for i in 0..<n {
+            let frame = UnsafeBufferPointer(start: p.baseAddress!.advanced(by: i * w * h).assumingMemoryBound(to: UInt8.self), count: w * h)
+            let r = det.feed(frame)
+            if r.moving { moving += 1 }
+            if argv.contains("-v"), r.moving, let b = r.box { print(String(format: "%d share %.3f box x%.2f y%.2f w%.2f h%.2f", i, r.changed, b.0, b.1, b.2, b.3)) }
+            t += 1
+            if case .ended(let e) = tracker.feed(r, at: t) { events += 1; seconds += e.end - e.start }
+        }
+    }
+    if let e = tracker.finish(at: t) { events += 1; seconds += e.end - e.start }
+    print(String(format: "%d pictures  %d events  %.0f%% of the time in an event  %d pictures with movement", n, events, n > 0 ? 100 * seconds / Double(n) : 0, moving))
+    exit(0)
+}
+
 if argv.first == "login", argv.count > 1 {
     let (d, _) = loginOrExit(argv[1])
     if flags.contains("--json") { print(encode(d)); exit(0) }

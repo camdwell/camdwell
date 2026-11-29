@@ -23,6 +23,8 @@ struct Camera: Codable {
     var onvif: String?
     var ptzService: String?
     var ptzProfile: String?
+    /// Movement detection for this camera alone: "off", "low", "medium" or "high"; nil follows the main setting.
+    var detect: String?
 }
 
 struct Settings: Codable {
@@ -249,8 +251,15 @@ final class Server {
     }
 
     private func newFeed(_ c: Camera) -> Feed {
-        Feed(c, rec: rec, watcher: Watcher(camera: c.id, events: events) { [weak self] in
-            self?.detection ?? DetectionSettings(on: false, sensitivity: .medium, detector: "", minConfidence: 0.45)
+        let id = c.id
+        return Feed(c, rec: rec, watcher: Watcher(camera: c.id, events: events) { [weak self] in
+            guard let self else { return DetectionSettings(on: false, sensitivity: .medium, detector: "", minConfidence: 0.45) }
+            var d = self.detection
+            // a camera may have a setting of its own (a view of a busy road is better left quiet)
+            if let own = self.store.all().first(where: { $0.id == id })?.detect {
+                if own == "off" { d.on = false } else if let s = MotionDetector.Sensitivity(rawValue: own) { d.sensitivity = s }
+            }
+            return d
         })
     }
 
@@ -331,7 +340,7 @@ final class Server {
         let i = feed(c.id)?.info
         return ["id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
                 "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": c.ptzProfile != nil && c.ptzService != nil,
-                "trouble": i?.trouble ?? "", "audio": i?.audio.map { $0.kind == .aac ? "aac" : "pcm" } ?? "", "audioRate": i?.audio?.rate ?? 0]
+                "trouble": i?.trouble ?? "", "detect": c.detect ?? "", "audio": i?.audio.map { $0.kind == .aac ? "aac" : "pcm" } ?? "", "audioRate": i?.audio?.rate ?? 0]
     }
 
     func handle(_ r: Request) {
@@ -341,7 +350,7 @@ final class Server {
         case ("GET", "/"): send(r, type: "text/html; charset=utf-8", Data(Web.page.utf8)); return
         case ("GET", "/api/state"):
             let ok = !needsSetup && signedIn(r)
-            json(r, ["needsSetup": needsSetup, "signedIn": ok, "cameras": ok ? store.all().map(cameraJSON) : [], "version": "0.2.4"]); return
+            json(r, ["needsSetup": needsSetup, "signedIn": ok, "cameras": ok ? store.all().map(cameraJSON) : [], "version": "0.2.5"]); return
         case ("POST", "/api/setup"):
             // the very first visitor chooses the password; after that this door is shut
             guard needsSetup else { fail(r, "409 Conflict", "A password has already been chosen."); return }
@@ -397,6 +406,11 @@ final class Server {
             let b = body(r)
             guard let id = b["id"] as? String, let name = (b["name"] as? String)?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { fail(r, "400 Bad Request", "A name is needed."); return }
             store.update { cs in if let i = cs.firstIndex(where: { $0.id == id }) { cs[i].name = String(name.prefix(60)) } }
+            json(r, ["ok": true])
+        case ("POST", "/api/camera-detect"):
+            let b = body(r)
+            guard let id = b["id"] as? String, let level = b["level"] as? String, ["", "off", "low", "medium", "high"].contains(level) else { fail(r, "400 Bad Request", "That is not a setting."); return }
+            store.update { cs in if let i = cs.firstIndex(where: { $0.id == id }) { cs[i].detect = level.isEmpty ? nil : level } }
             json(r, ["ok": true])
         case ("POST", "/api/remove"):
             let id = body(r)["id"] as? String ?? ""
