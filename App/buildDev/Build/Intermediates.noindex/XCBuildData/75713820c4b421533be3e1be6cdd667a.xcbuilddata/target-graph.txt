@@ -1,0 +1,6 @@
+Target dependency graph (3 targets)
+Target 'Camdwell' in project 'Camdwell'
+➜ Explicit dependency on target 'CamKit-product' in project 'Camdwell'
+Target 'CamKit-product' in project 'Camdwell'
+➜ Explicit dependency on target 'CamKit' in project 'Camdwell'
+Target 'CamKit' in project 'Camdwell' (no dependencies)

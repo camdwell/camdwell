@@ -90,7 +90,7 @@ function muxPlay(tiles){
       let o=0;while(buf.length-o>=6){const len=(buf[o+2]<<24|buf[o+3]<<16|buf[o+4]<<8|buf[o+5])>>>0;if(buf.length-o<6+len)break;const kind=buf[o],i=buf[o+1],p=buf.slice(o+6,o+6+len);o+=6+len;
         if(kind===9||!tiles[i])continue;
         if(kind===1)begin(i,text(p));else if(kind===0){const s=st[i];if(!s.bad&&s.ms){s.q.push(p);if(s.q.length>400)s.q.splice(0,s.q.length-50);pump(i)}}
-        else if(kind===2){end(i);tiles[i].msg.textContent=text(p)||(past?'':'Reconnecting…')}else if(kind===3)tiles[i].video._start=parseFloat(text(p))}
+        else if(kind===2){end(i);tiles[i].msg.textContent=past&&tiles[i].cam.liveOnly?'View only: this camera is not recorded here':(text(p)||(past?'':'Reconnecting…'))}else if(kind===3)tiles[i].video._start=parseFloat(text(p))}
       buf=buf.subarray(o)}}catch(e){}
     retry()};
   run(); return{stop(){stop=true;clearTimeout(timer);ctl.abort();tiles.forEach((t,i)=>end(i))}}

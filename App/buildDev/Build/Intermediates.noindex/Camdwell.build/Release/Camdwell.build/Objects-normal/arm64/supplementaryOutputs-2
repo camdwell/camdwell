@@ -1,0 +1,12 @@
+{
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/App.swift" : {
+    "abi-baseline-json" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell.abi.json",
+    "const-values" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell-primary.swiftconstvalues",
+    "dependencies" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell-primary.d",
+    "diagnostics" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell-primary.dia",
+    "objc-header" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell-Swift.h",
+    "swiftdoc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell.swiftdoc",
+    "swiftmodule" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell.swiftmodule",
+    "swiftsourceinfo" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell.swiftsourceinfo"
+  }
+}

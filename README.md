@@ -17,8 +17,10 @@ Expect rough edges and please report what does not work.
 - **Recording and look-back.** Records what the camera sends, keeps the number of days you choose, and never
   fills the disk to the last byte. A timeline lets you go back to any moment.
 - **Walls.** Put cameras on named walls (Home, Shop, Yard…) and switch between them. A camera can be marked
-  view-only (the Linux server; in the Mac app this is set in `cameras.json` for now): it is connected only while
-  you look at it and is not recorded, which suits cameras that a recorder already keeps.
+  view-only (a tick box in the web page; in the Mac app it is set in `cameras.json` for now): it is connected only
+  while you look at it and is not recorded, which suits cameras that a recorder already keeps.
+- **Look back through a recorder (Mac app, early).** A camera that names its Hikvision or Uniview recorder can play
+  that recorder's footage from a time you pick. Set up by hand for now; see the release notes.
 - **Pan, tilt and zoom** for cameras that support it, with their saved positions.
 - **Sound** from cameras that send it (G.711 and AAC), live and in the recording.
 - **Movement marked for you.** Each camera is checked about once a second; the moments something moved show on
