@@ -11,5 +11,6 @@ let package = Package(
     targets: [
         .target(name: "CamKit"),
         .executableTarget(name: "camscout", dependencies: ["CamKit"]),
+        .testTarget(name: "CamKitTests", dependencies: ["CamKit"]),
     ]
 )

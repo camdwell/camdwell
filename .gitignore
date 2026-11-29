@@ -2,4 +2,6 @@
 .DS_Store
 *.log
 App/build/
+App/build-release/
 App/*.xcodeproj/xcuserdata/
+dist/
