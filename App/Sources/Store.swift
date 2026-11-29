@@ -239,18 +239,7 @@ final class Library: ObservableObject {
     /// The recorded-video stream for a time, straight from the camera's recorder. `span` seconds are asked for.
     func lookBack(_ cam: SavedCamera, from: Date, span: TimeInterval = 7200) -> (URL, Credentials)? {
         guard let host = cam.nvrHost, let track = cam.nvrTrack, let s = nvrSecret(host) else { return nil }
-        let path: String
-        switch cam.nvrVendor {
-        case "uniview":
-            // Uniview recorders take the moment as seconds since 1970
-            path = "/c\(track)/b\(Int(from.timeIntervalSince1970))/e\(Int(from.timeIntervalSince1970 + span))/replay/"
-        default:
-            // Hikvision recorders read this time as their own clock time, whatever the "Z" says. The recorder is taken to be in
-            // the same time zone as this Mac.
-            let f = DateFormatter(); f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"; f.timeZone = .current; f.locale = Locale(identifier: "en_US_POSIX")
-            path = "/Streaming/tracks/\(track)?starttime=\(f.string(from: from))&endtime=\(f.string(from: from.addingTimeInterval(span)))"
-        }
-        guard let u = URL(string: "rtsp://\(host):554\(path)") else { return nil }
+        guard let u = RecorderPlayback.url(host: host, vendor: cam.nvrVendor, track: track, from: from, span: span) else { return nil }
         return (u, Credentials(user: s.user, password: s.password, allowPlain: s.allowPlain ?? false))
     }
 

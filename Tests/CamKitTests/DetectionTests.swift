@@ -98,3 +98,19 @@ final class DetectionTests: XCTestCase {
         XCTAssertEqual(log.list(from: 0, to: 100).map { $0.id }, ["b"])
     }
 }
+
+final class RecorderPlaybackTests: XCTestCase {
+    func testHikvisionUsesTheRecordersClockTime() {
+        var c = DateComponents(); c.year = 2026; c.month = 11; c.day = 29; c.hour = 20; c.minute = 10; c.second = 11
+        var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+        let t = utc.date(from: c)!
+        // 20:10:11 UTC is 22:10:11 in Johannesburg: that clock time is what the recorder must be given
+        let p = RecorderPlayback.path(vendor: "hik", track: "801", from: t, span: 300, zone: TimeZone(identifier: "Africa/Johannesburg")!)
+        XCTAssertEqual(p, "/Streaming/tracks/801?starttime=20261129T221011Z&endtime=20261129T221511Z")
+    }
+    func testUniviewUsesEpochSeconds() {
+        let t = Date(timeIntervalSince1970: 1_795_983_011)
+        XCTAssertEqual(RecorderPlayback.path(vendor: "uniview", track: "15", from: t, span: 600), "/c15/b1795983011/e1795983611/replay/")
+        XCTAssertEqual(RecorderPlayback.url(host: "10.0.0.5", vendor: "uniview", track: "2", from: t, span: 60)?.absoluteString, "rtsp://10.0.0.5:554/c2/b1795983011/e1795983071/replay/")
+    }
+}
