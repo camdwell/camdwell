@@ -18,6 +18,7 @@ xcodebuild -project Camdwell.xcodeproj -scheme Camdwell -configuration Release -
   ARCHS=arm64 ONLY_ACTIVE_ARCH=NO SWIFT_ACTIVE_COMPILATION_CONDITIONS="" CODE_SIGN_IDENTITY="$ID" \
   OTHER_CODE_SIGN_FLAGS="--timestamp" CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO build 2>&1 | grep -E "error|BUILD" | sort -u
 APP="build-release/Build/Products/Release/Camdwell.app"
+[ -x "$APP/Contents/MacOS/Camdwell" ] || { echo "ERROR: the build failed, nothing was packaged"; exit 1; }
 codesign --verify --deep --strict "$APP" && echo "signature ok"
 if strings "$APP/Contents/MacOS/Camdwell" | grep -q -- "--dev-setup"; then echo "ERROR: test hooks are in the release build"; exit 1; fi
 VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")

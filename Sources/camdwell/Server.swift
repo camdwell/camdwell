@@ -341,7 +341,7 @@ final class Server {
         case ("GET", "/"): send(r, type: "text/html; charset=utf-8", Data(Web.page.utf8)); return
         case ("GET", "/api/state"):
             let ok = !needsSetup && signedIn(r)
-            json(r, ["needsSetup": needsSetup, "signedIn": ok, "cameras": ok ? store.all().map(cameraJSON) : [], "version": "0.2.0"]); return
+            json(r, ["needsSetup": needsSetup, "signedIn": ok, "cameras": ok ? store.all().map(cameraJSON) : [], "version": "0.2.1"]); return
         case ("POST", "/api/setup"):
             // the very first visitor chooses the password; after that this door is shut
             guard needsSetup else { fail(r, "409 Conflict", "A password has already been chosen."); return }

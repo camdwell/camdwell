@@ -59,6 +59,9 @@ final class LivePlayer: ObservableObject {
     private var rChunk: Int32 = -1
     private var rLastT = 0.0
     private static let gap = 15.0            // longest hole in the recording still shown as one continuous picture
+    /// Live pictures actually put on screen since this player last connected.
+    var drawn: Int { lock.lock(); defer { lock.unlock() }; return drawnCount }
+    private var drawnCount = 0
     /// Frames shown since the stream started (for the health read-out and the tests).
     var frames: Int { lock.lock(); defer { lock.unlock() }; return count }
 
@@ -100,6 +103,7 @@ final class LivePlayer: ObservableObject {
         let g = gen
         client?.stop()
         format = nil; waitKey = true; lastKeyAt = 0
+        lock.lock(); drawnCount = 0; lock.unlock()
         guard let url else { return }
         say("Connecting…", live: false)
         let c = RTSPClient(url: url, credentials: creds, queue: q)
@@ -141,6 +145,7 @@ final class LivePlayer: ObservableObject {
             let r = self.layer.sampleBufferRenderer
             if r.status == .failed { r.flush(); self.waitKey = true; return }
             r.enqueue(sb)
+            self.lock.lock(); self.drawnCount += 1; self.lock.unlock()
         }
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }

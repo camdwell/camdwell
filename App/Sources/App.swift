@@ -251,6 +251,8 @@ struct EnlargedView: View {
     var close: () -> Void
     @StateObject private var player = LivePlayer()
     @AppStorage("sound") private var sound = false
+    /// Set when the camera could not deliver its full-quality picture and the lighter one is shown instead.
+    @State private var lighter = false
 
     var body: some View {
         VStack(spacing: 8) {
@@ -261,6 +263,10 @@ struct EnlargedView: View {
                     Toggle(isOn: $sound) { Label(sound ? "Sound On" : "Sound Off", systemImage: sound ? "speaker.wave.2.fill" : "speaker.slash.fill") }
                         .toggleStyle(.button).keyboardShortcut("m", modifiers: [])
                         .help(pb.live || pb.rate == 1 ? "Hear this camera (M)" : "Sound plays at normal speed only")
+                }
+                if lighter {
+                    Label("Showing the lighter picture", systemImage: "wifi.exclamationmark").font(.callout).foregroundStyle(.yellow)
+                        .help("This camera's full-quality picture is not arriving fast enough to play, usually because its Wi-Fi or network link is slow or several programs are watching it at once. Camdwell is showing its lighter picture instead.")
                 }
                 Spacer()
                 Text([cam.maker, cam.model].compactMap { $0 }.joined(separator: " ") + " · " + cam.ip).font(.callout).foregroundStyle(.secondary).lineLimit(1)
@@ -282,6 +288,12 @@ struct EnlargedView: View {
             Players.enlarged = { [weak player] in player }
             if let (url, c) = lib.stream(cam, main: true) { player.play(url, c); pb.join(player) }
             else { player.status = "This camera's login is missing from the Keychain. Remove it and add it again." }
+            // A camera on a slow link may never get a complete full-quality picture through: after a fair wait, show its lighter one.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak player] in
+                guard let player, pb.live, player.drawn == 0, let (url, c) = lib.stream(cam, main: false), url != lib.stream(cam, main: true)?.0 else { return }
+                lighter = true
+                player.play(url, c)
+            }
         }
         .onChange(of: sound) { _, on in player.soundOn = on }
         .onChange(of: pb.rate) { _, r in player.replaySound = r == 1 }
@@ -503,6 +515,39 @@ enum DevTest {
                     let n = setup.finish(into: lib)
                     print("dev: \(n) pictures added"); fflush(stdout)
                     closeSetup()
+                }
+            }
+        }
+        // `--dev-setup-relay http://host:1984 --dev-net 192.168.1.`: signs in to each camera found on the network with the login a
+        // go2rtc relay already holds for that camera's address. Logins are read and used here and never printed.
+        if let relay = arg("--dev-setup-relay"), let cfg = URL(string: relay + "/api/config").flatMap({ try? String(contentsOf: $0, encoding: .utf8) }) {
+            let net = arg("--dev-net") ?? ""
+            var logins = [String: Credentials]()
+            for raw in cfg.components(separatedBy: .whitespacesAndNewlines) {
+                guard let r = raw.range(of: "rtsp://") else { continue }
+                let text = String(raw[r.lowerBound...]).components(separatedBy: "#")[0]
+                guard let c = URLComponents(string: text), let host = c.host, host.hasPrefix(net), let u = c.user, !u.isEmpty, logins[host] == nil else { continue }
+                logins[host] = Credentials(user: u.removingPercentEncoding ?? u, password: (c.password ?? "").removingPercentEncoding ?? "")
+            }
+            print("dev: the relay holds logins for \(logins.count) addresses"); fflush(stdout)
+            setup.scan {
+                let rows = setup.rows.filter { logins[$0.device.ip] != nil }
+                print("dev: scan found \(setup.rows.count) devices, \(rows.count) of them with a login in the relay"); fflush(stdout)
+                DispatchQueue.global(qos: .userInitiated).async {
+                    var added = 0
+                    for r in rows {
+                        guard let c = logins[r.device.ip] else { continue }
+                        switch CameraLogin.login(r.device, c) {
+                        case .ok(let det):
+                            DispatchQueue.main.sync { if lib.add(r.device, det, c) { added += det.channels.count } }
+                            print("dev: \(r.device.ip) signed in, \(det.channels.count) picture(s)")
+                        case .wrongPassword: print("dev: \(r.device.ip) refused the login")
+                        case .noVideo(let why): print("dev: \(r.device.ip) no video: \(why)")
+                        case .unreachable: print("dev: \(r.device.ip) did not answer")
+                        }
+                        fflush(stdout)
+                    }
+                    DispatchQueue.main.async { print("dev: \(added) pictures added"); fflush(stdout); closeSetup(); if args.contains("--dev-quit") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { exit(0) } } }
                 }
             }
         }
