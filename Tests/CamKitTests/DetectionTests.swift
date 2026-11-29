@@ -23,6 +23,15 @@ final class DetectionTests: XCTestCase {
         XCTAssertEqual(Array(head[4..<8]), Array("ftyp".utf8))
     }
 
+    func testADTSHeaderIsTakenOffAAC() {
+        // a 12-byte frame: 7 bytes of ADTS header announcing 12 bytes in all, then 5 bytes of sound
+        let wrapped: [UInt8] = [0xff, 0xf1, 0x60, 0x40, 0x01, 0x9f, 0xfc, 1, 2, 3, 4, 5]
+        XCTAssertEqual([UInt8](RTSPClient.bareAAC(wrapped[...])), [1, 2, 3, 4, 5])
+        // the same first bytes with a length that does not fit are sound, not a header
+        let plain: [UInt8] = [0xff, 0xf1, 0x60, 0x40, 0x07, 0x9f, 0xfc, 1, 2, 3, 4, 5]
+        XCTAssertEqual([UInt8](RTSPClient.bareAAC(plain[...])), plain)
+    }
+
     func testStillSceneIsQuiet() {
         let d = MotionDetector(width: 160, height: 90)
         for _ in 0..<40 { XCTAssertFalse(feed(d, frame(160, 90, noise: true)).moving) }

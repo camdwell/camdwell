@@ -298,6 +298,17 @@ public final class RTSPClient {
         }
     }
 
+    /// Some cameras (Aqara) put an ADTS header in front of every AAC frame, although frames sent this way are meant
+    /// to be bare. Decoders choke on it, so it is taken off: the header says how long the whole frame is, which is
+    /// how a real one is told from sound that merely starts with the same bits.
+    static func bareAAC(_ f: ArraySlice<UInt8>) -> Data {
+        let s = f.startIndex
+        guard f.count > 9, f[s] == 0xff, f[s + 1] & 0xf6 == 0xf0 else { return Data(f) }
+        let length = Int(f[s + 3] & 3) << 11 | Int(f[s + 4]) << 3 | Int(f[s + 5]) >> 5
+        guard length == f.count else { return Data(f) }
+        return Data(f[(s + (f[s + 1] & 1 == 1 ? 7 : 9))...])
+    }
+
     private func rtpAudio(_ start: Int, _ len: Int) {
         guard let a = audio, len > 12, let out = onAudio else { return }
         let b0 = buf[start]
@@ -323,7 +334,7 @@ public final class RTSPClient {
             let h = Int(pl[s + 2 + i * 2]) << 8 | Int(pl[s + 3 + i * 2])
             let size = h >> aacIndexBits
             guard size > 0, data + size <= pl.endIndex else { return }
-            out(Data(pl[data..<(data + size)]), ts &+ UInt32(i * 1024))
+            out(RTSPClient.bareAAC(pl[data..<(data + size)]), ts &+ UInt32(i * 1024))
             data += size
         }
     }
