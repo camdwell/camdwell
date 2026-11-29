@@ -397,9 +397,14 @@ final class Server {
         let l = listenTCP(port: port, loopbackOnly: false)
         guard l >= 0 else { log("Port \(port) is already in use. Is Homestead running twice?"); exit(1) }
         log("Homestead is serving on port \(port)")
+        let cl = NSLock()
+        var open = 0
         while let c = acceptTCP(l) {
+            // a flood of connections must not be able to exhaust the machine: beyond 150 at once, new ones are turned away
+            cl.lock(); let busy = open >= 150; if !busy { open += 1 }; cl.unlock()
+            if busy { _ = tcpWrite(c.fd, Data("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".utf8)); tcpClose(c.fd); continue }
             Thread.detachNewThread { [self] in
-                defer { tcpClose(c.fd) }
+                defer { tcpClose(c.fd); cl.lock(); open -= 1; cl.unlock() }
                 var buf = Data()
                 let sep = Data("\r\n\r\n".utf8)
                 var headEnd: Range<Data.Index>?
