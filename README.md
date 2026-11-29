@@ -7,6 +7,10 @@ account and no cloud.
 **Status: under development.** It works on the author's cameras (Hikvision, Uniview and generic ONVIF models).
 Expect rough edges and please report what does not work.
 
+![The Camdwell camera wall in a browser, with six cameras and the look-back timeline](docs/wall.jpg)
+
+*Camera pictures are blurred in this screenshot for privacy.*
+
 ## What it does
 
 - **Finds cameras for you.** ONVIF discovery, UPnP, Bonjour and a sweep of the local network. You type one
