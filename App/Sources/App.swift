@@ -1,4 +1,5 @@
 import SwiftUI
+import ServiceManagement
 import CamKit
 
 /// The main window is made by hand rather than by a SwiftUI WindowGroup: a WindowGroup sometimes restores "no windows"
@@ -7,16 +8,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let lib: Library
     let setup = SetupModel()
     let playback = Playback()
+    let remote: RemoteAccess
     private var window: NSWindow?
 
     override init() {
         // Before anything reads a setting. (NSTreatUnknownArgumentsAsOpen: without it AppKit takes a stray launch argument for a file to open.)
-        UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO", "NSQuitAlwaysKeepsWindows": false, "record": true, "recCapGB": 10])
+        UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO", "NSQuitAlwaysKeepsWindows": false, "record": true, "recDays": 3.0, "keepAwake": true])
         lib = Library()
+        remote = RemoteAccess()
         super.init()
+        remote.server.cameras = { [lib] in lib.cameras.map { ($0.id, $0.name) } }
     }
 
-    func applicationDidFinishLaunching(_ n: Notification) { show() }
+    private var awake: NSObjectProtocol?
+    private var awakeTimer: Timer?
+
+    /// A recorder that dozes off records nothing: while recording or remote viewing is on, the Mac is kept from
+    /// sleeping on its own (the screen may still turn off, and closing a laptop's lid still sleeps it).
+    private func keepAwakeIfNeeded() {
+        let need = !lib.cameras.isEmpty && (UserDefaults.standard.bool(forKey: "record") || remote.enabled) && UserDefaults.standard.bool(forKey: "keepAwake")
+        if need, awake == nil { awake = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled], reason: "Recording cameras") }
+        if !need, let a = awake { ProcessInfo.processInfo.endActivity(a); awake = nil }
+    }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        show()
+        remote.start()
+        keepAwakeIfNeeded()
+        awakeTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.keepAwakeIfNeeded() }
+        #if DEVTOOLS
+        DevTest.remote = remote
+        #endif
+    }
 
     func show() {
         if window == nil {
@@ -45,7 +68,7 @@ struct HomesteadCamerasApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        Settings { SettingsView() }
+        Settings { SettingsView(remote: delegate.remote) }
     }
 }
 
@@ -110,7 +133,10 @@ struct WallView: View {
                         }
                     }
                 }
-                if UserDefaults.standard.bool(forKey: "record") { TimelineBar().padding(.horizontal, 10).padding(.bottom, 10) }
+                if UserDefaults.standard.bool(forKey: "record") {
+                    RecordingNotice()
+                    TimelineBar().padding(.horizontal, 10).padding(.bottom, 10)
+                }
             }
         }
         .toolbar {
@@ -150,6 +176,25 @@ struct WallView: View {
             if w > bestW { bestW = w; best = c }
         }
         return best
+    }
+}
+
+/// Shown above the timeline when the recording needs the user's attention (disk unplugged, disk nearly full).
+struct RecordingNotice: View {
+    @ObservedObject private var rec = Recorder.shared
+    var body: some View {
+        if !rec.notice.isEmpty {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                Text(rec.notice).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                SettingsLink { Text("Open Settings") }
+            }
+            .font(.callout).foregroundStyle(.black)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Color.orange, in: .rect(cornerRadius: 10))
+            .padding(.horizontal, 10).padding(.bottom, 8)
+        }
     }
 }
 
@@ -222,21 +267,80 @@ struct EnlargedView: View {
     }
 }
 
-struct SettingsView: View {
+func gb(_ bytes: Int64) -> String {
+    let g = Double(bytes) / 1e9
+    return g >= 1000 ? String(format: "%.1f TB", g / 1000) : g >= 10 ? String(format: "%.0f GB", g) : String(format: "%.1f GB", g)
+}
+
+/// Where the recording is kept, for how long, and whether it will fit.
+struct RecordingSettings: View {
+    @ObservedObject private var rec = Recorder.shared
     @AppStorage("record") private var record = true
-    @AppStorage("recCapGB") private var cap = 10
-    @State private var size = Recorder.shared.bytesOnDisk
+    @AppStorage("recDays") private var days = 3.0
+    @State private var place = Recorder.shared.place
+    @State private var perDay: Int64? = Recorder.shared.bytesPerDay()
+    @State private var used = Recorder.shared.bytesOnDisk
     @State private var confirm = false
+    private let tick = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+
+    private func refresh() { place = rec.place; perDay = rec.bytesPerDay(); used = rec.bytesOnDisk }
+
+    private func choose() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true; p.allowsMultipleSelection = false
+        p.prompt = "Record Here"
+        p.message = "Choose a disk or folder for recordings: this Mac, an external drive, or a network share you have connected in Finder."
+        p.directoryURL = URL(fileURLWithPath: "/Volumes")
+        if p.runModal() == .OK, let u = p.url {
+            rec.use(folder: Recorder.folder(inside: u))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { refresh() }
+        }
+    }
+
+    /// The plain-words answer to "will it fit?".
+    private var verdict: (String, Color) {
+        guard place.available else { return ("This disk is not connected, so nothing is being recorded.", .orange) }
+        guard let perDay, perDay > 0 else { return ("Measuring how much your cameras send. An estimate appears after about a minute of recording.", .secondary) }
+        let need = Int64(Double(perDay) * days)
+        // space the recording may use: what is free now, plus what it already holds, minus what is always left free
+        let room = place.freeBytes + used - Recorder.reserve(total: place.totalBytes)
+        let line = "Your cameras record about \(gb(perDay)) a day, so \(dayText(days)) needs about \(gb(need)). "
+        if room >= need { return (line + "\(place.volume) has room for that (\(gb(place.freeBytes)) free).", .secondary) }
+        let fits = max(Double(room) / Double(perDay), 0)
+        return (line + "\(place.volume) only has room for about \(fits < 1 ? String(format: "%.0f hours", fits * 24) : String(format: "%.1f days", fits)). Homestead will keep as much as fits and delete the oldest video first.", .orange)
+    }
+
+    private func dayText(_ d: Double) -> String { d == 1 ? "1 day" : "\(Int(d)) days" }
 
     var body: some View {
         Form {
             Section {
-                Toggle("Keep a rolling recording", isOn: $record)
-                Picker("Use at most", selection: $cap) { ForEach([5, 10, 20, 50], id: \.self) { Text("\($0) GB").tag($0) } }.disabled(!record)
-                LabeledContent("On this Mac now") { Text(String(format: "%.1f GB", Double(size) / 1e9)).monospacedDigit() }
-                Button("Delete the Recording…") { confirm = true }.disabled(size == 0)
-            } footer: {
-                Text("The recording covers the last four hours or so, so you can look back at what just happened. It stays on this Mac and is never sent anywhere. Changes to the first two settings take effect the next time Homestead starts.")
+                Toggle("Keep a recording", isOn: $record)
+                LabeledContent("Record to") {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: place.network ? "externaldrive.connected.to.line.below" : place.path.hasPrefix("/Volumes/") ? "externaldrive" : "internaldrive")
+                            Text(place.volume).fontWeight(.medium)
+                            if !place.available { Text("not connected").foregroundStyle(.orange) }
+                        }
+                        Text(place.path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 260, alignment: .trailing)
+                        HStack {
+                            Button("Choose…") { choose() }
+                            Button("Use This Mac") { rec.use(folder: nil); DispatchQueue.main.asyncAfter(deadline: .now() + 1) { refresh() } }
+                                .disabled(place.path == Recorder.defaultFolder.path)
+                        }
+                    }
+                }
+                .disabled(!record)
+                Picker("Keep for", selection: $days) {
+                    ForEach([1.0, 2, 3, 7, 14, 30, 60, 90], id: \.self) { Text(dayText($0)).tag($0) }
+                }
+                .disabled(!record)
+                if record { Text(verdict.0).font(.callout).foregroundStyle(verdict.1).fixedSize(horizontal: false, vertical: true) }
+                LabeledContent("Recorded so far") { Text(gb(used)).monospacedDigit() }
+                Button("Delete the Recording…") { confirm = true }.disabled(used == 0)
+            } header: { Text("Recording") } footer: {
+                Text("The recording lets you look back at what happened. It stays on the disk you choose and is never sent anywhere. Video is stored as the cameras send it, so recording costs almost no processing. For a network share, connect it in Finder first, then choose it here. A drive that is always plugged in is more dependable than a network share. Turning recording on or off takes effect the next time Homestead starts.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Section {
@@ -245,11 +349,49 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460)
+        .frame(width: 520)
         .confirmationDialog("Delete everything Homestead has recorded?", isPresented: $confirm) {
-            Button("Delete the Recording", role: .destructive) { Recorder.shared.wipe(); size = Recorder.shared.bytesOnDisk }
+            Button("Delete the Recording", role: .destructive) { rec.wipe(); refresh() }
         } message: { Text("This cannot be undone. Live pictures are not affected.") }
-        .onAppear { size = Recorder.shared.bytesOnDisk }
+        .onAppear { refresh() }
+        .onReceive(tick) { _ in refresh() }
+    }
+}
+
+struct GeneralSettings: View {
+    @AppStorage("keepAwake") private var keepAwake = true
+    @State private var atLogin = SMAppService.mainApp.status == .enabled
+    @State private var note = ""
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Open Homestead when I log in", isOn: Binding(get: { atLogin }, set: { on in
+                    do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; note = "" }
+                    catch { note = "macOS would not change this: \(error.localizedDescription)" }
+                    atLogin = SMAppService.mainApp.status == .enabled
+                }))
+                Toggle("Keep this Mac awake while recording", isOn: $keepAwake)
+                if !note.isEmpty { Text(note).font(.callout).foregroundStyle(.orange) }
+            } footer: {
+                Text("Homestead records and shows your cameras only while it is open and the Mac is awake. With both switches on, a Mac that stays plugged in looks after your cameras by itself. The screen can still turn off, and a laptop still sleeps when its lid is closed.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520)
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var remote: RemoteAccess
+    var body: some View {
+        TabView {
+            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
+            RecordingSettings().tabItem { Label("Recording", systemImage: "record.circle") }
+            RemoteSettings(remote: remote).tabItem { Label("Remote Access", systemImage: "globe") }
+        }
+        .frame(width: 540, height: 640)          // one size for every tab, tall enough that nothing is cut off
     }
 }
 
@@ -257,6 +399,61 @@ struct SettingsView: View {
 /// Unattended runs used while developing: `--dev-setup <Homestead PTZ key> --dev-only ip,ip` walks the setup flow with a login
 /// taken from the Homestead app's config; `--dev-report <file> --dev-after <seconds>` writes how every tile is doing and quits.
 enum DevTest {
+    static weak var remote: RemoteAccess?
+
+    /// Exercises the remote-viewing page on this Mac only (nothing is opened to the network): a wrong passcode must be
+    /// refused, the right one accepted, and a signed-in visitor must get the camera list and a JPEG of each camera.
+    static func webCheck(_ done: @escaping ([String: Any]) -> Void) {
+        guard let remote else { done(["error": "no remote object"]); return }
+        remote.server.start(lan: false)
+        let base = "http://127.0.0.1:\(WebServer.port)"
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpCookieStorage = nil; cfg.httpShouldSetCookies = false
+        final class NoRedirect: NSObject, URLSessionTaskDelegate {
+            func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+        }
+        let session = URLSession(configuration: cfg, delegate: NoRedirect(), delegateQueue: nil)
+        var out = [String: Any]()
+        func call(_ path: String, post: String? = nil, cookie: String? = nil, _ then: @escaping (Int, Data, String?) -> Void) {
+            var r = URLRequest(url: URL(string: base + path)!)
+            if let post { r.httpMethod = "POST"; r.httpBody = Data(post.utf8) }
+            if let cookie { r.setValue(cookie, forHTTPHeaderField: "Cookie") }
+            session.dataTask(with: r) { d, resp, _ in
+                let h = resp as? HTTPURLResponse
+                then(h?.statusCode ?? 0, d ?? Data(), h?.value(forHTTPHeaderField: "Set-Cookie"))
+            }.resume()
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+            call("/api/cameras") { code, _, _ in
+                out["withoutSigningIn"] = code
+                call("/login", post: "passcode=wrong-wrong-wrong") { code, _, _ in
+                    out["wrongPasscode"] = code
+                    let pass = DispatchQueue.main.sync { remote.passcode }
+                    call("/login", post: "passcode=" + pass) { code, _, set in
+                        out["rightPasscode"] = code
+                        let cookie = set.flatMap { $0.split(separator: ";").first.map(String.init) }
+                        out["cookieIsHttpOnly"] = set?.contains("HttpOnly") ?? false
+                        call("/api/cameras", cookie: cookie) { code, data, _ in
+                            let cams = (try? JSONSerialization.jsonObject(with: data)) as? [[String: String]] ?? []
+                            out["camerasListed"] = cams.count
+                            var sizes = [Int](), left = cams.count
+                            if cams.isEmpty { DispatchQueue.main.async { remote.server.stop(); done(out) }; return }
+                            for c in cams {
+                                call("/snap/\(c["id"] ?? "").jpg", cookie: cookie) { code, data, _ in
+                                    DispatchQueue.main.async {
+                                        sizes.append(code == 200 && data.starts(with: [0xff, 0xd8]) ? data.count : -code)
+                                        left -= 1
+                                        if left == 0 { out["jpegBytes"] = sizes; if !remote.enabled { remote.server.stop() }; done(out) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     static func arg(_ n: String) -> String? {
         let a = CommandLine.arguments
         return a.firstIndex(of: n).flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
@@ -301,11 +498,17 @@ enum DevTest {
                             rows.append(["name": c.name, "ip": c.ip, "picture": c.picture, "live": p?.live ?? false, "frames": p?.frames ?? 0,
                                          "framesBeforeLookBack": before[c.id] ?? 0, "recordedFramesShown": replayed[c.id] ?? 0, "status": p?.status ?? "no tile"])
                         }
-                        let out: [String: Any] = ["cameras": rows, "recordingBytes": Recorder.shared.bytesOnDisk, "lookBackEndedEarly": wasLive]
-                        let data = (try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])) ?? Data()
-                        try? data.write(to: URL(fileURLWithPath: path))
-                        print("dev: report written"); fflush(stdout)
-                        if !args.contains("--dev-stay") { exit(0) }
+                        let pl = Recorder.shared.place
+                        let out: [String: Any] = ["cameras": rows, "recordingBytes": Recorder.shared.bytesOnDisk, "lookBackEndedEarly": wasLive,
+                                                  "recAvailable": Recorder.shared.available, "recNotice": Recorder.shared.notice, "recPath": pl.path,
+                                                  "recVolume": pl.volume, "recFreeGB": Double(pl.freeBytes) / 1e9, "perDayGB": Double(Recorder.shared.bytesPerDay() ?? -1) / 1e9]
+                        func finish(_ out: [String: Any]) {
+                            let data = (try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])) ?? Data()
+                            try? data.write(to: URL(fileURLWithPath: path))
+                            print("dev: report written"); fflush(stdout)
+                            if !args.contains("--dev-stay") { exit(0) }
+                        }
+                        if args.contains("--dev-web") { webCheck { web in var o = out; o["web"] = web; finish(o) } } else { finish(out) }
                     }
                 }
             }

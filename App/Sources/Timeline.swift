@@ -97,8 +97,8 @@ struct TimelineBar: View {
                     .onEnded { v in pb.scrub(to: start + span * Double(min(max(v.location.x / w, 0), 1)), final: true); pb.playing = true })
             }
             .frame(height: 24)
-            Text(String(format: "%.1f GB kept", Double(Recorder.shared.bytesOnDisk) / 1e9)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                .help("A rolling recording of the last few hours, kept on this Mac only")
+            Text(gb(Recorder.shared.bytesOnDisk) + " kept").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                .help("The recording, kept on the disk you chose in Settings and nowhere else")
             if pb.live {
                 Label("LIVE", systemImage: "dot.radiowaves.left.and.right").font(.callout.weight(.semibold)).foregroundStyle(.green)
             } else {

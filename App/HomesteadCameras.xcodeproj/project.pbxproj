@@ -8,11 +8,14 @@
 
 /* Begin PBXBuildFile section */
 		0AC8855C3D21217380C14014 /* LivePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700A67BF621484187D6683EE /* LivePlayer.swift */; };
+		103329F5D32EB23E23F7A566 /* WebServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79474E904EE0853B6EB73EE4 /* WebServer.swift */; };
+		127EEFF3BBA8E38BAD8F3403 /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 418E1DAB59AC9386A4C5751F /* Remote.swift */; };
 		367253BEF0A677C2553300A7 /* CamKit in Frameworks */ = {isa = PBXBuildFile; productRef = 12C73644668C50B5CAFB8385 /* CamKit */; };
 		4A65D26732B1E2E9FB3F54A8 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4391224CE8ED7EE5F4FD5249 /* App.swift */; };
 		56E69B94A3FEE14BB75D0E36 /* Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDD94E1E71B7EC4C22F8A515 /* Setup.swift */; };
 		60169162045104E5E5090A74 /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E860429FBDDB74F0446B29C /* Store.swift */; };
 		62BB54382C9CA1419ECAAEE0 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD26649FD6B48A0838B1686D /* Recorder.swift */; };
+		CF5C1B92FEF20DE696DDCE79 /* Snapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C691DFF9F7EB1E98C46D7B /* Snapshot.swift */; };
 		D48864C30970F9F09A419B24 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = C935FE7B6C3507F8BA99BE77 /* AppIcon.icns */; };
 		E7E1018C6AEE51987DAF1311 /* PTZ.swift in Sources */ = {isa = PBXBuildFile; fileRef = 024F65C3942ABE986B0F4E74 /* PTZ.swift */; };
 		F4E3591C405551EAB902272D /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 215BF881CD49E98A4FAF5EE8 /* Timeline.swift */; };
@@ -22,9 +25,12 @@
 		024F65C3942ABE986B0F4E74 /* PTZ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTZ.swift; sourceTree = "<group>"; };
 		215BF881CD49E98A4FAF5EE8 /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
 		379533FEEBF28C720CC1ED0E /* HomesteadCameras.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HomesteadCameras.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		418E1DAB59AC9386A4C5751F /* Remote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Remote.swift; sourceTree = "<group>"; };
 		4391224CE8ED7EE5F4FD5249 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		54C691DFF9F7EB1E98C46D7B /* Snapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Snapshot.swift; sourceTree = "<group>"; };
 		5E860429FBDDB74F0446B29C /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
 		700A67BF621484187D6683EE /* LivePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePlayer.swift; sourceTree = "<group>"; };
+		79474E904EE0853B6EB73EE4 /* WebServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebServer.swift; sourceTree = "<group>"; };
 		C935FE7B6C3507F8BA99BE77 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		CD26649FD6B48A0838B1686D /* Recorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recorder.swift; sourceTree = "<group>"; };
 		DB503720AEBB0018E540E1B5 /* claude-camscout */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "claude-camscout"; path = ..; sourceTree = SOURCE_ROOT; };
@@ -84,9 +90,12 @@
 				700A67BF621484187D6683EE /* LivePlayer.swift */,
 				024F65C3942ABE986B0F4E74 /* PTZ.swift */,
 				CD26649FD6B48A0838B1686D /* Recorder.swift */,
+				418E1DAB59AC9386A4C5751F /* Remote.swift */,
 				DDD94E1E71B7EC4C22F8A515 /* Setup.swift */,
+				54C691DFF9F7EB1E98C46D7B /* Snapshot.swift */,
 				5E860429FBDDB74F0446B29C /* Store.swift */,
 				215BF881CD49E98A4FAF5EE8 /* Timeline.swift */,
+				79474E904EE0853B6EB73EE4 /* WebServer.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -171,9 +180,12 @@
 				0AC8855C3D21217380C14014 /* LivePlayer.swift in Sources */,
 				E7E1018C6AEE51987DAF1311 /* PTZ.swift in Sources */,
 				62BB54382C9CA1419ECAAEE0 /* Recorder.swift in Sources */,
+				127EEFF3BBA8E38BAD8F3403 /* Remote.swift in Sources */,
 				56E69B94A3FEE14BB75D0E36 /* Setup.swift in Sources */,
+				CF5C1B92FEF20DE696DDCE79 /* Snapshot.swift in Sources */,
 				60169162045104E5E5090A74 /* Store.swift in Sources */,
 				F4E3591C405551EAB902272D /* Timeline.swift in Sources */,
+				103329F5D32EB23E23F7A566 /* WebServer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

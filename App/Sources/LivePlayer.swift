@@ -12,6 +12,15 @@ final class LivePlayer: ObservableObject {
     /// Something the user should know about a stream that is playing, in plain words; empty when all is well.
     @Published var trouble = ""
     private var lastKeyAt = 0.0
+    // the newest complete picture as the camera sent it, kept for still images (remote viewing)
+    private var keyCodec = RTSPClient.Codec.h264
+    private var keySets = [Data]()
+    private var keyNals = [Data]()
+
+    func newestKeyframe() -> (codec: RTSPClient.Codec, sets: [Data], nals: [Data])? {
+        lock.lock(); defer { lock.unlock() }
+        return keyNals.isEmpty || keySets.isEmpty ? nil : (keyCodec, keySets, keyNals)
+    }
     let layer = AVSampleBufferDisplayLayer()
 
     private let q = DispatchQueue(label: "player", qos: .userInteractive)
@@ -34,7 +43,7 @@ final class LivePlayer: ObservableObject {
     // looking back: while `replaying`, the layer shows the recording and live frames are only recorded
     private var replaying = false
     private var seekGen = 0
-    private var rNext = -1
+    private var rCur: Recorder.Frame?
     private var rPV: Int16 = -1
     private var rFormat: CMVideoFormatDescription?
     private var rFH: FileHandle?
@@ -89,10 +98,12 @@ final class LivePlayer: ObservableObject {
             self.format = LivePlayer.describe(codec, sets)
             self.waitKey = true
             if let id = self.recordAs { Recorder.shared.params(id, codec, sets) }
+            self.lock.lock(); self.keyCodec = codec; self.keySets = sets; self.keyNals = []; self.lock.unlock()
         }
         c.onAU = { [weak self] nals, key in
             guard let self, g == self.gen, let fmt = self.format else { return }
             if let id = self.recordAs { Recorder.shared.append(id, nals, key: key) }
+            if key { self.lock.lock(); self.keyNals = nals; self.lock.unlock() }
             if key {
                 // a camera that sends a full picture only every ten seconds takes that long to start and to recover
                 let now = CACurrentMediaTime()
@@ -125,7 +136,7 @@ final class LivePlayer: ObservableObject {
 
     // MARK: looking back
 
-    private func feedRecorded(_ e: Recorder.Entry, _ id: String) {
+    private func feedRecorded(_ e: Recorder.Frame, _ id: String) {
         if e.pv != rPV || rFormat == nil {
             guard e.key, let p = Recorder.shared.paramSet(id, e.pv) else { return }
             rFormat = LivePlayer.describe(p.0, p.1)
@@ -138,6 +149,16 @@ final class LivePlayer: ObservableObject {
         }
         guard let fmt = rFormat, let fh = rFH, (try? fh.seek(toOffset: UInt64(e.off))) != nil,
               let d = try? fh.read(upToCount: Int(e.size)), d.count == Int(e.size) else { return }
+        rLastT = e.t
+        guard let sb = LivePlayer.sample(LivePlayer.split(d), key: e.key, fmt) else { return }
+        let r = layer.sampleBufferRenderer
+        if r.status == .failed { r.flush(); rPV = -1; return }
+        r.enqueue(sb)
+        lock.lock(); replayCount += 1; lock.unlock()
+    }
+
+    /// A stored frame (each part prefixed with its length) back into its parts.
+    static func split(_ d: Data) -> [Data] {
         var nals = [Data]()
         var i = 0
         while i + 4 <= d.count {
@@ -147,12 +168,7 @@ final class LivePlayer: ObservableObject {
             nals.append(d.subdata(in: (d.startIndex + i)..<(d.startIndex + i + n)))
             i += n
         }
-        rLastT = e.t
-        guard let sb = LivePlayer.sample(nals, key: e.key, fmt) else { return }
-        let r = layer.sampleBufferRenderer
-        if r.status == .failed { r.flush(); rPV = -1; return }
-        r.enqueue(sb)
-        lock.lock(); replayCount += 1; lock.unlock()
+        return nals
     }
 
     private func blank() { layer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil) }
@@ -164,15 +180,15 @@ final class LivePlayer: ObservableObject {
             self.lock.lock(); let cur = self.seekGen; self.lock.unlock()
             guard cur == g, let id = self.replayAs ?? self.recordAs else { return }
             if !self.replaying { self.replaying = true; self.layer.sampleBufferRenderer.flush() }
-            guard let k = Recorder.shared.keyBefore(id, t), let e = Recorder.shared.entry(id, k), t - e.t <= LivePlayer.gap else {
-                self.blank(); self.rNext = -1          // nothing was recorded around then
+            guard let k = Recorder.shared.keyframe(id, atOrBefore: t), t - k.t <= LivePlayer.gap else {
+                self.blank(); self.rCur = nil          // nothing was recorded around then
                 return
             }
-            self.feedRecorded(e, id)
-            self.rNext = k + 1
+            self.feedRecorded(k, id)
+            self.rCur = k
             if exact {
                 var n = 0
-                while n < 300, let x = Recorder.shared.entry(id, self.rNext), x.t <= t { self.feedRecorded(x, id); self.rNext += 1; n += 1 }
+                while n < 300, let c = self.rCur, let x = Recorder.shared.next(id, after: c), x.t <= t { self.feedRecorded(x, id); self.rCur = x; n += 1 }
             }
         }
     }
@@ -183,13 +199,13 @@ final class LivePlayer: ObservableObject {
         q.async {
             self.lock.lock(); let cur = self.seekGen; self.lock.unlock()
             guard cur == g, self.replaying, let id = self.replayAs ?? self.recordAs else { return }
-            if self.rNext < 0 {                        // playing through a hole: pick up where the recording resumes
-                guard let k = Recorder.shared.keyBefore(id, t), let e = Recorder.shared.entry(id, k), t - e.t <= LivePlayer.gap else { return }
-                self.feedRecorded(e, id); self.rNext = k + 1
+            if self.rCur == nil {                      // playing through a hole: pick up where the recording resumes
+                guard let k = Recorder.shared.keyframe(id, atOrBefore: t), t - k.t <= LivePlayer.gap else { return }
+                self.feedRecorded(k, id); self.rCur = k
             }
             var n = 0
-            while n < 60, let x = Recorder.shared.entry(id, self.rNext), x.t <= t { self.feedRecorded(x, id); self.rNext += 1; n += 1 }
-            if t - self.rLastT > LivePlayer.gap { self.blank(); self.rNext = -1 }
+            while n < 60, let c = self.rCur, let x = Recorder.shared.next(id, after: c), x.t <= t { self.feedRecorded(x, id); self.rCur = x; n += 1 }
+            if t - self.rLastT > LivePlayer.gap { self.blank(); self.rCur = nil }
         }
     }
 
@@ -199,7 +215,7 @@ final class LivePlayer: ObservableObject {
         q.async {
             guard self.replaying else { return }
             self.replaying = false
-            self.rNext = -1; self.rPV = -1; self.rFormat = nil
+            self.rCur = nil; self.rPV = -1; self.rFormat = nil
             try? self.rFH?.close(); self.rFH = nil; self.rChunk = -1
             self.layer.sampleBufferRenderer.flush()
             self.waitKey = true

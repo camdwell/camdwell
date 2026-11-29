@@ -94,7 +94,11 @@ final class Library: ObservableObject {
 
     private func check() {
         let now = Date().timeIntervalSince1970
-        let down = cameras.filter { Players.wall[$0.id]?.live != true }
+        // a camera counts as not connected only after ten seconds without a picture, so starting up is not reported as a fault
+        let down = cameras.filter { c in
+            guard let p = Players.wall[c.id] else { return true }
+            return !p.live && (p.downSince.map { now - $0 > 10 } ?? false)
+        }
         if down.count != offline { offline = down.count }
         // A camera that has been gone for a minute may have been given a new address by the router: look for it by its
         // hardware address, at most once every five minutes.
