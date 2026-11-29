@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
+# Run on a Proxmox VE host:
+#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/camdwell/camdwell/main/proxmox/ct/camdwell.sh)"
+_CS_DEFAULT_URL="https://raw.githubusercontent.com/camdwell/camdwell/main/proxmox"
 _cs_boot="${COMMUNITY_SCRIPTS_CORE_DIR:-$(dirname "${BASH_SOURCE[0]}")/../../core}/core/build.func"
 source "$_cs_boot" 2>/dev/null || source <(curl -fsSL "${COMMUNITY_SCRIPTS_CORE_URL:-https://raw.githubusercontent.com/community-scripts/core/main}/core/build.func")
 # Copyright (c) 2021-2026 community-scripts ORG
 # Author: Stephen Temkin
-# License: MIT | https://github.com/community-scripts/ProxmoxVE/raw/main/LICENSE
+# License: MIT (this script; Camdwell itself is AGPL-3.0)
 # Source: https://github.com/camdwell/camdwell
 
 APP="Camdwell"

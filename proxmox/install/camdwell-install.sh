@@ -2,7 +2,7 @@
 
 # Copyright (c) 2021-2026 community-scripts ORG
 # Author: Stephen Temkin
-# License: MIT | https://github.com/community-scripts/ProxmoxVE/raw/main/LICENSE
+# License: MIT (this script; Camdwell itself is AGPL-3.0)
 # Source: https://github.com/camdwell/camdwell
 
 source /dev/stdin <<<"$FUNCTIONS_FILE_PATH"
