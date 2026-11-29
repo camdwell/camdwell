@@ -1,0 +1,266 @@
+import SwiftUI
+import AVFoundation
+import CoreMedia
+import CamKit
+
+/// Plays one camera stream straight from the camera into a video layer. Reconnects by itself.
+final class LivePlayer: ObservableObject {
+    @Published var live = false
+    /// What to tell the user while there is no picture.
+    @Published var status = "Connecting…"
+    let layer = AVSampleBufferDisplayLayer()
+
+    private let q = DispatchQueue(label: "player", qos: .userInteractive)
+    private var client: RTSPClient?
+    private var format: CMVideoFormatDescription?
+    private var waitKey = true
+    private var gen = 0
+    private var url: URL?
+    private var creds: Credentials?
+    private let lock = NSLock()
+    private var count = 0
+    private var failures = 0
+    /// Set for wall tiles: everything this player receives is kept in the rolling recording under this name.
+    var recordAs: String?
+    /// For the enlarged view: look back through the recording a wall tile made, without recording anything itself.
+    var replayAs: String?
+    private var replayCount = 0
+    /// Recorded frames shown since launch (for the tests).
+    var replayed: Int { lock.lock(); defer { lock.unlock() }; return replayCount }
+    // looking back: while `replaying`, the layer shows the recording and live frames are only recorded
+    private var replaying = false
+    private var seekGen = 0
+    private var rNext = -1
+    private var rPV: Int16 = -1
+    private var rFormat: CMVideoFormatDescription?
+    private var rFH: FileHandle?
+    private var rChunk: Int32 = -1
+    private var rLastT = 0.0
+    private static let gap = 15.0            // longest hole in the recording still shown as one continuous picture
+    /// Frames shown since the stream started (for the health read-out and the tests).
+    var frames: Int { lock.lock(); defer { lock.unlock() }; return count }
+
+    init() {
+        layer.videoGravity = .resizeAspect
+        layer.backgroundColor = NSColor.black.cgColor
+    }
+
+    func play(_ url: URL, _ creds: Credentials?) {
+        q.async {
+            guard url != self.url || self.client == nil else { return }
+            self.url = url; self.creds = creds
+            self.connect()
+        }
+    }
+
+    func stop() {
+        q.async {
+            self.gen += 1
+            self.client?.stop(); self.client = nil; self.url = nil
+            DispatchQueue.main.async { self.live = false }
+        }
+    }
+
+    private func say(_ s: String, live: Bool) { DispatchQueue.main.async { if self.status != s { self.status = s }; if self.live != live { self.live = live } } }
+
+    private func connect() {
+        gen += 1
+        let g = gen
+        client?.stop()
+        format = nil; waitKey = true
+        guard let url else { return }
+        say("Connecting…", live: false)
+        let c = RTSPClient(url: url, credentials: creds, queue: q)
+        c.onParams = { [weak self] codec, sets in
+            guard let self, g == self.gen else { return }
+            self.format = LivePlayer.describe(codec, sets)
+            self.waitKey = true
+            if let id = self.recordAs { Recorder.shared.params(id, codec, sets) }
+        }
+        c.onAU = { [weak self] nals, key in
+            guard let self, g == self.gen, let fmt = self.format else { return }
+            if let id = self.recordAs { Recorder.shared.append(id, nals, key: key) }
+            self.lock.lock(); self.count += 1; let first = self.count == 1; self.lock.unlock()
+            if first || !self.live { self.failures = 0; self.say("Live", live: true) }
+            if self.replaying { return }
+            if self.waitKey { if !key { return }; self.waitKey = false }
+            guard let sb = LivePlayer.sample(nals, key: key, fmt) else { return }
+            let r = self.layer.sampleBufferRenderer
+            if r.status == .failed { r.flush(); self.waitKey = true; return }
+            r.enqueue(sb)
+        }
+        c.onClose = { [weak self, weak c] why in
+            guard let self, g == self.gen else { return }
+            let refused = c?.loginRefused == true
+            self.say(refused ? "The camera refused the login" : "No picture: \(why). Trying again…", live: false)
+            // a refused login is not hammered (cameras lock the account); anything else is retried
+            self.failures += 1
+            let wait = refused ? 60.0 : min(3.0 * Double(self.failures), 30)          // a camera that stays down is asked less and less often
+            self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
+        }
+        client = c
+        c.start()
+    }
+
+    // MARK: looking back
+
+    private func feedRecorded(_ e: Recorder.Entry, _ id: String) {
+        if e.pv != rPV || rFormat == nil {
+            guard e.key, let p = Recorder.shared.paramSet(id, e.pv) else { return }
+            rFormat = LivePlayer.describe(p.0, p.1)
+            rPV = e.pv
+        }
+        if e.chunk != rChunk {
+            try? rFH?.close()
+            rFH = try? FileHandle(forReadingFrom: Recorder.shared.url(id, e.chunk))
+            rChunk = e.chunk
+        }
+        guard let fmt = rFormat, let fh = rFH, (try? fh.seek(toOffset: UInt64(e.off))) != nil,
+              let d = try? fh.read(upToCount: Int(e.size)), d.count == Int(e.size) else { return }
+        var nals = [Data]()
+        var i = 0
+        while i + 4 <= d.count {
+            let n = Int(d[d.startIndex + i]) << 24 | Int(d[d.startIndex + i + 1]) << 16 | Int(d[d.startIndex + i + 2]) << 8 | Int(d[d.startIndex + i + 3])
+            i += 4
+            guard n > 0, i + n <= d.count else { break }
+            nals.append(d.subdata(in: (d.startIndex + i)..<(d.startIndex + i + n)))
+            i += n
+        }
+        rLastT = e.t
+        guard let sb = LivePlayer.sample(nals, key: e.key, fmt) else { return }
+        let r = layer.sampleBufferRenderer
+        if r.status == .failed { r.flush(); rPV = -1; return }
+        r.enqueue(sb)
+        lock.lock(); replayCount += 1; lock.unlock()
+    }
+
+    private func blank() { layer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil) }
+
+    /// Shows the recording at `t`. `exact` plays forward from the keyframe to that very frame; otherwise the keyframe alone (while dragging).
+    func seek(_ t: Double, exact: Bool) {
+        lock.lock(); seekGen += 1; let g = seekGen; lock.unlock()
+        q.async {
+            self.lock.lock(); let cur = self.seekGen; self.lock.unlock()
+            guard cur == g, let id = self.replayAs ?? self.recordAs else { return }
+            if !self.replaying { self.replaying = true; self.layer.sampleBufferRenderer.flush() }
+            guard let k = Recorder.shared.keyBefore(id, t), let e = Recorder.shared.entry(id, k), t - e.t <= LivePlayer.gap else {
+                self.blank(); self.rNext = -1          // nothing was recorded around then
+                return
+            }
+            self.feedRecorded(e, id)
+            self.rNext = k + 1
+            if exact {
+                var n = 0
+                while n < 300, let x = Recorder.shared.entry(id, self.rNext), x.t <= t { self.feedRecorded(x, id); self.rNext += 1; n += 1 }
+            }
+        }
+    }
+
+    /// Plays the recording on up to `t`.
+    func advance(_ t: Double) {
+        lock.lock(); let g = seekGen; lock.unlock()
+        q.async {
+            self.lock.lock(); let cur = self.seekGen; self.lock.unlock()
+            guard cur == g, self.replaying, let id = self.replayAs ?? self.recordAs else { return }
+            if self.rNext < 0 {                        // playing through a hole: pick up where the recording resumes
+                guard let k = Recorder.shared.keyBefore(id, t), let e = Recorder.shared.entry(id, k), t - e.t <= LivePlayer.gap else { return }
+                self.feedRecorded(e, id); self.rNext = k + 1
+            }
+            var n = 0
+            while n < 60, let x = Recorder.shared.entry(id, self.rNext), x.t <= t { self.feedRecorded(x, id); self.rNext += 1; n += 1 }
+            if t - self.rLastT > LivePlayer.gap { self.blank(); self.rNext = -1 }
+        }
+    }
+
+    /// Back to the live picture (it appears with the camera's next keyframe).
+    func showLive() {
+        lock.lock(); seekGen += 1; lock.unlock()
+        q.async {
+            guard self.replaying else { return }
+            self.replaying = false
+            self.rNext = -1; self.rPV = -1; self.rFormat = nil
+            try? self.rFH?.close(); self.rFH = nil; self.rChunk = -1
+            self.layer.sampleBufferRenderer.flush()
+            self.waitKey = true
+        }
+    }
+
+    static func describe(_ codec: RTSPClient.Codec, _ sets: [Data]) -> CMVideoFormatDescription? {
+        let ptrs: [UnsafeMutablePointer<UInt8>] = sets.map { d in
+            let p = UnsafeMutablePointer<UInt8>.allocate(capacity: d.count)
+            d.copyBytes(to: p, count: d.count)
+            return p
+        }
+        defer { ptrs.forEach { $0.deallocate() } }
+        let cptrs = ptrs.map { UnsafePointer<UInt8>($0) }
+        let sizes = sets.map { $0.count }
+        var fmt: CMFormatDescription?
+        if codec == .h265 {
+            CMVideoFormatDescriptionCreateFromHEVCParameterSets(allocator: nil, parameterSetCount: sets.count, parameterSetPointers: cptrs,
+                                                                parameterSetSizes: sizes, nalUnitHeaderLength: 4, extensions: nil, formatDescriptionOut: &fmt)
+        } else {
+            CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: nil, parameterSetCount: sets.count, parameterSetPointers: cptrs,
+                                                                parameterSetSizes: sizes, nalUnitHeaderLength: 4, formatDescriptionOut: &fmt)
+        }
+        return fmt
+    }
+
+    /// One compressed frame wrapped for the video layer, marked to be shown as soon as it is decoded.
+    static func sample(_ nals: [Data], key: Bool, _ fmt: CMVideoFormatDescription) -> CMSampleBuffer? {
+        var total = 0
+        for n in nals { total += 4 + n.count }
+        var bb: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: total, blockAllocator: nil, customBlockSource: nil,
+                                                 offsetToData: 0, dataLength: total, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &bb) == noErr, let bb else { return nil }
+        var off = 0
+        for n in nals {
+            var be = UInt32(n.count).bigEndian
+            CMBlockBufferReplaceDataBytes(with: &be, blockBuffer: bb, offsetIntoDestination: off, dataLength: 4)
+            n.withUnsafeBytes { raw in _ = CMBlockBufferReplaceDataBytes(with: raw.baseAddress!, blockBuffer: bb, offsetIntoDestination: off + 4, dataLength: n.count) }
+            off += 4 + n.count
+        }
+        var sb: CMSampleBuffer?
+        var size = total
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+        guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: bb, formatDescription: fmt, sampleCount: 1, sampleTimingEntryCount: 1,
+                                        sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sb) == noErr, let sb else { return nil }
+        if let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true), CFArrayGetCount(arr) > 0 {
+            let d = unsafeBitCast(CFArrayGetValueAtIndex(arr, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+            if !key { CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_NotSync).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()) }
+        }
+        return sb
+    }
+}
+
+/// Every player on screen, so the tests can ask how each one is doing.
+enum Players {
+    static var all = [UUID: () -> LivePlayer?]()
+    /// The enlarged view's player, when one is open.
+    static var enlarged: (() -> LivePlayer?)?
+}
+
+final class VideoHostView: NSView {
+    let video: AVSampleBufferDisplayLayer
+    init(_ v: AVSampleBufferDisplayLayer) {
+        video = v
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer = CALayer()
+        layer?.backgroundColor = NSColor.black.cgColor
+        layer?.addSublayer(v)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layout() {
+        super.layout()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        video.frame = bounds
+        CATransaction.commit()
+    }
+}
+
+struct StreamView: NSViewRepresentable {
+    let player: LivePlayer
+    func makeNSView(context: Context) -> VideoHostView { VideoHostView(player.layer) }
+    func updateNSView(_ v: VideoHostView, context: Context) {}
+}

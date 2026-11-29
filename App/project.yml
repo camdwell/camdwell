@@ -1,0 +1,37 @@
+name: HomesteadCameras
+options:
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+packages:
+  CamKit:
+    path: ..
+targets:
+  HomesteadCameras:
+    type: application
+    platform: macOS
+    sources:
+      - Sources
+    dependencies:
+      - package: CamKit
+        product: CamKit
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Homestead Cameras
+        CFBundleName: Homestead Cameras
+        NSHighResolutionCapable: true
+        LSApplicationCategoryType: public.app-category.utilities
+        NSLocalNetworkUsageDescription: Homestead looks for cameras on your network and shows their video. Nothing leaves your network.
+        NSBonjourServices: ["_rtsp._tcp", "_onvif._tcp", "_axis-video._tcp", "_psia._tcp", "_camera._tcp"]
+    settings:
+      base:
+        PRODUCT_NAME: Homestead Cameras
+        PRODUCT_BUNDLE_IDENTIFIER: com.stephentemkin.homestead-cameras
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Apple Development"
+        DEVELOPMENT_TEAM: 264RG4C7C6
+        ENABLE_HARDENED_RUNTIME: YES

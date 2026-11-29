@@ -26,7 +26,11 @@ public enum CameraLogin {
             text = conn.ask(Data((req + "\r\n").utf8))
             guard text.hasPrefix("RTSP/") else { return (0, nil) }
             let status = Int(text.split(separator: " ").dropFirst().first ?? "") ?? 0
-            if status == 401, seq == 1, c != nil, let ch = AuthChallenge(headerValues("WWW-Authenticate", text.components(separatedBy: "\r\n\r\n")[0])) { auth = ch; continue }
+            if status == 401, seq == 1, let c {
+                let asked = headerValues("WWW-Authenticate", text.components(separatedBy: "\r\n\r\n")[0])
+                if let ch = AuthChallenge(asked, allowPlain: c.allowPlain) { auth = ch; continue }
+                if asked.contains(where: { $0.lowercased().hasPrefix("basic") }) { return (-401, nil) }      // only an unscrambled login is offered
+            }
             var codec: String?
             let up = text.uppercased()
             if let r = up.range(of: "M=VIDEO") {
@@ -48,6 +52,7 @@ public enum CameraLogin {
                 // confirm the login really opens the video, and fill in what ONVIF left out
                 let probe = describe(det.channels[0].sub.url, c)
                 if probe.status == 401 { return .wrongPassword }
+                if probe.status == -401 { return .noVideo("This device only accepts a password sent unscrambled. Add it by its address to allow that for this one device.") }
                 if probe.status == 200 {
                     if det.manufacturer == nil { det.manufacturer = d.brand }
                     // ONVIF's older stream list cannot say "H.265" and reports H264 instead: ask each stream what it really is
@@ -82,14 +87,17 @@ public enum CameraLogin {
             let r = describe(main, c)
             if r.status == 0 { continue }
             answered += 1
-            if r.status == 401 { refused += 1; if refused >= 2 { break }; continue }
+            if r.status == -401 { return .noVideo("This device only accepts a password sent unscrambled. Add it by its address to allow that for this one device.") }
+            // A refused login is tried no further: cameras lock an account after a handful of wrong passwords, so a device
+            // gets at most two attempts here (ONVIF, which on some makes has its own user list, and one stream address).
+            if r.status == 401 { refused += 1; break }
             guard r.status == 200 else { continue }
             let subURL = "rtsp://\(d.ip):\(port)\(u.sub)"
             let sr = u.sub == u.main ? r : describe(subURL, c)
             let m = StreamInfo(name: "Main", codec: r.codec ?? "?", width: 0, height: 0, fps: nil, url: main, source: "0")
             let s = sr.status == 200 ? StreamInfo(name: "Sub", codec: sr.codec ?? "?", width: 0, height: 0, fps: nil, url: subURL, source: "0") : m
             return .ok(CameraDetails(manufacturer: d.brand, model: d.model, firmware: nil, serial: nil,
-                                     channels: [Channel(source: "0", main: m, sub: s, all: s == m ? [m] : [m, s])], via: "the maker's usual stream address"))
+                                     channels: [Channel(source: "0", main: m, sub: s, all: s == m ? [m] : [m, s], ptzProfile: nil)], ptzService: nil, via: "the maker's usual stream address"))
         }
         if sawRefusal || refused > 0 { return .wrongPassword }
         if answered == 0 && d.rtspPorts.isEmpty { return why == "The device did not answer." ? .unreachable : .noVideo(why) }

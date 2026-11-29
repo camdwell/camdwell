@@ -173,7 +173,7 @@ public final class RTSPClient {
     private func response(_ code: Int, _ hdr: [String: String], _ body: String) {
         if step == .playing { return } // keepalive replies
         if code == 401 {
-            if !retriedAuth, creds != nil, let w = hdr["www-authenticate"], let ch = AuthChallenge([w]), let (m, t, h) = lastRequest {
+            if !retriedAuth, let cr = creds, let w = hdr["www-authenticate"], let ch = AuthChallenge([w], allowPlain: cr.allowPlain), let (m, t, h) = lastRequest {
                 retriedAuth = true
                 challenge = ch
                 send(m, t, h)

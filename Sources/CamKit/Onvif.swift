@@ -22,6 +22,8 @@ public struct Channel: Codable, Equatable {
     /// A light stream for the wall of many cameras; the same as `main` when the camera offers only one.
     public var sub: StreamInfo
     public var all: [StreamInfo]
+    /// Set when this picture can be turned and zoomed: the ONVIF profile to steer it with.
+    public var ptzProfile: String?
 }
 
 public struct CameraDetails: Codable, Equatable {
@@ -30,6 +32,8 @@ public struct CameraDetails: Codable, Equatable {
     public var firmware: String?
     public var serial: String?
     public var channels: [Channel]
+    /// Where the device takes turn-and-zoom commands, when it has a moving camera.
+    public var ptzService: String?
     /// How the streams were learned: "ONVIF", or "tried the maker's usual addresses".
     public var via: String
 }
@@ -106,7 +110,7 @@ public final class OnvifClient {
             let parts = text.components(separatedBy: "\r\n\r\n")
             let xml = parts.dropFirst().joined(separator: "\r\n\r\n")
             // some cameras want the web-style login as well as (or instead of) the ONVIF one
-            if status == 401, attempt == 0, auth, let ch = AuthChallenge(headerValues("WWW-Authenticate", parts[0])) { httpAuth = ch; continue }
+            if status == 401, attempt == 0, auth, let ch = AuthChallenge(headerValues("WWW-Authenticate", parts[0]), allowPlain: creds.allowPlain) { httpAuth = ch; continue }
             return (status, xml)
         }
         return (401, "")
@@ -133,7 +137,7 @@ public final class OnvifClient {
         let info = call(device, "<GetDeviceInformation xmlns=\"http://www.onvif.org/ver10/device/wsdl\"/>")
         if refused(info) { return .wrongPassword }
         var out = CameraDetails(manufacturer: tag("Manufacturer", info.xml), model: tag("Model", info.xml), firmware: tag("FirmwareVersion", info.xml),
-                                serial: tag("SerialNumber", info.xml), channels: [], via: "ONVIF")
+                                serial: tag("SerialNumber", info.xml), channels: [], ptzService: nil, via: "ONVIF")
         // where the media service lives; the address a camera reports can be wrong behind a router, so only its port and path are kept
         let caps = call(device, "<GetCapabilities xmlns=\"http://www.onvif.org/ver10/device/wsdl\"><Category>All</Category></GetCapabilities>")
         if refused(caps) { return .wrongPassword }
@@ -150,8 +154,13 @@ public final class OnvifClient {
             FileHandle.standardError.write(Data("profiles: \(all.count) [\(all.compactMap { attr("token", $0.attrs) }.joined(separator: ", "))] xml \(profs.xml.count) bytes\n".utf8))
         }
         var streams = [StreamInfo]()
+        var ptzBySource = [String: String]()
         for p in blocks("Profiles", profs.xml) {
             guard let token = attr("token", p.attrs) else { continue }
+            if !blocks("PTZConfiguration", p.body).isEmpty {
+                let src = blocks("VideoSourceConfiguration", p.body).first.flatMap { tag("SourceToken", $0.body) } ?? "0"
+                if ptzBySource[src] == nil { ptzBySource[src] = token }
+            }
             let enc = blocks("VideoEncoderConfiguration", p.body).first?.body ?? ""
             guard !enc.isEmpty else { continue }                    // a profile with no video in it
             let res = blocks("Resolution", enc).first?.body ?? ""
@@ -168,7 +177,61 @@ public final class OnvifClient {
             return .noVideo(profs.status == 200 ? "The device answered ONVIF but listed no video streams." : "The device does not answer ONVIF stream requests (HTTP \(profs.status)).")
         }
         out.channels = OnvifClient.group(streams)
+        if !ptzBySource.isEmpty, let x = blocks("PTZ", caps.xml).first.flatMap({ tag("XAddr", $0.body) }), let u = URL(string: x),
+           var c = URLComponents(url: device, resolvingAgainstBaseURL: false) {
+            c.port = u.port ?? device.port; c.path = u.path
+            out.ptzService = c.string
+            for i in out.channels.indices { out.channels[i].ptzProfile = ptzBySource[out.channels[i].source] }
+        }
         return .ok(out)
+    }
+
+    // MARK: turning and zooming
+
+    public struct Preset: Codable, Equatable, Identifiable { public var id: String; public var name: String }
+
+    /// Starts the camera moving and keeps it moving until `stop`. Each value is a speed from -1 to 1.
+    @discardableResult public func move(service: URL, profile: String, pan: Double, tilt: Double, zoom: Double) -> Bool {
+        prepareClock()
+        let r = call(service, "<ContinuousMove xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(profile)</ProfileToken><Velocity><tt:PanTilt x=\"\(pan)\" y=\"\(tilt)\"/><tt:Zoom x=\"\(zoom)\"/></Velocity></ContinuousMove>")
+        return r.status == 200 && !r.xml.contains("Fault")
+    }
+
+    @discardableResult public func stop(service: URL, profile: String) -> Bool {
+        prepareClock()
+        let r = call(service, "<Stop xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(profile)</ProfileToken><PanTilt>true</PanTilt><Zoom>true</Zoom></Stop>")
+        return r.status == 200 && !r.xml.contains("Fault")
+    }
+
+    /// The views saved in the camera.
+    public func presets(service: URL, profile: String) -> [Preset] {
+        prepareClock()
+        let r = call(service, "<GetPresets xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(profile)</ProfileToken></GetPresets>")
+        return blocks("Preset", r.xml).compactMap { b in
+            guard let t = attr("token", b.attrs) else { return nil }
+            return Preset(id: t, name: tag("Name", b.body) ?? "View \(t)")
+        }
+    }
+
+    @discardableResult public func goto(service: URL, profile: String, preset: String) -> Bool {
+        prepareClock()
+        let r = call(service, "<GotoPreset xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(profile)</ProfileToken><PresetToken>\(preset)</PresetToken></GotoPreset>")
+        return r.status == 200 && !r.xml.contains("Fault")
+    }
+
+    private var clockKnown = false
+    /// Reads the camera's clock once, so that logins carry its time (see `clockOffset`).
+    private func prepareClock() {
+        guard !clockKnown else { return }
+        clockKnown = true
+        let t = call(device, "<GetSystemDateAndTime xmlns=\"http://www.onvif.org/ver10/device/wsdl\"/>", auth: false)
+        if let utc = blocks("UTCDateTime", t.xml).first?.body {
+            func n(_ k: String) -> Int? { tag(k, utc).flatMap { Int($0) } }
+            var c = DateComponents()
+            c.timeZone = TimeZone(identifier: "UTC")
+            c.year = n("Year"); c.month = n("Month"); c.day = n("Day"); c.hour = n("Hour"); c.minute = n("Minute"); c.second = n("Second")
+            if let d = Calendar(identifier: .gregorian).date(from: c) { clockOffset = d.timeIntervalSinceNow }
+        }
     }
 
     /// Streams sorted into picture sources, each with a main and a light stream picked.
@@ -184,7 +247,7 @@ public final class OnvifClient {
             let others = pool.filter { $0 != main }
             let lighter = others.filter { $0.width >= 640 }.min { $0.width * $0.height < $1.width * $1.height }
                 ?? others.max { $0.width * $0.height < $1.width * $1.height }
-            return Channel(source: src, main: main, sub: lighter ?? main, all: all)
+            return Channel(source: src, main: main, sub: lighter ?? main, all: all, ptzProfile: nil)
         }
     }
 }

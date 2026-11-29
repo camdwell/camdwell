@@ -1,0 +1,359 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0AC8855C3D21217380C14014 /* LivePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700A67BF621484187D6683EE /* LivePlayer.swift */; };
+		367253BEF0A677C2553300A7 /* CamKit in Frameworks */ = {isa = PBXBuildFile; productRef = 12C73644668C50B5CAFB8385 /* CamKit */; };
+		4A65D26732B1E2E9FB3F54A8 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4391224CE8ED7EE5F4FD5249 /* App.swift */; };
+		56E69B94A3FEE14BB75D0E36 /* Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDD94E1E71B7EC4C22F8A515 /* Setup.swift */; };
+		60169162045104E5E5090A74 /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E860429FBDDB74F0446B29C /* Store.swift */; };
+		62BB54382C9CA1419ECAAEE0 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD26649FD6B48A0838B1686D /* Recorder.swift */; };
+		F4E3591C405551EAB902272D /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 215BF881CD49E98A4FAF5EE8 /* Timeline.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		215BF881CD49E98A4FAF5EE8 /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
+		379533FEEBF28C720CC1ED0E /* HomesteadCameras.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HomesteadCameras.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4391224CE8ED7EE5F4FD5249 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		5E860429FBDDB74F0446B29C /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
+		700A67BF621484187D6683EE /* LivePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePlayer.swift; sourceTree = "<group>"; };
+		CD26649FD6B48A0838B1686D /* Recorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recorder.swift; sourceTree = "<group>"; };
+		DB503720AEBB0018E540E1B5 /* claude-camscout */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "claude-camscout"; path = ..; sourceTree = SOURCE_ROOT; };
+		DDD94E1E71B7EC4C22F8A515 /* Setup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Setup.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		EF6DDAB77F783D95CC40CA92 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				367253BEF0A677C2553300A7 /* CamKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		3FBE0B1CD8E70C49A0CFE2FE /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				DB503720AEBB0018E540E1B5 /* claude-camscout */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		565DC253001CAB1AF1962116 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				379533FEEBF28C720CC1ED0E /* HomesteadCameras.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		93F15BDF6C83C83BE88F0AEA = {
+			isa = PBXGroup;
+			children = (
+				3FBE0B1CD8E70C49A0CFE2FE /* Packages */,
+				E6A35158BECDFE4E1149F41A /* Sources */,
+				565DC253001CAB1AF1962116 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		E6A35158BECDFE4E1149F41A /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				4391224CE8ED7EE5F4FD5249 /* App.swift */,
+				700A67BF621484187D6683EE /* LivePlayer.swift */,
+				CD26649FD6B48A0838B1686D /* Recorder.swift */,
+				DDD94E1E71B7EC4C22F8A515 /* Setup.swift */,
+				5E860429FBDDB74F0446B29C /* Store.swift */,
+				215BF881CD49E98A4FAF5EE8 /* Timeline.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		FE2DC74D1B4B2AB7E2506E26 /* HomesteadCameras */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 43B74F8B9CA05618BAB0A80F /* Build configuration list for PBXNativeTarget "HomesteadCameras" */;
+			buildPhases = (
+				0DD859E29C171F2FFF5E2518 /* Sources */,
+				EF6DDAB77F783D95CC40CA92 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = HomesteadCameras;
+			packageProductDependencies = (
+				12C73644668C50B5CAFB8385 /* CamKit */,
+			);
+			productName = HomesteadCameras;
+			productReference = 379533FEEBF28C720CC1ED0E /* HomesteadCameras.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		ED5CE981288EADFE7129436B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					FE2DC74D1B4B2AB7E2506E26 = {
+						DevelopmentTeam = 264RG4C7C6;
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = CA34EA9F2C74E270CA70A49B /* Build configuration list for PBXProject "HomesteadCameras" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 93F15BDF6C83C83BE88F0AEA;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				EE1127351E223CAB3708A715 /* XCLocalSwiftPackageReference ".." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 565DC253001CAB1AF1962116 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				FE2DC74D1B4B2AB7E2506E26 /* HomesteadCameras */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0DD859E29C171F2FFF5E2518 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4A65D26732B1E2E9FB3F54A8 /* App.swift in Sources */,
+				0AC8855C3D21217380C14014 /* LivePlayer.swift in Sources */,
+				62BB54382C9CA1419ECAAEE0 /* Recorder.swift in Sources */,
+				56E69B94A3FEE14BB75D0E36 /* Setup.swift in Sources */,
+				60169162045104E5E5090A74 /* Store.swift in Sources */,
+				F4E3591C405551EAB902272D /* Timeline.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		123291FCFD8208CB1C6B8BF3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 264RG4C7C6;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.stephentemkin.homestead-cameras";
+				PRODUCT_NAME = "Homestead Cameras";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		278B446408A58BFA85F3EEAF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 264RG4C7C6;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.stephentemkin.homestead-cameras";
+				PRODUCT_NAME = "Homestead Cameras";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		282679DBFD430CF8E42B2A18 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		5C910D18370BF26D1509428B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		43B74F8B9CA05618BAB0A80F /* Build configuration list for PBXNativeTarget "HomesteadCameras" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				123291FCFD8208CB1C6B8BF3 /* Debug */,
+				278B446408A58BFA85F3EEAF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		CA34EA9F2C74E270CA70A49B /* Build configuration list for PBXProject "HomesteadCameras" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				282679DBFD430CF8E42B2A18 /* Debug */,
+				5C910D18370BF26D1509428B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		EE1127351E223CAB3708A715 /* XCLocalSwiftPackageReference ".." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		12C73644668C50B5CAFB8385 /* CamKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CamKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = ED5CE981288EADFE7129436B /* Project object */;
+}

@@ -5,7 +5,10 @@ import CryptoKit
 public struct Credentials: Equatable {
     public var user: String
     public var password: String
-    public init(user: String, password: String) { self.user = user; self.password = password }
+    /// Whether this login may be sent to a device that asks for it unscrambled ("Basic"). Off by default: when one
+    /// password is tried on everything a scan found, any device on the network could ask for it in the clear.
+    public var allowPlain = false
+    public init(user: String, password: String, allowPlain: Bool = false) { self.user = user; self.password = password; self.allowPlain = allowPlain }
 }
 
 func md5hex(_ s: String) -> String { Insecure.MD5.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined() }
@@ -17,8 +20,9 @@ struct AuthChallenge {
     private var nc = 0
 
     /// Reads one or more `WWW-Authenticate` values. Digest is preferred over Basic when both are offered.
-    init?(_ values: [String]) {
-        guard let pick = values.first(where: { $0.lowercased().hasPrefix("digest") }) ?? values.first(where: { $0.lowercased().hasPrefix("basic") }) else { return nil }
+    init?(_ values: [String], allowPlain: Bool) {
+        guard let pick = values.first(where: { $0.lowercased().hasPrefix("digest") })
+                ?? (allowPlain ? values.first(where: { $0.lowercased().hasPrefix("basic") }) : nil) else { return nil }
         digest = pick.lowercased().hasPrefix("digest")
         func field(_ k: String) -> String? {
             guard let re = try? NSRegularExpression(pattern: k + "\\s*=\\s*(?:\"([^\"]*)\"|([^,\\s]+))", options: .caseInsensitive),

@@ -1,3 +1,5 @@
 .build/
 .DS_Store
 *.log
+App/build/
+App/*.xcodeproj/xcuserdata/
