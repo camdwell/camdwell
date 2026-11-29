@@ -139,9 +139,9 @@ final class Watcher {
                 if d.isEmpty { break }
                 buf.append(d)
                 while buf.count >= need {
-                    let frame = buf.prefix(need)
-                    buf.removeFirst(need)
-                    let copy = Data(frame)
+                    // Taken out as fresh copies: on Linux, Data.removeFirst keeps everything ever appended in memory.
+                    let copy = buf.subdata(in: buf.startIndex..<buf.startIndex + need)
+                    buf = buf.count == need ? Data() : buf.subdata(in: buf.startIndex + need..<buf.endIndex)
                     self?.q.async { if self?.gen == g { self?.picture(copy) } }
                 }
             }
