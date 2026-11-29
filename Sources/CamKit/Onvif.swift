@@ -207,10 +207,19 @@ public final class OnvifClient {
     public func presets(service: URL, profile: String) -> [Preset] {
         prepareClock()
         let r = call(service, "<GetPresets xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(profile)</ProfileToken></GetPresets>")
-        return blocks("Preset", r.xml).compactMap { b in
-            guard let t = attr("token", b.attrs) else { return nil }
+        if ProcessInfo.processInfo.environment["CAMSCOUT_DEBUG"] != nil {
+            let body = r.xml.range(of: "GetPresetsResponse").map { String(r.xml[$0.lowerBound...].prefix(700)) } ?? String(r.xml.prefix(300))
+            FileHandle.standardError.write(Data(("presets xml: " + body + "\n").utf8))
+        }
+        var list: [Preset] = blocks("Preset", r.xml).compactMap { b in
+            // some firmware lists its views with no identifier at all: those cannot be asked for
+            guard let t = attr("token", b.attrs), !t.isEmpty else { return nil }
             return Preset(id: t, name: tag("Name", b.body) ?? "View \(t)")
         }
+        // other firmware lists every slot it has (255 of them, "Preset001"...) whether or not a view was saved in it
+        let generic = list.filter { $0.name.range(of: "^Preset ?\\d+$", options: .regularExpression) != nil }.count
+        if list.count > 32, generic == list.count { list = Array(list.prefix(16)) }
+        return list
     }
 
     @discardableResult public func goto(service: URL, profile: String, preset: String) -> Bool {

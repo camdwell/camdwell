@@ -23,6 +23,8 @@ final class SetupModel: ObservableObject {
     @Published var user = "admin"
     @Published var password = ""
     @Published var manualIP = ""
+    /// Something that went wrong and the user must know about.
+    @Published var note = ""
     private var used = [String: Credentials]()        // the login that worked, per device
 
     var connected: Int { rows.filter { if case .ok = $0.state { return true } else { return false } }.count }
@@ -93,8 +95,12 @@ final class SetupModel: ObservableObject {
 
     /// Puts every connected device on the wall.
     func finish(into lib: Library) -> Int {
-        var n = 0
-        for r in rows { if let det = r.details, let c = used[r.device.ip], lib.add(r.device, det, c) { n += det.channels.count } }
+        var n = 0, failed = 0
+        for r in rows {
+            guard let det = r.details, let c = used[r.device.ip] else { continue }
+            if lib.add(r.device, det, c) { n += det.channels.count } else { failed += 1 }
+        }
+        note = failed == 0 ? "" : "\(failed) could not be added because your Mac's Keychain would not store the login. Open Keychain Access, unlock the login keychain, and try again."
         return n
     }
 }
@@ -167,7 +173,7 @@ struct SetupView: View {
                 Text("Check that this Mac is on the same network as the cameras, and that you chose Allow when macOS asked about your local network (System Settings → Privacy & Security → Local Network). You can also add a camera by its address below.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Type the username and password you use for your cameras. Homestead tries it once on each ticked device and keeps it in your Mac's Keychain.")
+                Text("Type the username and password you use for your cameras (leave the password empty if they have none). Homestead tries it once on each ticked device and keeps it in your Mac's Keychain.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             List {
@@ -192,7 +198,7 @@ struct SetupView: View {
                 TextField("Username", text: $model.user).frame(width: 150)
                 SecureField("Password", text: $model.password).frame(width: 190).onSubmit { model.connect() }
                 Button(model.refused > 0 ? "Try on the ones that refused" : "Sign in") { model.connect() }
-                    .disabled(model.phase == .connecting || model.password.isEmpty || model.waiting == 0)
+                    .disabled(model.phase == .connecting || model.user.trimmingCharacters(in: .whitespaces).isEmpty || model.waiting == 0)
                     .keyboardShortcut(model.connected == 0 ? .defaultAction : nil)
                 if model.phase == .connecting { ProgressView().controlSize(.small) }
                 Spacer()
@@ -202,6 +208,7 @@ struct SetupView: View {
                 Text("\(model.refused) refused that login. If some cameras have a different password, type it and press the button again: only the ones that refused are tried.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if !model.note.isEmpty { Label(model.note, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true) }
             HStack(spacing: 10) {
                 TextField("Add a camera by address, e.g. 192.168.1.50", text: $model.manualIP).frame(width: 300).textFieldStyle(.roundedBorder).onSubmit { model.addManual() }
                 Button("Add") { model.addManual() }.disabled(ipValue(model.manualIP.trimmingCharacters(in: .whitespaces)) == nil)
@@ -209,8 +216,7 @@ struct SetupView: View {
                 Spacer()
                 if !lib.cameras.isEmpty || model.connected > 0 { Button("Cancel") { close() } }
                 Button(model.connected == 0 ? "Show my cameras" : "Show my \(model.connected == 1 ? "camera" : "\(model.connected) cameras")") {
-                    _ = model.finish(into: lib)
-                    close()
+                    if model.finish(into: lib) > 0 || model.note.isEmpty { close() }
                 }
                 .buttonStyle(.borderedProminent).disabled(model.connected == 0 || model.phase == .connecting)
                 .keyboardShortcut(model.connected > 0 ? .defaultAction : nil)

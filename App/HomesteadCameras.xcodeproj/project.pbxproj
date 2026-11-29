@@ -13,10 +13,12 @@
 		56E69B94A3FEE14BB75D0E36 /* Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDD94E1E71B7EC4C22F8A515 /* Setup.swift */; };
 		60169162045104E5E5090A74 /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E860429FBDDB74F0446B29C /* Store.swift */; };
 		62BB54382C9CA1419ECAAEE0 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD26649FD6B48A0838B1686D /* Recorder.swift */; };
+		E7E1018C6AEE51987DAF1311 /* PTZ.swift in Sources */ = {isa = PBXBuildFile; fileRef = 024F65C3942ABE986B0F4E74 /* PTZ.swift */; };
 		F4E3591C405551EAB902272D /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 215BF881CD49E98A4FAF5EE8 /* Timeline.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		024F65C3942ABE986B0F4E74 /* PTZ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTZ.swift; sourceTree = "<group>"; };
 		215BF881CD49E98A4FAF5EE8 /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
 		379533FEEBF28C720CC1ED0E /* HomesteadCameras.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HomesteadCameras.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4391224CE8ED7EE5F4FD5249 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
@@ -69,6 +71,7 @@
 			children = (
 				4391224CE8ED7EE5F4FD5249 /* App.swift */,
 				700A67BF621484187D6683EE /* LivePlayer.swift */,
+				024F65C3942ABE986B0F4E74 /* PTZ.swift */,
 				CD26649FD6B48A0838B1686D /* Recorder.swift */,
 				DDD94E1E71B7EC4C22F8A515 /* Setup.swift */,
 				5E860429FBDDB74F0446B29C /* Store.swift */,
@@ -143,6 +146,7 @@
 			files = (
 				4A65D26732B1E2E9FB3F54A8 /* App.swift in Sources */,
 				0AC8855C3D21217380C14014 /* LivePlayer.swift in Sources */,
+				E7E1018C6AEE51987DAF1311 /* PTZ.swift in Sources */,
 				62BB54382C9CA1419ECAAEE0 /* Recorder.swift in Sources */,
 				56E69B94A3FEE14BB75D0E36 /* Setup.swift in Sources */,
 				60169162045104E5E5090A74 /* Store.swift in Sources */,
@@ -172,6 +176,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "com.stephentemkin.homestead-cameras";
 				PRODUCT_NAME = "Homestead Cameras";
 				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEVTOOLS;
 				SWIFT_VERSION = 5.0;
 			};
 			name = Debug;
@@ -195,6 +200,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "com.stephentemkin.homestead-cameras";
 				PRODUCT_NAME = "Homestead Cameras";
 				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEVTOOLS;
 				SWIFT_VERSION = 5.0;
 			};
 			name = Release;

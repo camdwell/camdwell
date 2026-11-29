@@ -35,3 +35,5 @@ targets:
         CODE_SIGN_IDENTITY: "Apple Development"
         DEVELOPMENT_TEAM: 264RG4C7C6
         ENABLE_HARDENED_RUNTIME: YES
+        # test hooks (--dev-...); the release packaging step builds without this
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEVTOOLS

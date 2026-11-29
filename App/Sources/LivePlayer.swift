@@ -1,6 +1,7 @@
 import SwiftUI
 import AVFoundation
 import CoreMedia
+import QuartzCore
 import CamKit
 
 /// Plays one camera stream straight from the camera into a video layer. Reconnects by itself.
@@ -8,6 +9,9 @@ final class LivePlayer: ObservableObject {
     @Published var live = false
     /// What to tell the user while there is no picture.
     @Published var status = "Connecting…"
+    /// Something the user should know about a stream that is playing, in plain words; empty when all is well.
+    @Published var trouble = ""
+    private var lastKeyAt = 0.0
     let layer = AVSampleBufferDisplayLayer()
 
     private let q = DispatchQueue(label: "player", qos: .userInteractive)
@@ -61,13 +65,22 @@ final class LivePlayer: ObservableObject {
         }
     }
 
-    private func say(_ s: String, live: Bool) { DispatchQueue.main.async { if self.status != s { self.status = s }; if self.live != live { self.live = live } } }
+    /// When the picture was lost, if it is lost now (main thread only).
+    private(set) var downSince: Double?
+
+    private func say(_ s: String, live: Bool) {
+        DispatchQueue.main.async {
+            if self.status != s { self.status = s }
+            if self.live != live { self.live = live }
+            if live { self.downSince = nil } else if self.downSince == nil { self.downSince = Date().timeIntervalSince1970 }
+        }
+    }
 
     private func connect() {
         gen += 1
         let g = gen
         client?.stop()
-        format = nil; waitKey = true
+        format = nil; waitKey = true; lastKeyAt = 0
         guard let url else { return }
         say("Connecting…", live: false)
         let c = RTSPClient(url: url, credentials: creds, queue: q)
@@ -80,6 +93,14 @@ final class LivePlayer: ObservableObject {
         c.onAU = { [weak self] nals, key in
             guard let self, g == self.gen, let fmt = self.format else { return }
             if let id = self.recordAs { Recorder.shared.append(id, nals, key: key) }
+            if key {
+                // a camera that sends a full picture only every ten seconds takes that long to start and to recover
+                let now = CACurrentMediaTime()
+                let gap = self.lastKeyAt > 0 ? now - self.lastKeyAt : 0
+                self.lastKeyAt = now
+                let t = gap > 8 ? String(format: "slow to start: full pictures %.0f s apart", gap) : ""
+                if gap > 0 { DispatchQueue.main.async { if self.trouble != t { self.trouble = t } } }
+            }
             self.lock.lock(); self.count += 1; let first = self.count == 1; self.lock.unlock()
             if first || !self.live { self.failures = 0; self.say("Live", live: true) }
             if self.replaying { return }
@@ -235,7 +256,9 @@ final class LivePlayer: ObservableObject {
 
 /// Every player on screen, so the tests can ask how each one is doing.
 enum Players {
-    static var all = [UUID: () -> LivePlayer?]()
+    /// One player per camera on the wall. They run (and record) whether or not their tile is on screen.
+    static var wall = [UUID: LivePlayer]()
+    static var all: [UUID: () -> LivePlayer?] { wall.mapValues { p in { p } } }
     /// The enlarged view's player, when one is open.
     static var enlarged: (() -> LivePlayer?)?
 }

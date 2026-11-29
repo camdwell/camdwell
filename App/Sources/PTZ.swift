@@ -1,0 +1,103 @@
+import SwiftUI
+import CamKit
+
+/// Turning and zooming one camera. Commands go straight to the camera; nothing is sent twice for the same move.
+final class PTZController: ObservableObject {
+    @Published var presets: [OnvifClient.Preset] = []
+    @Published var note = ""
+    private let q = DispatchQueue(label: "ptz")
+    private var client: OnvifClient?
+    private var service: URL?
+    private var profile = ""
+    private var moving = false
+    private var last = (0.0, 0.0, 0.0)
+    private var observer: NSObjectProtocol?
+
+    func attach(_ cam: SavedCamera, _ login: Credentials?) {
+        guard let login, let s = cam.ptzService.flatMap({ URL(string: $0) }), let p = cam.ptzProfile else { return }
+        client = OnvifClient(ip: cam.ip, onvif: cam.onvif, login)
+        service = s; profile = p
+        q.async { [weak self] in
+            guard let self, let c = self.client else { return }
+            let list = c.presets(service: s, profile: p)
+            DispatchQueue.main.async { self.presets = list }
+        }
+        // a button still held when the app loses focus never reports its release: stop the camera
+        observer = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.stop() }
+    }
+
+    func move(pan: Double, tilt: Double, zoom: Double) {
+        guard let c = client, let s = service, !(moving && last == (pan, tilt, zoom)) else { return }
+        moving = true; last = (pan, tilt, zoom)
+        let p = profile
+        q.async { [weak self] in
+            let ok = c.move(service: s, profile: p, pan: pan, tilt: tilt, zoom: zoom)
+            DispatchQueue.main.async { self?.note = ok ? "" : "The camera did not accept the move." }
+        }
+    }
+
+    func stop() {
+        guard moving, let c = client, let s = service else { return }
+        moving = false
+        let p = profile
+        q.async { c.stop(service: s, profile: p) }
+    }
+
+    func go(_ preset: OnvifClient.Preset) {
+        guard let c = client, let s = service else { return }
+        let p = profile
+        q.async { [weak self] in
+            let ok = c.goto(service: s, profile: p, preset: preset.id)
+            DispatchQueue.main.async { self?.note = ok ? "" : "The camera did not go to that view." }
+        }
+    }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        if moving, let c = client, let s = service { let p = profile; q.async { c.stop(service: s, profile: p) } }
+    }
+}
+
+/// On-screen controls for a camera that can turn and zoom. Hold a button to move; let go to stop.
+struct PTZPad: View {
+    @EnvironmentObject var lib: Library
+    let cam: SavedCamera
+    @StateObject private var ptz = PTZController()
+
+    private func hold(_ pan: Double, _ tilt: Double, _ zoom: Double, _ icon: String, _ hint: String) -> some View {
+        Image(systemName: icon).font(.system(size: 16, weight: .bold)).frame(width: 40, height: 40)
+            .background(.white.opacity(0.12), in: .rect(cornerRadius: 9)).contentShape(.rect)
+            .gesture(DragGesture(minimumDistance: 0).onChanged { _ in ptz.move(pan: pan, tilt: tilt, zoom: zoom) }.onEnded { _ in ptz.stop() })
+            .help(hint)
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            VStack(spacing: 4) {
+                hold(0, 0.5, 0, "chevron.up", "Hold to tilt up")
+                HStack(spacing: 4) {
+                    hold(-0.5, 0, 0, "chevron.left", "Hold to turn left")
+                    Image(systemName: "dot.scope").frame(width: 40, height: 40).foregroundStyle(.secondary)
+                    hold(0.5, 0, 0, "chevron.right", "Hold to turn right")
+                }
+                hold(0, -0.5, 0, "chevron.down", "Hold to tilt down")
+            }
+            VStack(spacing: 4) {
+                hold(0, 0, 0.5, "plus.magnifyingglass", "Hold to zoom in")
+                hold(0, 0, -0.5, "minus.magnifyingglass", "Hold to zoom out")
+            }
+            if !ptz.presets.isEmpty {
+                Menu {
+                    ForEach(ptz.presets) { p in Button(p.name) { ptz.go(p) } }
+                } label: { Label("Saved views", systemImage: "scope") }
+                .menuStyle(.borderlessButton).fixedSize()
+            }
+            if !ptz.note.isEmpty { Text(ptz.note).font(.caption).foregroundStyle(.orange) }
+        }
+        .padding(12)
+        .background(.black.opacity(0.55), in: .rect(cornerRadius: 14))
+        .foregroundStyle(.white)
+        .onAppear { ptz.attach(cam, lib.login(cam)) }
+        .onDisappear { ptz.stop() }
+    }
+}

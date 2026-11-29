@@ -68,6 +68,25 @@ if argv.first == "login", argv.count > 1 {
     exit(0)
 }
 
+if argv.first == "ptz", argv.count > 1 {
+    // lists what can be steered and its saved views; with --nudge, turns right for 0.4 s and back again
+    let (d, c) = loginOrExit(argv[1])
+    guard let svc = d.ptzService.flatMap({ URL(string: $0) }), let client = OnvifClient(ip: argv[1], onvif: nil, c) else { print("no turn-and-zoom on this device"); exit(0) }
+    for (i, ch) in d.channels.enumerated() {
+        guard let p = ch.ptzProfile else { print("picture \(i + 1): fixed"); continue }
+        let presets = client.presets(service: svc, profile: p)
+        print("picture \(i + 1): can turn and zoom · \(presets.count) saved views\(presets.isEmpty ? "" : ": " + presets.prefix(6).map { $0.name }.joined(separator: ", "))")
+        if flags.contains("--nudge") {
+            let a = client.move(service: svc, profile: p, pan: 0.3, tilt: 0, zoom: 0); usleep(400_000)
+            let b = client.stop(service: svc, profile: p); usleep(300_000)
+            let e = client.move(service: svc, profile: p, pan: -0.3, tilt: 0, zoom: 0); usleep(400_000)
+            let f = client.stop(service: svc, profile: p)
+            print("  nudge right and back: move \(a) stop \(b) move \(e) stop \(f)")
+        }
+    }
+    exit(0)
+}
+
 if argv.first == "watch", argv.count > 1 {
     let (d, c) = loginOrExit(argv[1])
     let seconds = Double(value("--seconds") ?? "8") ?? 8

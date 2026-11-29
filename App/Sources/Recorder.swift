@@ -27,7 +27,7 @@ final class Recorder {
     /// How far back the recording reaches. Every frame's place on disk is held in memory, which is what limits this for now.
     let retention = 4 * 3600.0
     /// Hard ceiling on disk use. When the recording passes it, the oldest ten minutes are dropped early.
-    let capBytes: Int64 = Int64((Recorder.arg("--rec-cap-mb") ?? 10_000) * 1_000_000)
+    let capBytes: Int64 = Int64((Recorder.arg("--rec-cap-mb") ?? Double(max(UserDefaults.standard.integer(forKey: "recCapGB"), 1)) * 1000) * 1_000_000)
     private var totalBytes: Int64 = 0
     private var floorChunk: Int32 = 0
     private var raisedAt: Int32 = 0
@@ -235,6 +235,23 @@ final class Recorder {
         t.entries.append(Entry(t: now, chunk: t.chunk, off: t.off, size: UInt32(buf.count), key: key, pv: Int16(t.params.count - 1)))
         t.off += UInt32(buf.count)
         tl.lock(); totalBytes += Int64(buf.count); tl.unlock()
+    }
+
+    /// Deletes everything recorded so far. Recording carries on from the next keyframe.
+    func wipe() {
+        tl.lock(); let all = Array(tracks.values); tl.unlock()
+        for t in all {
+            t.lock.lock()
+            try? t.fh?.close(); try? t.ix?.close()
+            t.fh = nil; t.ix = nil
+            t.base += t.entries.count
+            t.entries = []
+            t.lock.unlock()
+        }
+        for n in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where n.hasSuffix(".bin") || n.hasSuffix(".idx") {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(n))
+        }
+        tl.lock(); totalBytes = 0; tl.unlock()
     }
 
     func entry(_ id: String, _ i: Int) -> Entry? {

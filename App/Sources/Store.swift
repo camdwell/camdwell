@@ -15,6 +15,10 @@ struct SavedCamera: Codable, Identifiable, Equatable {
     var height: Int
     /// The device's hardware address, which stays the same when its network address changes.
     var mac: String?
+    /// For a camera that can turn and zoom: where it takes those commands, and the profile to steer.
+    var onvif: String?
+    var ptzService: String?
+    var ptzProfile: String?
 }
 
 /// What is kept in the Keychain for one device: its login and its stream addresses (some cameras write the login into those).
@@ -54,7 +58,12 @@ enum Keychain {
 /// The user's cameras. Names and layout are in a small file; logins are in the Keychain.
 final class Library: ObservableObject {
     @Published var cameras: [SavedCamera] = []
+    /// How many cameras have no picture right now.
+    @Published var offline = 0
     private var secrets = [String: DeviceSecret]()
+    private var watch: Timer?
+    private var lastSearch = 0.0
+    private var searching = false
     private let file: URL
 
     init() {
@@ -62,6 +71,75 @@ final class Library: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = dir.appendingPathComponent("cameras.json")
         if let d = try? Data(contentsOf: file), let c = try? JSONDecoder().decode([SavedCamera].self, from: d) { cameras = c }
+        startStreams()
+        watch = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.check() }
+    }
+
+    /// The wall player for a camera. Players are made once and keep running, so recording does not depend on what is on screen.
+    func player(_ cam: SavedCamera) -> LivePlayer {
+        if let p = Players.wall[cam.id] { return p }
+        let p = LivePlayer()
+        if UserDefaults.standard.bool(forKey: "record") { p.recordAs = cam.id.uuidString }
+        Players.wall[cam.id] = p
+        if let (url, c) = stream(cam, main: false) { p.play(url, c) }
+        else { p.status = "This camera's login is missing from the Keychain. Remove it and add it again." }
+        return p
+    }
+
+    private func startStreams() {
+        let ids = Set(cameras.map { $0.id })
+        for (id, p) in Players.wall where !ids.contains(id) { p.stop(); Players.wall[id] = nil }
+        for c in cameras { _ = player(c) }
+    }
+
+    private func check() {
+        let now = Date().timeIntervalSince1970
+        let down = cameras.filter { Players.wall[$0.id]?.live != true }
+        if down.count != offline { offline = down.count }
+        // A camera that has been gone for a minute may have been given a new address by the router: look for it by its
+        // hardware address, at most once every five minutes.
+        let lost = down.filter { c in c.mac != nil && (Players.wall[c.id]?.downSince).map { now - $0 > 60 } == true }
+        guard !lost.isEmpty, !searching, now - lastSearch > 300 else { return }
+        searching = true; lastSearch = now
+        DispatchQueue.global(qos: .utility).async {
+            let found = CamDiscovery.scan()
+            DispatchQueue.main.async {
+                self.searching = false
+                for c in lost {
+                    if let d = found.first(where: { $0.mac != nil && $0.mac == c.mac }), d.ip != c.ip { self.moved(from: c.ip, to: d.ip) }
+                }
+            }
+        }
+    }
+
+    /// A device turned up at a new address: its login and stream addresses follow it.
+    private func moved(from old: String, to new: String) {
+        guard var s = secret(old), !cameras.contains(where: { $0.ip == new }) else { return }
+        func swap(_ u: String?) -> String? {
+            guard let u, var c = URLComponents(string: u) else { return u }
+            if c.host == old { c.host = new }
+            return c.string ?? u
+        }
+        s.streams = s.streams.map { $0.map { swap($0) ?? $0 } }
+        guard let data = try? JSONEncoder().encode(s), Keychain.save(new, data) else { return }
+        Keychain.delete(old); secrets[old] = nil; secrets[new] = s
+        for i in cameras.indices where cameras[i].ip == old {
+            cameras[i].ip = new
+            cameras[i].onvif = swap(cameras[i].onvif); cameras[i].ptzService = swap(cameras[i].ptzService)
+            if let p = Players.wall[cameras[i].id], let (url, c) = stream(cameras[i], main: false) { p.play(url, c) }
+        }
+        save()
+    }
+
+    /// A name a person would recognise. Cameras often report only "IPC" or their model number as their name.
+    static func niceName(_ d: FoundDevice, _ det: CameraDetails, picture i: Int, of n: Int) -> String {
+        let tail = String(d.ip.split(separator: ".").last ?? "")
+        let given = (d.name ?? "").trimmingCharacters(in: .whitespaces)
+        let dull = given.isEmpty || given == det.model || given == d.model
+            || given.range(of: "^(onvif|ipc|ipnc|ip.?camera|camera|nvr|dvr|hikvision|uniview|dahua|embedded)[ _\\-]?", options: [.regularExpression, .caseInsensitive]) != nil
+            || given.range(of: "^[A-Z0-9]+[-_][A-Z0-9\\-_]+$", options: .regularExpression) != nil          // looks like a model number
+        let base = dull ? (d.kind == .recorder ? "Recorder" : "Camera") + " " + tail : given
+        return n == 1 ? base : "\(base) · \(i + 1)"
     }
 
     private func save() {
@@ -82,14 +160,19 @@ final class Library: ObservableObject {
         let s = DeviceSecret(user: c.user, password: c.password, allowPlain: c.allowPlain, streams: det.channels.map { [$0.main.url, $0.sub.url] })
         guard let data = try? JSONEncoder().encode(s), Keychain.save(d.ip, data) else { return false }
         secrets[d.ip] = s
+        // adding a device again (a new password, say) keeps the names the user gave its pictures
+        let kept = Dictionary(cameras.filter { $0.ip == d.ip }.map { ($0.picture, $0) }, uniquingKeysWith: { a, _ in a })
         cameras.removeAll { $0.ip == d.ip }
-        let base = d.name.flatMap { $0.isEmpty ? nil : $0 } ?? det.model ?? d.model ?? "Camera"
         for (i, ch) in det.channels.enumerated() {
-            let name = det.channels.count == 1 ? "\(base) (\(d.ip.split(separator: ".").last ?? ""))" : "\(base) \(i + 1)"
+            let name = kept[i]?.name ?? Library.niceName(d, det, picture: i, of: det.channels.count)
             cameras.append(SavedCamera(name: name, ip: d.ip, maker: det.manufacturer ?? d.brand, model: det.model ?? d.model,
-                                       picture: i, width: ch.main.width, height: ch.main.height, mac: d.mac))
+                                       picture: i, width: ch.main.width, height: ch.main.height, mac: d.mac,
+                                       onvif: d.onvif, ptzService: det.ptzService, ptzProfile: ch.ptzProfile))
+            if let k = kept[i] { cameras[cameras.count - 1].id = k.id }          // and their place in the recording
         }
         save()
+        startStreams()
+        for c in cameras where c.ip == d.ip { if let (url, cr) = stream(c, main: false) { Players.wall[c.id]?.play(url, cr) } }
         return true
     }
 
@@ -98,6 +181,8 @@ final class Library: ObservableObject {
         guard let s = secret(cam.ip), cam.picture < s.streams.count, let u = URL(string: s.streams[cam.picture][main ? 0 : 1]) else { return nil }
         return (u, Credentials(user: s.user, password: s.password, allowPlain: s.allowPlain ?? false))
     }
+
+    func login(_ cam: SavedCamera) -> Credentials? { secret(cam.ip).map { Credentials(user: $0.user, password: $0.password, allowPlain: $0.allowPlain ?? false) } }
 
     func rename(_ cam: SavedCamera, _ name: String) {
         guard let i = cameras.firstIndex(where: { $0.id == cam.id }), !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
@@ -109,11 +194,13 @@ final class Library: ObservableObject {
         cameras.removeAll { $0.id == cam.id }
         if !cameras.contains(where: { $0.ip == cam.ip }) { Keychain.delete(cam.ip); secrets[cam.ip] = nil }
         save()
+        startStreams()
     }
 
     func removeAll() {
         for ip in Set(cameras.map { $0.ip }) { Keychain.delete(ip) }
         cameras = []; secrets = [:]
         save()
+        startStreams()
     }
 }
