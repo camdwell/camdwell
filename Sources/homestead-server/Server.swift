@@ -28,7 +28,11 @@ struct Camera: Codable {
 struct Settings: Codable {
     var salt = ""
     var passwordHash = ""
-    var sessions = [String]()           // SHA-256 of each signed-in browser's token is not needed here: tokens are random and the file is private
+    var sessions = [String]()           // random tokens of signed-in browsers (the file is private to the service)
+    var record: Bool? = nil             // nil = on
+    var recFolder: String? = nil        // nil = a "recordings" folder beside these files
+    var recFolderUsed: String? = nil    // the folder that has held the recording before (see Recording.markerFound)
+    var recDays: Double? = nil          // nil = 3
 }
 
 /// Cameras and settings, each in a small JSON file written atomically with owner-only permissions.
@@ -82,18 +86,27 @@ final class Feed {
     private var lastRTP: UInt32?
     private var frames = 0
     private var lastFrameAt = 0.0
+    private var lastKeyAt = 0.0
+    private var keyGap = 0.0
     private(set) var status = "Connecting…"
+    /// Where everything this camera sends is kept, when recording is on.
+    private let rec: Recording?
 
-    init(_ cam: Camera) {
+    init(_ cam: Camera, rec: Recording?) {
         self.cam = cam
+        self.rec = rec
         q = DispatchQueue(label: "feed." + cam.id)
     }
 
-    struct Info { let live: Bool; let status: String; let mime: String?; let width: Int; let height: Int; let frames: Int }
+    struct Info { let live: Bool; let status: String; let mime: String?; let width: Int; let height: Int; let frames: Int; let trouble: String }
     var info: Info {
         lock.lock(); defer { lock.unlock() }
-        let live = track != nil && Date().timeIntervalSince1970 - lastFrameAt < 5
-        return Info(live: live, status: live ? "Live" : status, mime: track?.mime, width: track?.width ?? 0, height: track?.height ?? 0, frames: frames)
+        let now = Date().timeIntervalSince1970
+        let live = track != nil && now - lastFrameAt < 5
+        // a camera that sends a complete picture only every ten seconds takes that long to start and to recover
+        let gap = lastKeyAt > 0 ? max(keyGap, now - lastKeyAt) : 0
+        let trouble = live && gap > 8 ? "slow to start: full pictures \(Int(gap)) s apart" : ""
+        return Info(live: live, status: live ? "Live" : status, mime: track?.mime, width: track?.width ?? 0, height: track?.height ?? 0, frames: frames, trouble: trouble)
     }
 
     func start() { q.async { self.connect() } }
@@ -108,6 +121,7 @@ final class Feed {
         c.onParams = { [weak self] codec, sets in
             guard let self, g == self.gen else { return }
             guard let t = FMP4.track(codec, sets) else { self.say("This camera's video could not be understood."); return }
+            self.rec?.params(self.cam.id, codec, sets)
             self.lock.lock()
             if self.track != t {
                 // the picture's size or settings changed: viewers must start again from a fresh header
@@ -119,7 +133,13 @@ final class Feed {
         }
         c.onFrame = { [weak self] nals, key, rtp in
             guard let self, g == self.gen else { return }
+            self.rec?.append(self.cam.id, nals, key: key)
             self.lock.lock()
+            if key {
+                let now = Date().timeIntervalSince1970
+                if self.lastKeyAt > 0 { self.keyGap = now - self.lastKeyAt }
+                self.lastKeyAt = now
+            }
             guard self.track != nil, key || !self.gop.isEmpty else { self.lock.unlock(); return }
             // how long this picture lasts on screen, from the camera's own clock (guarding against jumps)
             var dur: UInt32 = 3600
@@ -169,10 +189,23 @@ final class Server {
     private let lock = NSLock()
     private var failures = 0
     private var lockedUntil = 0.0
+    private var rec: Recording?
+    private var ptz = [String: OnvifClient]()
+
+    var defaultRecFolder: URL { store.dir.appendingPathComponent("recordings", isDirectory: true) }
 
     init(store: Store) {
         self.store = store
-        for c in store.all() { feeds[c.id] = Feed(c); feeds[c.id]?.start() }
+        let s = store.current()
+        if s.record ?? true {
+            let folder = s.recFolder.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? defaultRecFolder
+            let r = Recording(folder: folder, usedBefore: s.recFolder != nil && s.recFolderUsed == folder.path, days: { [store] in store.current().recDays ?? 3 })
+            r.onState = { ok, note in log(ok ? "Recording to \(folder.path)" + (note.isEmpty ? "" : " · " + note) : "Recording paused: " + note) }
+            if r.markerFound { store.updateSettings { $0.recFolderUsed = folder.path } }
+            rec = r
+            log(r.available ? "Recording to \(folder.path), keeping \(Int(s.recDays ?? 3)) days" : "Recording paused: " + r.notice)
+        } else { log("Recording is switched off") }
+        for c in store.all() { feeds[c.id] = Feed(c, rec: rec); feeds[c.id]?.start() }
     }
 
     private func feed(_ id: String) -> Feed? { lock.lock(); defer { lock.unlock() }; return feeds[id] }
@@ -182,7 +215,7 @@ final class Server {
         lock.lock()
         let ids = Set(cams.map { $0.id })
         for (id, f) in feeds where !ids.contains(id) { f.stop(); feeds[id] = nil }
-        for c in cams where feeds[c.id] == nil { let f = Feed(c); feeds[c.id] = f; f.start() }
+        for c in cams where feeds[c.id] == nil { let f = Feed(c, rec: rec); feeds[c.id] = f; f.start() }
         lock.unlock()
     }
 
@@ -222,7 +255,8 @@ final class Server {
     private func cameraJSON(_ c: Camera) -> [String: Any] {
         let i = feed(c.id)?.info
         return ["id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
-                "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": c.ptzProfile != nil]
+                "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": c.ptzProfile != nil && c.ptzService != nil,
+                "trouble": i?.trouble ?? ""]
     }
 
     func handle(_ r: Request) {
@@ -296,8 +330,103 @@ final class Server {
             json(r, ["ok": true])
         case ("GET", _) where r.path.hasPrefix("/live/") && r.path.hasSuffix(".mp4"):
             live(r, String(r.path.dropFirst(6).dropLast(4)))
+        case ("GET", _) where r.path.hasPrefix("/play/") && r.path.hasSuffix(".mp4"):
+            playBack(r, String(r.path.dropFirst(6).dropLast(4)))
+        case ("GET", "/api/recording"):
+            json(r, recordingJSON())
+        case ("POST", "/api/recording"):
+            let b = body(r)
+            var restart = false, problem = ""
+            if let d = b["days"] as? Double, d >= 1, d <= 365 { store.updateSettings { $0.recDays = d } }
+            if let on = b["on"] as? Bool, on != (store.current().record ?? true) { store.updateSettings { $0.record = on }; restart = true }
+            if let f = (b["folder"] as? String)?.trimmingCharacters(in: .whitespaces) {
+                if f.isEmpty { store.updateSettings { $0.recFolder = nil; $0.recFolderUsed = nil }; rec?.use(folder: defaultRecFolder) }
+                else if !f.hasPrefix("/") { problem = "A folder is given by its full path, starting with /" }
+                else {
+                    let u = URL(fileURLWithPath: f, isDirectory: true)
+                    if (try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)) == nil || !FileManager.default.isWritableFile(atPath: u.path) {
+                        problem = "Homestead cannot write to \(f). Check that the folder exists and that the service may write there."
+                    } else { store.updateSettings { $0.recFolder = u.path; $0.recFolderUsed = u.path }; rec?.use(folder: u) }
+                }
+            }
+            if !problem.isEmpty { fail(r, "400 Bad Request", problem); return }
+            var out = recordingJSON()
+            if restart { out["restartNeeded"] = true }
+            usleep(400_000)                              // let a change of folder take hold before reporting on it
+            json(r, restart ? out : recordingJSON())
+        case ("POST", "/api/recording/delete"):
+            rec?.wipe()
+            json(r, recordingJSON())
+        case ("POST", "/api/password"):
+            let b = body(r), cur = store.current()
+            guard sameText(passwordHash(b["old"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { fail(r, "401 Unauthorized", "The current password is not right."); return }
+            guard let n = b["new"] as? String, n.count >= 8 else { fail(r, "400 Bad Request", "Choose a password of at least 8 characters."); return }
+            let salt = randomHex(16)
+            store.updateSettings { $0.salt = salt; $0.passwordHash = passwordHash(n, salt: salt); $0.sessions = [] }     // every browser is signed out
+            json(r, ["ok": true], extra: newSession(r))
+        case ("GET", "/api/ptz"):
+            guard let (c, cam, svc, profile) = ptzFor(r.query["id"] ?? "") else { fail(r, "404 Not Found", "That camera cannot turn."); return }
+            _ = cam
+            json(r, ["presets": c.presets(service: svc, profile: profile).map { ["id": $0.id, "name": $0.name] }])
+        case ("POST", "/api/ptz"):
+            let b = body(r)
+            guard let (c, _, svc, profile) = ptzFor(b["id"] as? String ?? "") else { fail(r, "404 Not Found", "That camera cannot turn."); return }
+            var ok = false
+            if let p = b["preset"] as? String { ok = c.goto(service: svc, profile: profile, preset: p) }
+            else if b["stop"] as? Bool == true { ok = c.stop(service: svc, profile: profile) }
+            else {
+                func v(_ k: String) -> Double { min(max((b[k] as? Double) ?? 0, -1), 1) }
+                ok = c.move(service: svc, profile: profile, pan: v("pan"), tilt: v("tilt"), zoom: v("zoom"))
+            }
+            if ok { json(r, ["ok": true]) } else { fail(r, "502 Bad Gateway", "The camera did not accept that.") }
         default:
             fail(r, "404 Not Found", "There is nothing at that address.")
+        }
+    }
+
+    private func ptzFor(_ id: String) -> (OnvifClient, Camera, URL, String)? {
+        guard let cam = store.all().first(where: { $0.id == id }), let svc = cam.ptzService.flatMap({ URL(string: $0) }), let profile = cam.ptzProfile else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        if let c = ptz[id] { return (c, cam, svc, profile) }
+        guard let c = OnvifClient(ip: cam.ip, onvif: cam.onvif, Credentials(user: cam.user, password: cam.password)) else { return nil }
+        ptz[id] = c
+        return (c, cam, svc, profile)
+    }
+
+    private func recordingJSON() -> [String: Any] {
+        let s = store.current()
+        guard let rec else { return ["on": false, "days": s.recDays ?? 3, "path": s.recFolder ?? defaultRecFolder.path, "default": s.recFolder == nil] }
+        let p = rec.place
+        return ["on": true, "days": s.recDays ?? 3, "path": p.path, "volume": p.volume, "network": p.network, "available": rec.available, "notice": rec.notice,
+                "freeBytes": p.freeBytes, "totalBytes": p.totalBytes, "usedBytes": rec.bytesOnDisk, "perDay": rec.bytesPerDay() ?? -1,
+                "reserve": Recording.reserve(total: p.totalBytes), "start": rec.start(), "now": Date().timeIntervalSince1970, "default": s.recFolder == nil]
+    }
+
+    /// Plays one camera's recording to a browser from the moment asked for, at the speed asked for, until the browser
+    /// leaves or the recording runs out. Pictures are sent a little ahead of when they are due, never in a flood.
+    private func playBack(_ r: Request, _ id: String) {
+        // only a camera that is really here: the name goes into a folder path, and must not be able to point elsewhere
+        guard store.all().contains(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
+        guard let rec, let t = Double(r.query["t"] ?? "") else { fail(r, "404 Not Found", "There is no recording."); return }
+        let rate = min(max(Double(r.query["rate"] ?? "1") ?? 1, 0.25), 16)
+        guard let k = rec.keyframe(id, atOrBefore: t), t - k.t <= 15, let p = rec.paramSet(id, k.pv), let track = FMP4.track(p.0, p.1) else {
+            fail(r, "404 Not Found", "Nothing was recorded then."); return
+        }
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(k.t)\r\nX-Mime: \(track.mime)\r\n\r\n"
+        guard tcpWrite(r.fd, Data(head.utf8) + FMP4.initSegment(track)) else { return }
+        var f = k, seq: UInt32 = 0, time: UInt64 = 0
+        let began = Date().timeIntervalSince1970
+        while true {
+            guard f.pv == k.pv, let nals = rec.read(id, f) else { return }                  // the picture's settings changed: the page asks again from here
+            var next = rec.next(id, after: f)
+            if next == nil { for _ in 0..<20 { usleep(100_000); next = rec.next(id, after: f); if next != nil { break } } }     // caught up with now: wait a moment
+            let dur = next.map { UInt32(min(max(($0.t - f.t) * 90_000, 1), 90_000)) } ?? 3600
+            guard tcpWrite(r.fd, FMP4.fragment(sequence: seq, time: time, duration: dur, nals: nals, key: f.key)) else { return }
+            seq &+= 1; time += UInt64(dur)
+            guard let n = next, n.t - f.t <= 15 else { return }                              // the end of this stretch of recording
+            f = n
+            // no more than a second ahead of the viewer
+            while (f.t - k.t) / rate - (Date().timeIntervalSince1970 - began) > 1.0 { usleep(40_000) }
         }
     }
 
@@ -374,7 +503,7 @@ final class Server {
         }
         guard let s = started else { fail(r, "503 Service Unavailable", "This camera has no picture yet."); return }
         defer { f.unwatch(s.id) }
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n"
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Mime: \(f.info.mime ?? "")\r\n\r\n"
         var first = Data(head.utf8)
         for d in s.first { first.append(d) }
         guard tcpWrite(r.fd, first) else { return }

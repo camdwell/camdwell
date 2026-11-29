@@ -23,9 +23,15 @@ dialog{background:var(--card);color:var(--text);border:1px solid var(--line);bor
 dialog h2{margin:0 0 6px}dialog p{color:var(--dim);margin:6px 0}.rows{max-height:44vh;overflow:auto;border:1px solid var(--line);border-radius:10px;margin:10px 0}
 .row{display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid var(--line)}.row:last-child{border:0}.row small{color:var(--dim);display:block}.row .st{margin-left:auto;font-size:13px;color:var(--dim);text-align:right}
 .row .st.ok{color:var(--ok)}.row .st.bad{color:var(--warn)}.line{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}.line .sp{flex:1}
+.tile .warn{position:absolute;right:8px;bottom:8px;background:#000a;color:var(--warn);padding:2px 9px;border-radius:99px;font-size:11px;font-weight:600;max-width:70%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--card);border-top:1px solid var(--line);z-index:5}#bar input[type=range]{flex:1;min-width:60px}#bar .t{font-variant-numeric:tabular-nums;color:var(--dim);font-size:13px}#bar .live{color:var(--ok);font-weight:700}
+select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+#banner{background:var(--warn);color:#000;padding:7px 14px;font-size:14px}
+.pad{display:inline-grid;grid-template-columns:repeat(3,42px);gap:4px;vertical-align:middle}.pad button,.zoom button{width:42px;height:38px;padding:0;font-size:17px}.zoom{display:inline-flex;flex-direction:column;gap:4px;vertical-align:middle;margin:0 10px}
+.field{display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap}.field>span:first-child{width:120px;color:var(--dim)}h3{margin:18px 0 4px;font-size:15px}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--dim);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}@keyframes s{to{transform:rotate(360deg)}}
 </style></head><body><div id="app"></div>
-<div id="big"><div class="bar"><button onclick="closeBig()">‹ All cameras</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span></div><video id="bigVideo" muted autoplay playsinline></video></div>
+<div id="big"><div class="bar"><button onclick="closeBig()">‹ All cameras</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
 <dialog id="dlg"></dialog>
 <script>
 const $=s=>document.querySelector(s), app=$('#app'), dlg=$('#dlg');
@@ -34,23 +40,29 @@ async function api(path,body){const r=await fetch(path,{method:body===undefined?
 let state={cameras:[]},players={},bigPlayer=null,devices=[];
 
 // ---- playing a camera: the server sends the camera's own video in pieces a browser can play
+let mode={past:false,t:0,rate:1,paused:false};   // what every tile is showing: now, or the recording from a moment on
 function play(video,cam,onState){
+  const past=mode.past, src=past?'/play/'+cam.id+'.mp4?t='+mode.t+'&rate='+mode.rate:'/live/'+cam.id+'.mp4';
   const MS=window.ManagedMediaSource||window.MediaSource; let stop=false,ctl=new AbortController();
-  if(!MS||!cam.mime||!MS.isTypeSupported(cam.mime)){onState(cam.mime?'This browser cannot play this camera\'s video format ('+cam.mime.replace(/.*codecs="|"/g,'')+'). Try Safari, Chrome or Edge.':cam.status);return{stop(){}}}
+  if(!MS||(!past&&(!cam.mime||!MS.isTypeSupported(cam.mime)))){onState(cam.mime?'This browser cannot play this camera\'s video format ('+cam.mime.replace(/.*codecs="|"/g,'')+'). Try Safari, Chrome or Edge.':cam.status);return{stop(){}}}
   const ms=new MS(); video.disableRemotePlayback=true; video.src=URL.createObjectURL(ms);
   ms.addEventListener('sourceopen',async()=>{
-    let sb; try{sb=ms.addSourceBuffer(cam.mime)}catch(e){onState('This browser cannot play this camera.');return}
+    let r; try{r=await fetch(src,{signal:ctl.signal})}catch(e){if(!stop)onState(past?'':'retry');return}
+    if(!r.ok){onState(past?'Nothing was recorded then':(cam.status||'No picture yet'));if(!past&&!stop)onState('retry');return}
+    const mime=r.headers.get('X-Mime')||cam.mime;
+    if(!mime||!MS.isTypeSupported(mime)){onState('This browser cannot play this camera\'s video format. Try Safari, Chrome or Edge.');return}
+    let sb; try{sb=ms.addSourceBuffer(mime)}catch(e){onState('This browser cannot play this camera.');return}
     const q=[]; const pump=()=>{if(stop||sb.updating||!q.length)return;try{sb.appendBuffer(q.shift())}catch(e){q.length=0}};
     sb.addEventListener('updateend',()=>{
       // stay close to the present and do not keep more than a few seconds behind
-      try{const b=video.buffered;if(b.length){const end=b.end(b.length-1);if(end-video.currentTime>2.5)video.currentTime=end-.4;if(!sb.updating&&b.start(0)<end-20){sb.remove(b.start(0),end-10);return}}}catch(e){}
+      try{const b=video.buffered;if(b.length){const end=b.end(b.length-1);if(!past&&end-video.currentTime>2.5)video.currentTime=end-.4;if(!sb.updating&&b.start(0)<video.currentTime-20){sb.remove(b.start(0),video.currentTime-10);return}}}catch(e){}
       pump()});
     try{
-      const r=await fetch('/live/'+cam.id+'.mp4',{signal:ctl.signal}); if(!r.ok){onState(cam.status||'No picture yet');return}
+      if(past){video.playbackRate=mode.rate;video._start=parseFloat(r.headers.get('X-Start'))||mode.t}
       const rd=r.body.getReader(); onState('');
       for(;;){const{done,value}=await rd.read(); if(done||stop)break; q.push(value); if(q.length>400){q.splice(0,q.length-50)} pump(); if(video.paused)video.play().catch(()=>{})}
     }catch(e){}
-    if(!stop)onState('retry')
+    if(!stop)onState(past?'':'retry')
   },{once:true});
   return{stop(){stop=true;ctl.abort();try{video.removeAttribute('src');video.load()}catch(e){}}}
 }
@@ -61,24 +73,88 @@ function attach(tile,cam){
 }
 
 // ---- screens
-function cols(n){const w=innerWidth-16,h=innerHeight-70;let best=1,bw=0;for(let c=1;c<=Math.min(n,8);c++){const r=Math.ceil(n/c),x=Math.min(w/c,h/r*16/9);if(x>bw){bw=x;best=c}}return best}
+function cols(n){const w=innerWidth-16,h=innerHeight-122;let best=1,bw=0;for(let c=1;c<=Math.min(n,8);c++){const r=Math.ceil(n/c),x=Math.min(w/c,h/r*16/9);if(x>bw){bw=x;best=c}}return best}
 function wall(){
   Object.values(players).forEach(p=>p.stop()); players={};
   const n=state.cameras.length;
-  app.innerHTML='<header><b>Homestead</b><span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><button onclick="addCameras()">+ Add cameras</button><button onclick="signOut()">Sign out</button></header>'+
-    (n?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(n)+',1fr)"></div>':'<div class="center"><h1>No cameras yet</h1><p>Homestead can look for the cameras on your network.</p><button class="primary" onclick="addCameras()">Find my cameras</button></div>');
+  app.innerHTML='<header><b>Homestead</b><span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><button onclick="addCameras()">+ Add cameras</button><button onclick="settings()">Settings</button><button onclick="signOut()">Sign out</button></header><div id="banner" style="display:none"></div>'+
+    (n?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(n)+',1fr);padding-bottom:58px"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Homestead can look for the cameras on your network.</p><button class="primary" onclick="addCameras()">Find my cameras</button></div>');
   const grid=$('#grid'); if(!grid)return;
   for(const cam of state.cameras){
     const t=document.createElement('div'); t.className='tile';
-    t.innerHTML='<video muted autoplay playsinline></video><div class="msg">'+esc(cam.live?'':cam.status)+'</div><div class="name">'+esc(cam.name)+'</div><div class="menu"><button title="Rename">✎</button> <button title="Remove from Homestead">✕</button></div>';
+    t.innerHTML='<video muted autoplay playsinline></video><div class="msg">'+esc(cam.live?'':cam.status)+'</div><div class="name">'+esc(cam.name)+'</div>'+(cam.trouble?'<div class="warn" title="This camera sends a complete picture only now and then, so it is slow to appear. In the camera\'s own settings, set the I-frame interval (or GOP) of this stream to about twice its frame rate.">⚠ '+esc(cam.trouble)+'</div>':'')+'<div class="menu"><button title="Rename">✎</button> <button title="Remove from Homestead">✕</button></div>';
     const [ren,rem]=t.querySelectorAll('.menu button');
     ren.onclick=async e=>{e.stopPropagation();const name=prompt('A name for this camera',cam.name);if(name){await api('/api/rename',{id:cam.id,name});refresh()}};
     rem.onclick=async e=>{e.stopPropagation();if(confirm('Remove '+cam.name+' from Homestead? The camera itself is not changed.')){await api('/api/remove',{id:cam.id});refresh()}};
-    t.onclick=()=>openBig(cam); grid.append(t); players[cam.id]=attach(t,cam);
+    t.onclick=()=>openBig(cam); grid.append(t); if(!mode.paused)players[cam.id]=attach(t,cam);
   }
+  timeline();
 }
-function openBig(cam){$('#big').style.display='flex';$('#bigName').textContent=cam.name;$('#bigInfo').textContent=[cam.maker,cam.model,cam.ip].filter(Boolean).join(' · ');bigPlayer=play($('#bigVideo'),cam,()=>{})}
-function closeBig(){$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null}
+// ---- the timeline: one clock for every camera
+let recInfo=null,clock=null;
+const hm=t=>new Date(t*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}), hms=t=>new Date(t*1000).toLocaleTimeString();
+function nowShown(){if(!mode.past)return Date.now()/1000;const v=document.querySelector('.tile video');return v&&v._start&&!mode.paused?v._start+v.currentTime:mode.t}
+async function timeline(){
+  const bar=$('#bar'); if(!bar)return;
+  try{recInfo=await api('/api/recording')}catch(e){recInfo=null}
+  const b=$('#banner'); if(b){const n=recInfo&&recInfo.on&&recInfo.notice;b.style.display=n?'block':'none';b.textContent=n||''}
+  if(!recInfo||!recInfo.on){bar.innerHTML='<span class="t">Recording is switched off, so there is nothing to look back at. Turn it on in Settings.</span>';return}
+  const start=Math.min(recInfo.start,recInfo.now-60);
+  bar.innerHTML='<button id="pp" title="Pause or play">'+(mode.paused?'▶':'❚❚')+'</button><button id="b10" title="Back 10 seconds">−10 s</button><span class="t">'+hm(start)+'</span>'+
+    '<input type="range" id="scrub" min="'+start+'" max="'+recInfo.now+'" step="1" value="'+(mode.past?mode.t:recInfo.now)+'">'+
+    (mode.past?'<span class="t" id="clk"></span><select id="rate"><option value="1">1×</option><option value="4">4×</option><option value="16">16×</option></select><button id="golive" class="primary">Live</button>':'<span class="live">● LIVE</span>');
+  const go=(t)=>{mode={past:true,t:Math.max(start,Math.min(t,Date.now()/1000-3)),rate:mode.rate||1,paused:false};wall()};
+  $('#scrub').onchange=e=>go(parseFloat(e.target.value));
+  $('#scrub').oninput=e=>{const c=$('#clk');if(c)c.textContent=hms(parseFloat(e.target.value))};
+  $('#b10').onclick=()=>go(nowShown()-10);
+  $('#pp').onclick=()=>{if(!mode.past){go(Date.now()/1000-10);return} if(mode.paused){mode.paused=false;wall()}else{mode.t=nowShown();mode.paused=true;Object.values(players).forEach(p=>p.stop());players={};timeline()}};
+  if(mode.past){$('#rate').value=String(mode.rate);$('#rate').onchange=e=>{mode.t=nowShown();mode.rate=parseFloat(e.target.value);wall()};$('#golive').onclick=()=>{mode={past:false,t:0,rate:1,paused:false};wall()}}
+  clearInterval(clock); clock=setInterval(()=>{const c=$('#clk'),s=$('#scrub');if(!mode.past||!c)return;const t=nowShown();c.textContent=hms(t);if(s&&document.activeElement!==s)s.value=t;if(t>Date.now()/1000-4){mode={past:false,t:0,rate:1,paused:false};wall()}},500);
+}
+
+// ---- turning and zooming
+async function ptzControls(cam){
+  const box=$('#bigCtl'); box.innerHTML='';
+  if(!cam.ptz)return; if(mode.past){box.innerHTML='<span style="color:var(--dim)">Press Live to turn and zoom this camera.</span>';return}
+  box.innerHTML='<div class="pad"><span></span><button data-m="0,0.5,0">▲</button><span></span><button data-m="-0.5,0,0">◀</button><span></span><button data-m="0.5,0,0">▶</button><span></span><button data-m="0,-0.5,0">▼</button><span></span></div>'+
+    '<div class="zoom"><button data-m="0,0,0.5" title="Zoom in">＋</button><button data-m="0,0,-0.5" title="Zoom out">－</button></div><select id="views" style="display:none"><option value="">Saved views…</option></select> <span id="ptzNote" style="color:var(--warn)"></span>';
+  const note=m=>{$('#ptzNote').textContent=m};
+  box.querySelectorAll('[data-m]').forEach(b=>{const [pan,tilt,zoom]=b.dataset.m.split(',').map(Number); let held=false;
+    const stop=()=>{if(!held)return;held=false;api('/api/ptz',{id:cam.id,stop:true}).catch(()=>{})};
+    b.onpointerdown=e=>{e.preventDefault();held=true;b.setPointerCapture(e.pointerId);api('/api/ptz',{id:cam.id,pan,tilt,zoom}).then(()=>note('')).catch(e=>note(e.message))};
+    b.onpointerup=stop;b.onpointercancel=stop;b.onlostpointercapture=stop});
+  try{const r=await api('/api/ptz?id='+cam.id);if(r.presets.length){const s=$('#views');s.style.display='';for(const p of r.presets){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;s.append(o)}
+    s.onchange=()=>{if(s.value)api('/api/ptz',{id:cam.id,preset:s.value}).then(()=>note('')).catch(e=>note(e.message));s.value=''}}}catch(e){}
+}
+
+// ---- settings
+const gb=b=>{const g=b/1e9;return g>=1000?(g/1000).toFixed(1)+' TB':g>=10?g.toFixed(0)+' GB':g.toFixed(1)+' GB'};
+function verdict(r){
+  if(!r.available)return['This folder cannot be used right now (is its disk connected?), so nothing is being recorded.',true];
+  if(r.perDay<=0)return['Measuring how much your cameras send. An estimate appears after about a minute of recording.',false];
+  const need=r.perDay*r.days, room=r.freeBytes+r.usedBytes-r.reserve, line='Your cameras record about '+gb(r.perDay)+' a day, so '+r.days+(r.days==1?' day':' days')+' needs about '+gb(need)+'. ';
+  if(room>=need)return[line+'This disk has room for that ('+gb(r.freeBytes)+' free).',false];
+  const fits=Math.max(room/r.perDay,0);return[line+'This disk only has room for about '+(fits<1?(Math.round(fits*24)==1?'1 hour':Math.round(fits*24)+' hours'):fits.toFixed(1)+' days')+'. Homestead will keep as much as fits and delete the oldest video first.',true]}
+async function settings(note){
+  dlg.showModal(); let r; try{r=await api('/api/recording')}catch(e){r={on:false,days:3,path:''}}
+  const v=r.on?verdict(r):['',false];
+  dlg.innerHTML='<h2>Settings</h2><h3>Recording</h3>'+
+    '<div class="field"><span>Keep a recording</span><label><input type="checkbox" id="recOn" '+(r.on?'checked':'')+'> '+(r.on?'on':'off')+'</label></div>'+
+    '<div class="field"><span>Record to</span><input type="text" id="recPath" value="'+esc(r.path||'')+'" style="flex:1"><button id="recUse">Use this folder</button></div>'+
+    '<p>Type the full path of a folder on this machine, for example a disk mounted at /mnt/recordings. '+(r.on?(r.network?'This folder is on a network share. ':r.volume==='This machine'?'This folder is on this machine\'s own disk. ':'This folder is on the disk mounted at '+esc(r.volume||'')+'. '):'')+' A disk that is always connected is more dependable than a network share.</p>'+
+    '<div class="field"><span>Keep for</span><select id="recDays">'+[1,2,3,7,14,30,60,90].map(d=>'<option value="'+d+'" '+(d==r.days?'selected':'')+'>'+d+(d==1?' day':' days')+'</option>').join('')+'</select></div>'+
+    (r.on?'<p style="color:'+(v[1]?'var(--warn)':'var(--dim)')+'">'+esc(v[0])+'</p><div class="field"><span>Recorded so far</span><b>'+gb(r.usedBytes||0)+'</b><button id="recDel" '+(r.usedBytes?'':'disabled')+'>Delete the recording…</button></div>':'')+
+    '<h3>Password</h3><div class="field"><span>Change it</span><input type="password" id="pwOld" placeholder="Current password"><input type="password" id="pwNew" placeholder="New password (8 or more)"><button id="pwGo">Change</button></div><p>Changing the password signs out every other browser.</p>'+
+    '<div class="note">'+esc(note||'')+'</div><div class="line"><span class="sp"></span><button id="close">Done</button></div>';
+  const post=async(body,msg)=>{try{const x=await api('/api/recording',body);settings(x.restartNeeded?'Restart Homestead for this to take effect (systemctl restart homestead).':msg||'')}catch(e){settings(e.message)}};
+  $('#recOn').onchange=e=>post({on:e.target.checked}); $('#recDays').onchange=e=>post({days:parseFloat(e.target.value)},'Saved.');
+  $('#recUse').onclick=()=>post({folder:$('#recPath').value},'Recording to that folder from now on. What was recorded before stays where it was.');
+  if($('#recDel'))$('#recDel').onclick=async()=>{if(confirm('Delete everything Homestead has recorded? This cannot be undone. Live pictures are not affected.')){await api('/api/recording/delete',{});settings('The recording was deleted.')}};
+  $('#pwGo').onclick=async()=>{try{await api('/api/password',{old:$('#pwOld').value,new:$('#pwNew').value});settings('The password was changed.')}catch(e){settings(e.message)}};
+  $('#close').onclick=()=>{dlg.close();refresh()};
+}
+function openBig(cam){$('#big').style.display='flex';$('#bigName').textContent=cam.name;$('#bigInfo').textContent=[cam.maker,cam.model,cam.ip].filter(Boolean).join(' · ');bigPlayer=play($('#bigVideo'),cam,()=>{});ptzControls(cam)}
+function closeBig(){$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null;$('#bigCtl').innerHTML=''}
 addEventListener('keydown',e=>{if(e.key==='Escape')closeBig()}); addEventListener('resize',()=>{const g=$('#grid');if(g)g.style.gridTemplateColumns='repeat('+cols(state.cameras.length)+',1fr)'});
 
 function passwordScreen(first){
