@@ -224,19 +224,27 @@ function openBig(cam){
   bigPlayer=mode.paused?null:play($('#bigVideo'),cam,()=>{});ptzControls(cam);
   const b=$('#bigSound'); b.style.display=cam.audio?'':'none';
   const label=()=>{b.textContent=soundWanted?'🔊 Sound on':'🔈 Sound off';b.title=mode.past&&mode.rate!=1?'Sound plays at normal speed only':''};
-  b.onclick=()=>{soundWanted=!soundWanted;label();soundWanted?soundOn(cam):soundOff()}; label();
+  b.onclick=()=>{soundWanted=!soundWanted;label();if(soundWanted){unlockSound();soundOn(cam)}else soundOff()}; label();
   if(soundWanted&&cam.audio)soundOn(cam);
 }
 function closeBig(){$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null;bigCam=null;soundOff();$('#bigCtl').innerHTML=''}
 // ---- sound: G.711 arrives as plain samples and is played through Web Audio; AAC goes to the browser's own player
+// Phones only allow sound that starts inside a tap. The tap on the speaker button therefore creates the audio
+// output once and wakes it; everything played later goes through it. "playback" keeps an iPhone's silent switch from muting it.
+let actx=null,aacEl=null;
+function unlockSound(){
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+  try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state!=='running')actx.resume()}catch(e){}
+  try{if(!aacEl){aacEl=new Audio();aacEl.disableRemotePlayback=true;aacEl.playsInline=true}aacEl.play().catch(()=>{})}catch(e){}
+}
 function soundOff(){if(sound){sound.stop();sound=null}}
 function soundOn(cam){
   soundOff(); if(mode.paused||(mode.past&&mode.rate!=1))return;
-  const q=mode.past?'?t='+nowShown():'', ctl=new AbortController(); let stop=false, ctx=null, el=null;
-  sound={stop(){stop=true;ctl.abort();try{ctx&&ctx.close()}catch(e){}if(el){try{el.pause();el.removeAttribute('src');el.load()}catch(e){}}}};
+  const q=mode.past?'?t='+nowShown():'', ctl=new AbortController(); let stop=false, gain=null, el=null;
+  sound={stop(){stop=true;ctl.abort();try{gain&&gain.disconnect()}catch(e){}if(el){try{el.pause();el.removeAttribute('src');el.load()}catch(e){}}}};
   if(cam.audio==='aac'){
     const MS=window.ManagedMediaSource||window.MediaSource, mime='audio/mp4; codecs="mp4a.40.2"'; if(!MS||!MS.isTypeSupported(mime))return;
-    el=new Audio(); el.disableRemotePlayback=true; const ms=new MS(); el.src=URL.createObjectURL(ms);
+    el=aacEl||new Audio(); el.disableRemotePlayback=true; const ms=new MS(); el.src=URL.createObjectURL(ms); el.play().catch(()=>{});
     ms.addEventListener('sourceopen',async()=>{let r;try{r=await fetch('/audio/'+cam.id+'.m4a'+q,{signal:ctl.signal})}catch(e){return} if(!r.ok)return;
       const sb=ms.addSourceBuffer(mime),qq=[];const pump=()=>{if(stop||sb.updating||!qq.length)return;try{sb.appendBuffer(qq.shift())}catch(e){qq.length=0}};
       sb.addEventListener('updateend',()=>{try{const b=el.buffered;if(b.length){const end=b.end(b.length-1);if(end-el.currentTime>1.5)el.currentTime=end-.3;if(!sb.updating&&b.start(0)<el.currentTime-20){sb.remove(b.start(0),el.currentTime-10);return}}}catch(e){}pump()});
@@ -244,12 +252,13 @@ function soundOn(cam){
     return}
   (async()=>{let r;try{r=await fetch('/audio/'+cam.id+'.pcm'+q,{signal:ctl.signal})}catch(e){return} if(!r.ok)return;
     const rate=parseInt(r.headers.get('X-Rate'))||8000, up=Math.max(1,Math.ceil(24000/rate));     // some browsers refuse very low sample rates, so samples are spread out
-    ctx=new (window.AudioContext||window.webkitAudioContext)(); let next=0,left=new Uint8Array(0),last=0;
+    const ctx=actx||(actx=new (window.AudioContext||window.webkitAudioContext)()); if(ctx.state!=='running')ctx.resume().catch(()=>{});
+    gain=ctx.createGain(); gain.connect(ctx.destination); let next=0,left=new Uint8Array(0),last=0;
     try{const rd=r.body.getReader();for(;;){const{done,value}=await rd.read();if(done||stop)break;
       const buf=new Uint8Array(left.length+value.length);buf.set(left);buf.set(value,left.length);const n=buf.length>>1;left=buf.slice(n*2);if(!n)continue;
       const ab=ctx.createBuffer(1,n*up,rate*up),ch=ab.getChannelData(0),dv=new DataView(buf.buffer,0,n*2);
       for(let i=0;i<n;i++){const v=dv.getInt16(i*2,true)/32768;for(let k=0;k<up;k++)ch[i*up+k]=last+(v-last)*(k+1)/up;last=v}
-      const src=ctx.createBufferSource();src.buffer=ab;src.connect(ctx.destination);const now=ctx.currentTime;if(next<now+.03||next>now+1.2)next=now+.12;src.start(next);next+=n/rate}}catch(e){}})();
+      const src=ctx.createBufferSource();src.buffer=ab;src.connect(gain);const now=ctx.currentTime;if(next<now+.03||next>now+1.2)next=now+.12;src.start(next);next+=n/rate}}catch(e){}})();
 }
 addEventListener('keydown',e=>{if(e.key==='Escape')closeBig()}); addEventListener('resize',()=>{const g=$('#grid');if(g)g.style.gridTemplateColumns='repeat('+cols(state.cameras.length)+',1fr)'});
 

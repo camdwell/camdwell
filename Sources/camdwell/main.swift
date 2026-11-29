@@ -19,7 +19,7 @@ let dataDir: URL = {
     if FileManager.default.isWritableFile(atPath: "/var/lib/camdwell") { return URL(fileURLWithPath: "/var/lib/camdwell", isDirectory: true) }
     return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".camdwell", isDirectory: true)
 }()
-log("Camdwell server 0.2.3 · data in \(dataDir.path)")
+log("Camdwell server 0.2.4 · data in \(dataDir.path)")
 let store = Store(dir: dataDir)
 log("\(store.all().count) camera pictures saved\(store.current().passwordHash.isEmpty ? " · waiting for a password to be chosen in the browser" : "")")
 Server(store: store).run(port: port)
