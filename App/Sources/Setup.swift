@@ -5,7 +5,7 @@ import CamKit
 final class SetupModel: ObservableObject {
     enum Phase { case welcome, scanning, results, connecting }
     enum Status: Equatable {
-        case idle, trying, ok(Int), wrong, noVideo(String), unreachable
+        case idle, trying, ok(Int), wrong, noVideo(String), unreachable, have
     }
     struct Row: Identifiable {
         var id: String { device.ip }
@@ -26,6 +26,8 @@ final class SetupModel: ObservableObject {
     /// Something that went wrong and the user must know about.
     @Published var note = ""
     private var used = [String: Credentials]()        // the login that worked, per device
+    /// Addresses already on the wall: listed, but not signed in to again.
+    var existing = Set<String>()
 
     var connected: Int { rows.filter { if case .ok = $0.state { return true } else { return false } }.count }
     var refused: Int { rows.filter { $0.selected && $0.state == .wrong }.count }
@@ -41,7 +43,8 @@ final class SetupModel: ObservableObject {
             DispatchQueue.main.async {
                 // relays and "possible" devices are listed but not ticked: signing in to them is the user's call
                 self.rows = found.map { d in
-                    Row(device: d, selected: d.kind != .possible && d.brand != "go2rtc")
+                    let have = self.existing.contains(d.ip)
+                    return Row(device: d, selected: !have && d.kind != .possible && d.brand != "go2rtc", state: have ? .have : .idle)
                 }
                 self.phase = .results
                 done?()
@@ -113,25 +116,29 @@ struct SetupView: View {
     var body: some View {
         VStack(spacing: 0) {
             switch model.phase {
-            case .welcome: welcome
+            case .welcome: welcome.onAppear { model.existing = Set(lib.cameras.map { $0.ip }) }
             case .scanning: scanning
             case .results, .connecting: results
             }
         }
         .frame(minWidth: 720, minHeight: 520)
+        .navigationTitle(lib.cameras.isEmpty ? "Homestead" : "Add Cameras")
     }
 
     var welcome: some View {
         VStack(spacing: 18) {
             Spacer()
             Image(systemName: "video.fill").font(.system(size: 54)).foregroundStyle(.tint)
-            Text("Welcome to Homestead").font(.largeTitle.weight(.semibold))
-            Text("Homestead finds the cameras on your network and shows them all on one screen. Your video stays on your network.")
+            Text(lib.cameras.isEmpty ? "Welcome to Homestead" : "Add more cameras").font(.largeTitle.weight(.semibold))
+            Text(lib.cameras.isEmpty ? "Homestead finds the cameras on your network and shows them all on one screen. Your video stays on your network."
+                 : "Homestead looks at your network again. Cameras you already have stay as they are.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 460)
-            Button { model.scan() } label: { Text("Find my cameras").frame(minWidth: 180) }
+            Button { model.scan() } label: { Text(lib.cameras.isEmpty ? "Find my cameras" : "Look for cameras").frame(minWidth: 180) }
                 .controlSize(.large).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-            Text("macOS will ask to let Homestead find devices on your local network. Choose Allow, or it cannot see your cameras.")
-                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
+            if lib.cameras.isEmpty {
+                Text("macOS will ask to let Homestead find devices on your local network. Choose Allow, or it cannot see your cameras.")
+                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
+            }
             Spacer()
             if !lib.cameras.isEmpty { Button("Cancel") { close() } }
         }
@@ -143,7 +150,7 @@ struct SetupView: View {
             Spacer()
             ProgressView().controlSize(.large)
             Text(model.progress).font(.title3)
-            Text("This takes about ten seconds.").foregroundStyle(.secondary)
+            Text("This usually takes ten to twenty seconds.").foregroundStyle(.secondary)
             Spacer()
         }
         .padding(30)
@@ -160,6 +167,7 @@ struct SetupView: View {
             case .wrong: Label("wrong username or password", systemImage: "lock.fill").foregroundStyle(.orange)
             case .noVideo(let why): Label("no video found", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).help(why)
             case .unreachable: Label("did not answer", systemImage: "wifi.slash").foregroundStyle(.orange)
+            case .have: Text("already in Homestead").foregroundStyle(.secondary)
             }
         }
         .font(.callout)
@@ -176,10 +184,19 @@ struct SetupView: View {
                 Text("Type the username and password you use for your cameras (leave the password empty if they have none). Homestead tries it once on each ticked device and keeps it in your Mac's Keychain.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if model.rows.count > 3 {
+                HStack(spacing: 12) {
+                    Button("Tick all") { for i in model.rows.indices where model.rows[i].state == .idle || model.rows[i].state == .wrong { model.rows[i].selected = true } }
+                    Button("Untick all") { for i in model.rows.indices where model.rows[i].state == .idle || model.rows[i].state == .wrong { model.rows[i].selected = false } }
+                    Text("\(model.rows.filter { $0.selected && $0.state != .have }.count) ticked").foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .buttonStyle(.link).font(.callout)
+            }
             List {
                 ForEach($model.rows) { $r in
                     HStack(spacing: 10) {
-                        Toggle("", isOn: $r.selected).labelsHidden().disabled({ if case .ok = r.state { return true } else { return false } }())
+                        Toggle("", isOn: $r.selected).labelsHidden().disabled({ if case .ok = r.state { return true }; return r.state == .have }())
                         Image(systemName: icon(r.device)).frame(width: 22).foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 1) {
                             Text([r.device.brand, r.device.model].compactMap { $0 }.joined(separator: " ").isEmpty ? (r.device.kind == .recorder ? "Recorder" : "Camera")

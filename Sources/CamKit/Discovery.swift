@@ -167,7 +167,10 @@ public enum CamDiscovery {
         // 3. Listen to what each candidate says about itself, without logging in.
         let list = ev.keys.sorted()
         opt.log("Asking \(list.count) devices what they are…")
-        DispatchQueue.concurrentPerform(iterations: list.count) { i in
+        // mostly waiting on the network, so far more at once than there are processor cores
+        let asking = OperationQueue()
+        asking.maxConcurrentOperationCount = 40
+        for i in list.indices { asking.addOperation {
             let ip = list[i]
             let e = ev[ip]!
             let host = ipString(ip)
@@ -211,7 +214,8 @@ public enum CamDiscovery {
                 if let w = header("WWW-Authenticate", t) { e.texts.append(w) }
                 lock.unlock()
             }
-        }
+        } }
+        asking.waitUntilAllOperationsAreFinished()
 
         // 4. Decide what each one is.
         let macs = arpTable()
