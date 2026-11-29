@@ -54,8 +54,28 @@ final class Store {
     init(dir: URL) {
         self.dir = dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("cameras.json")), let c = try? JSONDecoder().decode([Camera].self, from: d) { cameras = c }
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("settings.json")), let s = try? JSONDecoder().decode(Settings.self, from: d) { settings = s }
+        if let c: [Camera] = load("cameras.json") { cameras = c }
+        if let s: Settings = load("settings.json") { settings = s }
+    }
+
+    /// Reads one of the files. Each file that reads properly is copied aside, and that copy is used if the file is
+    /// later missing or damaged (a power cut or a full disk at the wrong moment): losing settings.json would otherwise
+    /// leave the server asking the next visitor to choose a new password.
+    private func load<T: Decodable>(_ name: String) -> T? {
+        let u = dir.appendingPathComponent(name), spare = dir.appendingPathComponent(name + ".bak")
+        if let d = try? Data(contentsOf: u), let v = try? JSONDecoder().decode(T.self, from: d) {
+            try? FileManager.default.removeItem(at: spare)
+            if FileManager.default.createFile(atPath: spare.path, contents: d, attributes: [.posixPermissions: 0o600]) == false { log("Could not keep a spare copy of \(name).") }
+            return v
+        }
+        let had = FileManager.default.fileExists(atPath: u.path)
+        if let d = try? Data(contentsOf: spare), let v = try? JSONDecoder().decode(T.self, from: d) {
+            log("\(name) was \(had ? "damaged" : "missing"); using the spare copy kept at the last start.")
+            if had { _ = try? FileManager.default.removeItem(at: dir.appendingPathComponent(name + ".damaged")); try? FileManager.default.moveItem(at: u, to: dir.appendingPathComponent(name + ".damaged")) }
+            return v
+        }
+        if had { log("\(name) could not be read and there is no spare copy; starting without it.") }
+        return nil
     }
 
     private func write<T: Encodable>(_ v: T, _ name: String) {
@@ -65,12 +85,13 @@ final class Store {
         let tmp = dir.appendingPathComponent("." + name + ".tmp"), dst = dir.appendingPathComponent(name)
         try? FileManager.default.removeItem(at: tmp)
         guard FileManager.default.createFile(atPath: tmp.path, contents: d, attributes: [.posixPermissions: 0o600]) else { return }
-        _ = try? FileManager.default.replaceItemAt(dst, withItemAt: tmp)
-        if !FileManager.default.fileExists(atPath: dst.path) { try? FileManager.default.moveItem(at: tmp, to: dst) }
+        // rename() swaps the new file in in one step: the old file is there until the new one is
+        if rename(tmp.path, dst.path) != 0 { log("Could not save \(name): \(String(cString: strerror(errno)))") }
     }
 
-    func update(_ f: (inout [Camera]) -> Void) { lock.lock(); f(&cameras); let c = cameras; lock.unlock(); write(c, "cameras.json") }
-    func updateSettings(_ f: (inout Settings) -> Void) { lock.lock(); f(&settings); let s = settings; lock.unlock(); write(s, "settings.json") }
+    // saved while the lock is held, so two changes at once cannot write over each other's half-made file
+    func update(_ f: (inout [Camera]) -> Void) { lock.lock(); defer { lock.unlock() }; f(&cameras); write(cameras, "cameras.json") }
+    func updateSettings(_ f: (inout Settings) -> Void) { lock.lock(); defer { lock.unlock() }; f(&settings); write(settings, "settings.json") }
     func all() -> [Camera] { lock.lock(); defer { lock.unlock() }; return cameras }
     func current() -> Settings { lock.lock(); defer { lock.unlock() }; return settings }
 }
