@@ -103,6 +103,16 @@ function attach(tile,cam){
 
 // ---- screens
 function cols(n){const w=innerWidth-16,h=innerHeight-122;let best=1,bw=0;for(let c=1;c<=Math.min(n,8);c++){const r=Math.ceil(n/c),x=Math.min(w/c,h/r*16/9);if(x>bw){bw=x;best=c}}return best}
+function cameraWall(cam,walls){
+  dlg.showModal();
+  dlg.innerHTML='<h2>Wall for '+esc(cam.name)+'</h2><p>Choose the wall this camera is shown on, or type a new name to make a new wall.</p>'+
+    '<div class="field"><span>Wall</span><input id="cwName" list="cwList" maxlength="40" value="'+esc(cam.group||'Home')+'"><datalist id="cwList">'+walls.map(w=>'<option value="'+esc(w)+'">').join('')+'</datalist></div>'+
+    '<div class="line"><label><input type="checkbox" id="cwOnly" '+(cam.liveOnly?'checked':'')+'> View only: connect only while it is on screen, and do not record it</label></div>'+
+    '<p style="color:var(--dim)">View only suits a camera that a recorder already keeps.</p>'+
+    '<div class="line"><span class="sp"></span><button id="close">Cancel</button><button class="primary" id="cwOk">Save</button></div>';
+  $('#close').onclick=()=>dlg.close();
+  $('#cwOk').onclick=async()=>{const only=$('#cwOnly').checked,b={id:cam.id,wall:$('#cwName').value};if(only!==!!cam.liveOnly)b.liveOnly=only;try{await api('/api/camera-wall',b)}catch(x){}dlg.close();refresh()};
+}
 function wall(){
   Object.values(players).forEach(p=>p.stop()); players={};
   if(bigCam){const c=state.cameras.find(x=>x.id===bigCam.id); if(c)openBig(c); else closeBig()}
@@ -117,7 +127,7 @@ function wall(){
     const t=document.createElement('div'); t.className='tile';
     t.innerHTML='<video muted autoplay playsinline></video><div class="msg">'+esc(cam.live?'':cam.status)+'</div><div class="name">'+esc(cam.name)+'</div>'+(cam.trouble?'<div class="warn" title="This camera sends a complete picture only now and then, so it is slow to appear. In the camera\'s own settings, set the I-frame interval (or GOP) of this stream to about twice its frame rate.">⚠ '+esc(cam.trouble)+'</div>':'')+'<div class="menu"><button title="Movement detection for this camera">'+(cam.detect==='off'?'◌':'◉')+'</button> <button title="Rename">✎</button> <button title="Move to another wall">▦</button> <button title="Remove from Camdwell">✕</button></div>';
     const [mov,ren,mv,rem]=t.querySelectorAll('.menu button');
-    mv.onclick=async e=>{e.stopPropagation();const w=prompt('Which wall should this camera be on? Type a new name to make a new wall. Home is the main wall.',wallOf(cam));if(w!==null){await api('/api/camera-wall',{id:cam.id,wall:w});refresh()}};
+    mv.onclick=e=>{e.stopPropagation();cameraWall(cam,walls)};
     mov.onclick=e=>{e.stopPropagation();cameraMovement(cam)};
     ren.onclick=async e=>{e.stopPropagation();const name=prompt('A name for this camera',cam.name);if(name){await api('/api/rename',{id:cam.id,name});refresh()}};
     rem.onclick=async e=>{e.stopPropagation();if(confirm('Remove '+cam.name+' from Camdwell? The camera itself is not changed.')){await api('/api/remove',{id:cam.id});refresh()}};

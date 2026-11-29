@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lib = Library()
         remote = RemoteAccess()
         super.init()
-        remote.server.cameras = { [lib] in lib.cameras.map { ($0.id, $0.name) } }
+        remote.server.cameras = { [lib] in lib.cameras.filter { lib.alwaysOn($0) }.map { ($0.id, $0.name) } }
     }
 
     private var awake: NSObjectProtocol?
@@ -132,7 +132,9 @@ struct WallView: View {
                                                     Button((now == v ? "✓ " : "    ") + title) { Detection.setLevel(id, v) }
                                                 }
                                             }
-                                            Button("Open This Camera's Own Settings Page") { if let u = URL(string: "http://\(cam.ip)") { NSWorkspace.shared.open(u) } }
+                                            if cam.mainURL == nil {
+                                                Button("Open This Camera's Own Settings Page") { if let u = URL(string: "http://\(cam.ip)") { NSWorkspace.shared.open(u) } }
+                                            }
                                             Divider()
                                             Button("Remove from Camdwell", role: .destructive) { lib.remove(cam) }
                                         }
@@ -184,7 +186,7 @@ struct WallView: View {
         .onAppear {
             #if DEVTOOLS
             if let i = DevTest.arg("--dev-enlarge").flatMap({ Int($0) }) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 8) { if i < lib.cameras.count { enlarged = lib.cameras[i] } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8) { if i < lib.visible.count { enlarged = lib.visible[i] } }
             }
             #endif
         }
@@ -246,17 +248,19 @@ struct TileView: View {
     let large: Bool
     /// A player that already has a picture (the lighter wall stream): shown underneath until this one is live, so enlarging is instant.
     var under: LivePlayer? = nil
+    /// Said instead of the player's own words while there is no picture (the enlarged view, looking back through a recorder).
+    var waiting: String? = nil
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             StreamView(player: player)
             if !player.live {
-                if let under, under !== player {
+                if let under, under !== player, under.live {
                     StreamView(player: under)
                 } else {
                     VStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text(player.status).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 12)
+                        Text(waiting ?? player.status).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 12)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -307,10 +311,12 @@ struct EnlargedView: View {
                         .help("This camera's full-quality picture is not arriving fast enough to play, usually because its Wi-Fi or network link is slow or several programs are watching it at once. Camdwell is showing its lighter picture instead.")
                 }
                 Spacer()
-                Text([cam.maker, cam.model].compactMap { $0 }.joined(separator: " ") + " · " + cam.ip).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                Text(EnlargedView.about(cam)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.horizontal, 12).padding(.top, 10)
-            TileView(cam: cam, player: player, large: true, under: lib.player(cam))
+            // while recorded footage is asked for, the live picture must not stand in for it
+            TileView(cam: cam, player: player, large: true, under: recorded ? nil : lib.player(cam),
+                     waiting: recorded ? "Asking the recorder for this time… If nothing appears, it has no footage from then, or cannot be reached." : nil)
                 .padding(.horizontal, 10)
                 .onTapGesture(count: 2) { close() }
             if lib.canLookBack(cam) {
@@ -351,6 +357,20 @@ struct EnlargedView: View {
         .onChange(of: sound) { _, on in player.soundOn = on }
         .onChange(of: pb.rate) { _, r in player.replaySound = r == 1 }
         .onDisappear { player.stop(); Players.enlarged = nil }
+        #if DEVTOOLS
+        .onReceive(NotificationCenter.default.publisher(for: DevTest.lookBackNote)) { n in
+            if let ago = n.object as? Double { if ago > 0 { lookWhen = Date().addingTimeInterval(-ago); playRecorded() } else { playLive() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { print("dev: enlarged recorded=\(recorded) live=\(player.live) drawn=\(player.drawn) status=\(player.status)"); fflush(stdout) }
+        }
+        #endif
+    }
+
+    /// The small print beside the controls: what the camera is and where it is reached.
+    static func about(_ cam: SavedCamera) -> String {
+        let what = [cam.maker, cam.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+        // a camera reached through a relay has no address of its own worth showing; its recorder's is the useful one
+        let place = cam.mainURL == nil ? cam.ip : (cam.nvrHost.map { "recorder " + $0 } ?? "")
+        return [what, place].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private func playRecorded() {
@@ -552,6 +572,7 @@ enum DevTest {
         }
     }
 
+    static let lookBackNote = Notification.Name("devLookBack")
     static func arg(_ n: String) -> String? {
         let a = CommandLine.arguments
         return a.firstIndex(of: n).flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
@@ -645,6 +666,12 @@ enum DevTest {
                 }
             }
         } }
+        // `--dev-wall <name>`: shows that wall. `--dev-lookback-ui <seconds ago>`: with `--dev-enlarge`, presses the enlarged
+        // view's look-back controls 12 s after launch (0 = the Live button), then says what is on screen.
+        if let w = arg("--dev-wall") { lib.show(wall: w) }
+        if let ago = arg("--dev-lookback-ui").flatMap({ Double($0) }) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { NotificationCenter.default.post(name: lookBackNote, object: ago) }
+        }
         // `--dev-lookback`: plays ~2 minutes ago from the first camera that has a recorder, and reports whether footage decoded
         if args.contains("--dev-lookback") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {

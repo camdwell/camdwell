@@ -110,6 +110,7 @@ final class Library: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = dir.appendingPathComponent("cameras.json")
         if let d = try? Data(contentsOf: file), let c = try? JSONDecoder().decode([SavedCamera].self, from: d) { cameras = c }
+        if !walls.contains(wall) { wall = "Home" }
         startStreams()
         watch = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.check() }
     }
@@ -233,27 +234,43 @@ final class Library: ObservableObject {
     func login(_ cam: SavedCamera) -> Credentials? { secret(cam.ip).map { Credentials(user: $0.user, password: $0.password, allowPlain: $0.allowPlain ?? false) } }
 
     /// Whether this camera's recorder can be asked for old footage.
-    func canLookBack(_ cam: SavedCamera) -> Bool { cam.nvrHost != nil && cam.nvrTrack != nil && secret(cam.nvrHost ?? "") != nil }
+    func canLookBack(_ cam: SavedCamera) -> Bool { cam.nvrHost != nil && cam.nvrTrack != nil && nvrSecret(cam.nvrHost ?? "") != nil }
 
     /// The recorded-video stream for a time, straight from the camera's recorder. `span` seconds are asked for.
     func lookBack(_ cam: SavedCamera, from: Date, span: TimeInterval = 7200) -> (URL, Credentials)? {
-        guard let host = cam.nvrHost, let track = cam.nvrTrack, let s = secret(host) else { return nil }
-        let f = DateFormatter(); f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"; f.timeZone = TimeZone(identifier: "UTC"); f.locale = Locale(identifier: "en_US_POSIX")
-        let start = f.string(from: from), end = f.string(from: from.addingTimeInterval(span))
+        guard let host = cam.nvrHost, let track = cam.nvrTrack, let s = nvrSecret(host) else { return nil }
         let path: String
         switch cam.nvrVendor {
-        case "uniview": path = "/unicast/c\(track)/s0/playback?begin=\(start)&end=\(end)"
-        default:        path = "/Streaming/tracks/\(track)?starttime=\(start)&endtime=\(end)"      // Hikvision
+        case "uniview":
+            // Uniview recorders take the moment as seconds since 1970
+            path = "/c\(track)/b\(Int(from.timeIntervalSince1970))/e\(Int(from.timeIntervalSince1970 + span))/replay/"
+        default:
+            // Hikvision recorders read this time as their own clock time, whatever the "Z" says. The recorder is taken to be in
+            // the same time zone as this Mac.
+            let f = DateFormatter(); f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"; f.timeZone = .current; f.locale = Locale(identifier: "en_US_POSIX")
+            path = "/Streaming/tracks/\(track)?starttime=\(f.string(from: from))&endtime=\(f.string(from: from.addingTimeInterval(span)))"
         }
         guard let u = URL(string: "rtsp://\(host):554\(path)") else { return nil }
         return (u, Credentials(user: s.user, password: s.password, allowPlain: s.allowPlain ?? false))
     }
 
+    /// A recorder's login. Kept apart from camera logins ("nvr:" in front), so a recorder that is also on the wall as a device keeps both.
+    private func nvrSecret(_ host: String) -> DeviceSecret? {
+        guard !host.isEmpty else { return nil }
+        if let s = secret("nvr:" + host) { return s }
+        // logins saved by 0.3.0 were kept under the bare address: move them across once
+        if let old = secret(host), old.streams.isEmpty, let d = try? JSONEncoder().encode(old), Keychain.save("nvr:" + host, d) {
+            Keychain.delete(host); secrets[host] = nil; secrets["nvr:" + host] = old
+            return old
+        }
+        return nil
+    }
+
     /// Save a recorder's login so its footage can be played (used by the one-off setup hook).
     @discardableResult func saveNVRLogin(host: String, user: String, password: String) -> Bool {
         let sec = DeviceSecret(user: user, password: password, allowPlain: true, streams: [])
-        guard let d = try? JSONEncoder().encode(sec), Keychain.save(host, d) else { return false }
-        secrets[host] = sec
+        guard let d = try? JSONEncoder().encode(sec), Keychain.save("nvr:" + host, d) else { return false }
+        secrets["nvr:" + host] = sec
         return true
     }
 
