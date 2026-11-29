@@ -16,7 +16,7 @@ rm -rf build-release
 # arm64 only (Apple silicon), and without the DEVTOOLS test hooks
 xcodebuild -project Camdwell.xcodeproj -scheme Camdwell -configuration Release -derivedDataPath build-release \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=NO SWIFT_ACTIVE_COMPILATION_CONDITIONS="" CODE_SIGN_IDENTITY="$ID" \
-  OTHER_CODE_SIGN_FLAGS="--timestamp" build 2>&1 | grep -E "error|BUILD" | sort -u
+  OTHER_CODE_SIGN_FLAGS="--timestamp" CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO build 2>&1 | grep -E "error|BUILD" | sort -u
 APP="build-release/Build/Products/Release/Camdwell.app"
 codesign --verify --deep --strict "$APP" && echo "signature ok"
 if strings "$APP/Contents/MacOS/Camdwell" | grep -q -- "--dev-setup"; then echo "ERROR: test hooks are in the release build"; exit 1; fi
