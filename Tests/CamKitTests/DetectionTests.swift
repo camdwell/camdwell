@@ -1,0 +1,85 @@
+import XCTest
+@testable import CamKit
+
+final class DetectionTests: XCTestCase {
+    private func frame(_ w: Int, _ h: Int, fill: UInt8 = 100, block: (Int, Int, Int, Int)? = nil, noise: Bool = false) -> [UInt8] {
+        var f = [UInt8](repeating: fill, count: w * h)
+        if noise { for i in 0..<f.count { f[i] = UInt8(clamping: Int(fill) + (i * 7919 % 5) - 2) } }
+        if let (x0, y0, bw, bh) = block { for y in y0..<(y0 + bh) { for x in x0..<(x0 + bw) { f[y * w + x] = 230 } } }
+        return f
+    }
+    private func feed(_ d: MotionDetector, _ f: [UInt8]) -> MotionDetector.Reading { f.withUnsafeBufferPointer { d.feed($0) } }
+
+    func testG711() {
+        // the loudest and quietest codes of each flavour, as every G.711 table gives them
+        XCTAssertEqual([UInt8](G711.pcm(Data([0xff, 0x7f, 0x00, 0x80]), alaw: false)), [0x00, 0x00, 0x00, 0x00, 0x84, 0x82, 0x7c, 0x7d])
+        XCTAssertEqual([UInt8](G711.pcm(Data([0xd5, 0x55]), alaw: true)), [0x08, 0x00, 0xf8, 0xff])
+    }
+
+    func testAACSettings() {
+        XCTAssertEqual([UInt8](AudioFormat(kind: .aac, rate: 16000, channels: 1).aacConfig), [0x14, 0x08])
+        XCTAssertEqual([UInt8](AudioFormat(kind: .aac, rate: 44100, channels: 2).aacConfig), [0x12, 0x10])
+        let head = [UInt8](FMP4.audioInit(AudioFormat(kind: .aac, rate: 16000, channels: 1)))
+        XCTAssertEqual(Array(head[4..<8]), Array("ftyp".utf8))
+    }
+
+    func testStillSceneIsQuiet() {
+        let d = MotionDetector(width: 160, height: 90)
+        for _ in 0..<40 { XCTAssertFalse(feed(d, frame(160, 90, noise: true)).moving) }
+    }
+
+    func testSomethingMovingIsNoticed() {
+        let d = MotionDetector(width: 160, height: 90)
+        for _ in 0..<20 { _ = feed(d, frame(160, 90)) }
+        let r = feed(d, frame(160, 90, block: (64, 32, 24, 24)))
+        XCTAssertTrue(r.moving)
+        XCTAssertNotNil(r.box)
+        if let b = r.box { XCTAssertEqual(b.0, 0.4, accuracy: 0.06); XCTAssertEqual(b.1, 0.33, accuracy: 0.08) }
+    }
+
+    func testWholePictureChangingIsNotMovement() {
+        let d = MotionDetector(width: 160, height: 90)
+        for _ in 0..<20 { _ = feed(d, frame(160, 90)) }
+        XCTAssertFalse(feed(d, frame(160, 90, fill: 200)).moving)          // a light switched on
+        for _ in 0..<6 { XCTAssertFalse(feed(d, frame(160, 90, fill: 200)).moving) }
+    }
+
+    func testAClockOnThePictureIsIgnored() {
+        let d = MotionDetector(width: 160, height: 90, sensitivity: .high)
+        var moved = 0
+        for i in 0..<80 {
+            // a patch in the corner that changes with every picture, the way a printed clock does
+            let r = feed(d, frame(160, 90, block: i % 2 == 0 ? (0, 0, 40, 8) : nil))
+            if i >= 40, r.moving { moved += 1 }
+        }
+        XCTAssertEqual(moved, 0)
+    }
+
+    func testEventsBeginAndEnd() {
+        let t = EventTracker(camera: "c")
+        let still = MotionDetector.Reading(changed: 0, moving: false, box: nil), moving = MotionDetector.Reading(changed: 0.05, moving: true, box: (0, 0, 1, 1))
+        if case .none = t.feed(moving, at: 100) {} else { XCTFail("one picture alone must not begin an event") }
+        guard case .began(let e) = t.feed(moving, at: 101) else { return XCTFail("two in a row begin one") }
+        XCTAssertEqual(e.start, 101)
+        if case .ended = t.feed(still, at: 104) { XCTFail("ended too soon") }
+        guard case .ended(let done) = t.feed(still, at: 110) else { return XCTFail("a quiet spell ends it") }
+        XCTAssertEqual(done.id, e.id); XCTAssertEqual(done.end, 101, accuracy: 1.01)
+        XCTAssertNil(t.current)
+    }
+
+    func testEventListKeepsAndForgets() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("camdwell-test-" + randomHex(6))
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = EventLog(folder: dir)
+        log.put(CamEvent(id: "a", camera: "c1", start: 10, end: 20, peak: 0.1))
+        log.put(CamEvent(id: "b", camera: "c2", start: 30, end: 40, peak: 0.1))
+        log.put(CamEvent(id: "a", camera: "c1", start: 10, end: 25, peak: 0.2, labels: ["person": 0.9]))
+        XCTAssertEqual(log.list(from: 0, to: 100).count, 2)
+        XCTAssertEqual(log.list(from: 0, to: 100, camera: "c1").first?.labels["person"], 0.9)
+        XCTAssertEqual(log.list(from: 26, to: 100).map { $0.id }, ["b"])
+        log.save()
+        XCTAssertEqual(EventLog(folder: dir).list(from: 0, to: 100).count, 2)
+        log.drop(before: 26)
+        XCTAssertEqual(log.list(from: 0, to: 100).map { $0.id }, ["b"])
+    }
+}

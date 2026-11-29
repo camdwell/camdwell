@@ -33,6 +33,9 @@ struct Settings: Codable {
     var recFolder: String? = nil        // nil = a "recordings" folder beside these files
     var recFolderUsed: String? = nil    // the folder that has held the recording before (see Recording.markerFound)
     var recDays: Double? = nil          // nil = 3
+    var detect: Bool? = nil             // nil = on (it only does anything where FFmpeg is installed)
+    var sensitivity: String? = nil      // low, medium (nil) or high
+    var detector: String? = nil         // address of an object-detection service; nil = movement only
 }
 
 /// Cameras and settings, each in a small JSON file written atomically with owner-only permissions.
@@ -91,14 +94,23 @@ final class Feed {
     private(set) var status = "Connecting…"
     /// Where everything this camera sends is kept, when recording is on.
     private let rec: Recording?
+    /// Looks at this camera's complete pictures for movement, where that is possible.
+    let watcher: Watcher?
+    private var sets = [Data]()
+    private var codec = RTSPClient.Codec.h264
+    // sound, guarded by `lock`
+    private var audio: AudioFormat?
+    private var listeners = [Int: (Data) -> Void]()
+    private var nextListener = 0
 
-    init(_ cam: Camera, rec: Recording?) {
+    init(_ cam: Camera, rec: Recording?, watcher: Watcher?) {
         self.cam = cam
         self.rec = rec
+        self.watcher = watcher
         q = DispatchQueue(label: "feed." + cam.id)
     }
 
-    struct Info { let live: Bool; let status: String; let mime: String?; let width: Int; let height: Int; let frames: Int; let trouble: String }
+    struct Info { let live: Bool; let status: String; let mime: String?; let width: Int; let height: Int; let frames: Int; let trouble: String; let audio: AudioFormat? }
     var info: Info {
         lock.lock(); defer { lock.unlock() }
         let now = Date().timeIntervalSince1970
@@ -106,11 +118,12 @@ final class Feed {
         // a camera that sends a complete picture only every ten seconds takes that long to start and to recover
         let gap = lastKeyAt > 0 ? max(keyGap, now - lastKeyAt) : 0
         let trouble = live && gap > 8 ? "slow to start: full pictures \(Int(gap)) s apart" : ""
-        return Info(live: live, status: live ? "Live" : status, mime: track?.mime, width: track?.width ?? 0, height: track?.height ?? 0, frames: frames, trouble: trouble)
+        return Info(live: live, status: live ? "Live" : status, mime: track?.mime, width: track?.width ?? 0, height: track?.height ?? 0, frames: frames, trouble: trouble,
+                    audio: live ? audio : nil)
     }
 
     func start() { q.async { self.connect() } }
-    func stop() { q.async { self.stopped = true; self.gen += 1; self.client?.stop(); self.client = nil } }
+    func stop() { q.async { self.stopped = true; self.gen += 1; self.client?.stop(); self.client = nil }; watcher?.stop() }
 
     private func connect() {
         guard !stopped, let url = URL(string: cam.subURL) else { return }
@@ -122,6 +135,7 @@ final class Feed {
             guard let self, g == self.gen else { return }
             guard let t = FMP4.track(codec, sets) else { self.say("This camera's video could not be understood."); return }
             self.rec?.params(self.cam.id, codec, sets)
+            self.sets = sets; self.codec = codec
             self.lock.lock()
             if self.track != t {
                 // the picture's size or settings changed: viewers must start again from a fresh header
@@ -135,6 +149,9 @@ final class Feed {
             guard let self, g == self.gen else { return }
             self.rec?.append(self.cam.id, nals, key: key)
             self.lock.lock()
+            if key, let w = self.watcher, let t = self.track {
+                w.keyframe(codec: self.codec, sets: self.sets, nals: nals, width: t.width, height: t.height)
+            }
             if key {
                 let now = Date().timeIntervalSince1970
                 if self.lastKeyAt > 0 { self.keyGap = now - self.lastKeyAt }
@@ -156,8 +173,29 @@ final class Feed {
             self.lock.unlock()
             for v in vs { v(frag) }
         }
+        c.onAudioFormat = { [weak self] f in
+            guard let self, g == self.gen else { return }
+            self.lock.lock()
+            let changed = self.audio != nil && self.audio != f
+            self.audio = f
+            let gone = changed ? self.listeners : [:]
+            if changed { self.listeners = [:] }
+            self.lock.unlock()
+            for l in gone.values { l(Data()) }
+        }
+        c.onAudio = { [weak self] d, _ in
+            guard let self, g == self.gen else { return }
+            self.lock.lock()
+            guard let f = self.audio else { self.lock.unlock(); return }
+            let ls = Array(self.listeners.values)
+            self.lock.unlock()
+            self.rec?.appendAudio(self.cam.id, f, d)
+            for l in ls { l(d) }
+        }
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }
+            self.lock.lock(); self.audio = nil; let gone = self.listeners; self.listeners = [:]; self.lock.unlock()
+            for l in gone.values { l(Data()) }
             let refused = c?.loginRefused == true
             self.say(refused ? "The camera refused the login." : "No picture: \(why). Trying again…")
             self.failures += 1
@@ -181,6 +219,16 @@ final class Feed {
         return ([initSeg] + gop, nextViewer)
     }
     func unwatch(_ id: Int) { lock.lock(); viewers[id] = nil; lock.unlock() }
+
+    /// Starts handing this camera's sound to one more listener, as the camera sends it. An empty piece means "hang up".
+    func listen(_ sink: @escaping (Data) -> Void) -> (format: AudioFormat, id: Int)? {
+        lock.lock(); defer { lock.unlock() }
+        guard let a = audio else { return nil }
+        nextListener += 1
+        listeners[nextListener] = sink
+        return (a, nextListener)
+    }
+    func unlisten(_ id: Int) { lock.lock(); listeners[id] = nil; lock.unlock() }
 }
 
 final class Server {
@@ -191,11 +239,26 @@ final class Server {
     private var lockedUntil = 0.0
     private var rec: Recording?
     private var ptz = [String: OnvifClient]()
+    let events: EventLog
+    private var tidy: DispatchSourceTimer?
+
+    var detection: DetectionSettings {
+        let s = store.current()
+        return DetectionSettings(on: s.detect ?? true, sensitivity: MotionDetector.Sensitivity(rawValue: s.sensitivity ?? "") ?? .medium,
+                                 detector: s.detector ?? "", minConfidence: 0.45)
+    }
+
+    private func newFeed(_ c: Camera) -> Feed {
+        Feed(c, rec: rec, watcher: Watcher(camera: c.id, events: events) { [weak self] in
+            self?.detection ?? DetectionSettings(on: false, sensitivity: .medium, detector: "", minConfidence: 0.45)
+        })
+    }
 
     var defaultRecFolder: URL { store.dir.appendingPathComponent("recordings", isDirectory: true) }
 
     init(store: Store) {
         self.store = store
+        events = EventLog(folder: store.dir.appendingPathComponent("events", isDirectory: true))
         let s = store.current()
         if s.record ?? true {
             let folder = s.recFolder.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? defaultRecFolder
@@ -205,7 +268,19 @@ final class Server {
             rec = r
             log(r.available ? "Recording to \(folder.path), keeping \(Int(s.recDays ?? 3)) days" : "Recording paused: " + r.notice)
         } else { log("Recording is switched off") }
-        for c in store.all() { feeds[c.id] = Feed(c, rec: rec); feeds[c.id]?.start() }
+        for c in store.all() { feeds[c.id] = newFeed(c); feeds[c.id]?.start() }
+        log(FFmpeg.path == nil ? "Movement detection is off: FFmpeg is not installed (apt install ffmpeg)" : "Movement detection uses \(FFmpeg.path!)")
+        // events point into the recording: when the recording they point into has gone, so do they
+        let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        t.schedule(deadline: .now() + 60, repeating: 600)
+        t.setEventHandler { [weak self] in
+            guard let self else { return }
+            let days = self.store.current().recDays ?? 3
+            let oldest = max(self.rec?.start() ?? 0, Date().timeIntervalSince1970 - days * 86_400)
+            self.events.drop(before: oldest)
+        }
+        t.resume()
+        tidy = t
     }
 
     private func feed(_ id: String) -> Feed? { lock.lock(); defer { lock.unlock() }; return feeds[id] }
@@ -215,7 +290,7 @@ final class Server {
         lock.lock()
         let ids = Set(cams.map { $0.id })
         for (id, f) in feeds where !ids.contains(id) { f.stop(); feeds[id] = nil }
-        for c in cams where feeds[c.id] == nil { let f = Feed(c, rec: rec); feeds[c.id] = f; f.start() }
+        for c in cams where feeds[c.id] == nil { let f = newFeed(c); feeds[c.id] = f; f.start() }
         lock.unlock()
     }
 
@@ -256,7 +331,7 @@ final class Server {
         let i = feed(c.id)?.info
         return ["id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
                 "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": c.ptzProfile != nil && c.ptzService != nil,
-                "trouble": i?.trouble ?? ""]
+                "trouble": i?.trouble ?? "", "audio": i?.audio.map { $0.kind == .aac ? "aac" : "pcm" } ?? "", "audioRate": i?.audio?.rate ?? 0]
     }
 
     func handle(_ r: Request) {
@@ -327,11 +402,14 @@ final class Server {
             let id = body(r)["id"] as? String ?? ""
             store.update { $0.removeAll { $0.id == id } }
             sync()
+            events.drop(camera: id)
             json(r, ["ok": true])
         case ("GET", _) where r.path.hasPrefix("/live/") && r.path.hasSuffix(".mp4"):
             live(r, String(r.path.dropFirst(6).dropLast(4)))
         case ("GET", _) where r.path.hasPrefix("/play/") && r.path.hasSuffix(".mp4"):
             playBack(r, String(r.path.dropFirst(6).dropLast(4)))
+        case ("GET", "/mux"):
+            mux(r)
         case ("GET", "/api/recording"):
             json(r, recordingJSON())
         case ("POST", "/api/recording"):
@@ -356,7 +434,35 @@ final class Server {
             json(r, restart ? out : recordingJSON())
         case ("POST", "/api/recording/delete"):
             rec?.wipe()
+            events.wipe()
             json(r, recordingJSON())
+        case ("GET", "/api/detection"):
+            json(r, detectionJSON())
+        case ("POST", "/api/detection"):
+            let b = body(r)
+            if let on = b["on"] as? Bool { store.updateSettings { $0.detect = on } }
+            if let v = b["sensitivity"] as? String, MotionDetector.Sensitivity(rawValue: v) != nil { store.updateSettings { $0.sensitivity = v } }
+            if let d = (b["detector"] as? String)?.trimmingCharacters(in: .whitespaces) {
+                guard d.count <= 200, d.isEmpty || !d.lowercased().hasPrefix("https://") else { fail(r, "400 Bad Request", "Only http:// addresses on your own network are supported."); return }
+                store.updateSettings { $0.detector = d.isEmpty ? nil : d }
+            }
+            var out = detectionJSON()
+            if b["test"] as? Bool == true { out["test"] = testDetector() }
+            json(r, out)
+        case ("GET", "/api/events"):
+            let now = Date().timeIntervalSince1970
+            let from = Double(r.query["from"] ?? "") ?? now - 86_400, to = Double(r.query["to"] ?? "") ?? now + 60
+            let cam = r.query["camera"].flatMap { $0.isEmpty ? nil : $0 }
+            json(r, ["events": events.list(from: from, to: to, camera: cam, limit: 400).map { e in
+                ["id": e.id, "camera": e.camera, "start": e.start, "end": e.end, "peak": e.peak, "labels": e.labels, "picture": e.hasPicture] as [String: Any]
+            }])
+        case ("GET", _) where r.path.hasPrefix("/event/") && r.path.hasSuffix(".jpg"):
+            let id = String(r.path.dropFirst(7).dropLast(4))
+            // an event's name is sixteen letters and digits: nothing else is ever looked up on disk
+            guard id.count == 16, id.allSatisfy({ $0.isHexDigit }), let d = try? Data(contentsOf: events.pictureURL(id)) else { fail(r, "404 Not Found", "There is no picture for that."); return }
+            send(r, type: "image/jpeg", extra: ["Cache-Control: private, max-age=3600"], d)
+        case ("GET", _) where r.path.hasPrefix("/audio/"):
+            sound(r, String(r.path.dropFirst(7)))
         case ("POST", "/api/password"):
             let b = body(r), cur = store.current()
             guard sameText(passwordHash(b["old"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { fail(r, "401 Unauthorized", "The current password is not right."); return }
@@ -391,6 +497,83 @@ final class Server {
         guard let c = OnvifClient(ip: cam.ip, onvif: cam.onvif, Credentials(user: cam.user, password: cam.password)) else { return nil }
         ptz[id] = c
         return (c, cam, svc, profile)
+    }
+
+    private func detectionJSON() -> [String: Any] {
+        let d = detection
+        lock.lock(); let ws = feeds.values.compactMap { $0.watcher }; lock.unlock()
+        let reports = ws.map { $0.report() }
+        return ["available": FFmpeg.path != nil, "on": d.on, "sensitivity": d.sensitivity.rawValue, "detector": d.detector,
+                "looked": reports.reduce(0) { $0 + $1.looked }, "problem": reports.first { !$0.problem.isEmpty }?.problem ?? ""]
+    }
+
+    /// Sends the detector a plain grey picture, to tell the user whether it answers at all.
+    private func testDetector() -> String {
+        let d = detection
+        guard !d.detector.isEmpty else { return "No detector address is set." }
+        guard let j = FFmpeg.jpeg(rgb: Data(repeating: 128, count: 320 * 180 * 3), width: 320, height: 180) else { return "FFmpeg is needed to prepare pictures for the detector, and it is not installed." }
+        switch ObjectDetector.detect(address: d.detector, jpeg: j, minConfidence: d.minConfidence, timeout: 6) {
+        case .ok: return "ok"
+        case .failed(let why): return why
+        }
+    }
+
+    /// A camera's sound for a browser. Live, or from the recording when `t` is given.
+    /// G.711 is sent as plain 16-bit samples ("<id>.pcm"); AAC is sent wrapped for the browser's own player ("<id>.m4a").
+    private func sound(_ r: Request, _ name: String) {
+        let aac = name.hasSuffix(".m4a")
+        guard aac || name.hasSuffix(".pcm") else { fail(r, "404 Not Found", "There is nothing at that address."); return }
+        let id = String(name.dropLast(4))
+        guard store.all().contains(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
+        var seq: UInt32 = 0, time: UInt64 = 0
+        var sentHead = false
+        // one packet of sound, in the form this listener asked for; false when the browser has gone
+        func write(_ f: AudioFormat, _ d: Data) -> Bool {
+            guard (f.kind == .aac) == aac else { return false }
+            var out = Data()
+            if !sentHead {
+                let type = aac ? "audio/mp4" : "application/octet-stream"
+                out.append(Data("HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Rate: \(f.rate)\r\nX-Channels: \(f.channels)\r\n\r\n".utf8))
+                if aac { out.append(FMP4.audioInit(f)) }
+                sentHead = true
+            }
+            if aac { out.append(FMP4.audioFragment(sequence: seq, time: time, frames: [d])); seq &+= 1; time += 1024 }
+            else { out.append(G711.pcm(d, alaw: f.kind == .pcma)) }
+            return tcpWrite(r.fd, out)
+        }
+        if let t = Double(r.query["t"] ?? "") {
+            guard let rec else { fail(r, "404 Not Found", "There is no recording."); return }
+            let reader = rec.soundReader(id, from: t)
+            let began = Date().timeIntervalSince1970
+            var idle = 0
+            while idle < 150 {                                          // gives up after 30 s with nothing to send
+                let upTo = t + (Date().timeIntervalSince1970 - began) + 0.3
+                let batch = reader.next(until: upTo)
+                if batch.isEmpty { idle += 1 } else { idle = 0 }
+                for s in batch { if !write(s.format, s.data) { return } }
+                usleep(200_000)
+            }
+            if !sentHead { fail(r, "404 Not Found", "No sound was recorded then.") }
+            return
+        }
+        guard let f = feed(id) else { fail(r, "404 Not Found", "That camera is not here."); return }
+        let cond = NSCondition()
+        var queue = [Data](), queued = 0, over = false
+        guard let l = f.listen({ d in
+            cond.lock()
+            if d.isEmpty || queued > 2_000_000 { over = true } else { queue.append(d); queued += d.count }
+            cond.signal(); cond.unlock()
+        }) else { fail(r, "404 Not Found", "This camera sends no sound."); return }
+        defer { f.unlisten(l.id) }
+        while true {
+            cond.lock()
+            while queue.isEmpty && !over { if !cond.wait(until: Date().addingTimeInterval(20)) { over = true } }
+            let batch = queue; queue = []; queued = 0
+            let stop = over
+            cond.unlock()
+            for d in batch { if !write(l.format, d) { return } }
+            if stop { return }
+        }
     }
 
     private func recordingJSON() -> [String: Any] {
@@ -428,6 +611,96 @@ final class Server {
             // no more than a second ahead of the viewer
             while (f.t - k.t) / rate - (Date().timeIntervalSince1970 - began) > 1.0 { usleep(40_000) }
         }
+    }
+
+    /// Every camera on the wall down one connection. A browser opens at most six connections to a site, so a wall of
+    /// six cameras with a connection each would leave none for anything else. Each piece is labelled:
+    /// kind (1 byte), which camera (1 byte), length (4 bytes), then the piece itself.
+    /// Kinds: 1 = this camera starts, the piece is the video format; 0 = video; 2 = this camera stopped, the piece is
+    /// a sentence to show (or empty); 3 = the moment the recording being played began; 9 = nothing, still here.
+    private func mux(_ r: Request) {
+        let known = Set(store.all().map { $0.id })
+        let ids = (r.query["ids"] ?? "").split(separator: ",").map(String.init).filter { known.contains($0) }.prefix(64)
+        guard !ids.isEmpty else { fail(r, "404 Not Found", "No cameras were asked for."); return }
+        let t = Double(r.query["t"] ?? ""), rate = min(max(Double(r.query["rate"] ?? "1") ?? 1, 0.25), 16)
+        guard tcpWrite(r.fd, Data("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n".utf8)) else { return }
+        let wl = NSLock()
+        var dead = false
+        func emit(_ kind: UInt8, _ i: Int, _ d: Data) -> Bool {
+            var o = Data([kind, UInt8(i), UInt8(d.count >> 24 & 255), UInt8(d.count >> 16 & 255), UInt8(d.count >> 8 & 255), UInt8(d.count & 255)])
+            o.append(d)
+            wl.lock(); defer { wl.unlock() }
+            if dead { return false }
+            if !tcpWrite(r.fd, o) { dead = true }
+            return !dead
+        }
+        let g = DispatchGroup()
+        for (i, id) in ids.enumerated() {
+            g.enter()
+            Thread.detachNewThread { [self] in
+                defer { g.leave() }
+                if let t { playTo(id, t, rate) { emit($0, i, $1) } } else { liveTo(id) { emit($0, i, $1) } }
+            }
+        }
+        // the only way to learn that a quiet browser has gone is to write to it now and then
+        while emit(9, 0, Data()) { sleep(5) }
+        g.wait()
+    }
+
+    private func liveTo(_ id: String, _ emit: (UInt8, Data) -> Bool) {
+        var said = ""
+        while true {
+            guard let f = feed(id) else { _ = emit(2, Data("This camera was removed.".utf8)); return }
+            let cond = NSCondition()
+            var queue = [Data](), queued = 0, over = false
+            guard let s = f.watch({ d in
+                cond.lock()
+                if d.isEmpty || queued > 8_000_000 { over = true } else { queue.append(d); queued += d.count }
+                cond.signal(); cond.unlock()
+            }) else {
+                // no picture yet: say why (once), and look again shortly
+                let why = f.info.status
+                if why != said { said = why; if !emit(2, Data(why.utf8)) { return } } else if !emit(9, Data()) { return }
+                usleep(700_000)
+                continue
+            }
+            said = ""
+            var ok = emit(1, Data((f.info.mime ?? "").utf8))
+            for d in s.first where ok { ok = emit(0, d) }
+            while ok {
+                cond.lock()
+                while queue.isEmpty && !over { if !cond.wait(until: Date().addingTimeInterval(20)) { over = true } }
+                let batch = queue; queue = []; queued = 0
+                let stop = over
+                cond.unlock()
+                for d in batch where ok { ok = emit(0, d) }
+                if stop { break }
+            }
+            f.unwatch(s.id)
+            guard ok, emit(2, Data()) else { return }
+            usleep(500_000)
+        }
+    }
+
+    private func playTo(_ id: String, _ t: Double, _ rate: Double, _ emit: (UInt8, Data) -> Bool) {
+        guard let rec, let k = rec.keyframe(id, atOrBefore: t), t - k.t <= 15, let p = rec.paramSet(id, k.pv), let track = FMP4.track(p.0, p.1) else {
+            _ = emit(2, Data("Nothing was recorded then".utf8)); return
+        }
+        guard emit(1, Data(track.mime.utf8)), emit(3, Data("\(k.t)".utf8)), emit(0, FMP4.initSegment(track)) else { return }
+        var f = k, seq: UInt32 = 0, time: UInt64 = 0
+        let began = Date().timeIntervalSince1970
+        while true {
+            guard f.pv == k.pv, let nals = rec.read(id, f) else { break }
+            var next = rec.next(id, after: f)
+            if next == nil { for _ in 0..<20 { usleep(100_000); next = rec.next(id, after: f); if next != nil { break } } }
+            let dur = next.map { UInt32(min(max(($0.t - f.t) * 90_000, 1), 90_000)) } ?? 3600
+            guard emit(0, FMP4.fragment(sequence: seq, time: time, duration: dur, nals: nals, key: f.key)) else { return }
+            seq &+= 1; time += UInt64(dur)
+            guard let n = next, n.t - f.t <= 15 else { break }
+            f = n
+            while (f.t - k.t) / rate - (Date().timeIntervalSince1970 - began) > 1.0 { usleep(40_000) }
+        }
+        _ = emit(2, Data())
     }
 
     /// Tries one login on the devices the user ticked. Each device is tried once per press and at most six at a time.

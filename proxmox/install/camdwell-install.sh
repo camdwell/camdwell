@@ -13,6 +13,10 @@ setting_up_container
 network_check
 update_os
 
+msg_info "Installing Dependencies"
+$STD apt install -y ffmpeg
+msg_ok "Installed Dependencies"
+
 USE_ORIGINAL_FILENAME="true" fetch_and_deploy_gh_release "camdwell" "camdwell/camdwell" "singlefile" "latest" "/opt/camdwell" "camdwell_linux_amd64"
 
 msg_info "Creating Service"

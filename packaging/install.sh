@@ -5,6 +5,11 @@ set -e
 BIN="${1:-$(dirname "$0")/camdwell}"
 [ -f "$BIN" ] || { echo "camdwell not found beside this script"; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "Run this as root (sudo sh install.sh)"; exit 1; }
+# FFmpeg lets Camdwell notice movement. Everything else works without it.
+if ! command -v ffmpeg >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+  echo "Installing FFmpeg (used to notice movement)..."
+  apt-get install -y -qq ffmpeg >/dev/null 2>&1 || echo "FFmpeg could not be installed. Camdwell will run, but will not notice movement until you install it."
+fi
 id camdwell >/dev/null 2>&1 || useradd --system --home /var/lib/camdwell --shell /usr/sbin/nologin camdwell
 install -d -o camdwell -g camdwell -m 700 /var/lib/camdwell
 install -m 755 "$BIN" /usr/local/bin/camdwell

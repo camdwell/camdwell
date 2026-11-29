@@ -10,6 +10,12 @@ public final class RTSPClient {
     /// Like `onAU`, with the frame's own clock reading from the camera (1/90000 s units, wrapping every 13 hours).
     public var onFrame: (([Data], Bool, UInt32) -> Void)?
     public var onBytes: ((Int) -> Void)?
+    /// Set to false before `start()` to leave the camera's sound alone.
+    public var wantAudio = true
+    /// Called once, before the first sound, when the camera sends sound in a form that is understood.
+    public var onAudioFormat: ((AudioFormat) -> Void)?
+    /// One packet of sound as the camera sent it (G.711 bytes, or one AAC frame), with the camera's clock reading.
+    public var onAudio: ((Data, UInt32) -> Void)?
     /// Called once when the stream ends, with a reason a person can read.
     public var onClose: ((String) -> Void)?
     /// The last failure was the camera refusing the login.
@@ -27,7 +33,11 @@ public final class RTSPClient {
     private var fd: Int32 = -1
     private var buf = [UInt8]()
     private var cseq = 0
-    private enum Step { case describe, setup, play, playing }
+    private enum Step { case describe, setup, setupAudio, play, playing }
+    private var audio: AudioFormat?
+    private var audioControl = ""
+    private var audioPT = -1
+    private var aacSizeBits = 13, aacIndexBits = 3
     private var step = Step.describe
     private var session = ""
     private var base = ""
@@ -123,7 +133,7 @@ public final class RTSPClient {
             if buf[off] == 0x24 {
                 let len = Int(buf[off + 2]) << 8 | Int(buf[off + 3])
                 if n - off < 4 + len { break }
-                if buf[off + 1] == 0 { rtp(off + 4, len) }
+                if buf[off + 1] == 0 { rtp(off + 4, len) } else if buf[off + 1] == 2 { rtpAudio(off + 4, len) }
                 off += 4 + len
             } else if buf[off] == 0x52 { // "R" of RTSP/1.0
                 guard let end = findHeaderEnd(from: off) else {
@@ -169,6 +179,13 @@ public final class RTSPClient {
 
     private func response(_ code: Int, _ hdr: [String: String], _ body: String) {
         if step == .playing { return } // keepalive replies
+        if step == .setupAudio, code != 200, code != 401 {
+            // the camera will not hand over its sound this way: carry on with the picture alone
+            audio = nil
+            step = .play
+            send("PLAY", base, ["Range: npt=0.000-"])
+            return
+        }
         if code == 401 {
             if !retriedAuth, let cr = creds, let w = hdr["www-authenticate"], let ch = AuthChallenge([w], allowPlain: cr.allowPlain), let (m, t, h) = lastRequest {
                 retriedAuth = true
@@ -191,6 +208,17 @@ public final class RTSPClient {
             send("SETUP", target, ["Transport: RTP/AVP/TCP;unicast;interleaved=0-1"])
         case .setup:
             if let s = hdr["session"] { session = String(s.split(separator: ";").first ?? "") }
+            if wantAudio, audio != nil, !audioControl.isEmpty {
+                step = .setupAudio
+                let target = audioControl.hasPrefix("rtsp://") ? audioControl : base + "/" + audioControl
+                send("SETUP", target, ["Transport: RTP/AVP/TCP;unicast;interleaved=2-3"])
+            } else {
+                audio = nil
+                step = .play
+                send("PLAY", base, ["Range: npt=0.000-"])
+            }
+        case .setupAudio:
+            if let a = audio { onAudioFormat?(a) }
             step = .play
             send("PLAY", base, ["Range: npt=0.000-"])
         case .play:
@@ -208,10 +236,22 @@ public final class RTSPClient {
     }
 
     private func parseSDP(_ sdp: String) -> Bool {
-        var inVideo = false, found = false
+        var inVideo = false, inAudio = false, found = false
         for raw in sdp.components(separatedBy: .newlines) {
             let l = raw.trimmingCharacters(in: .whitespaces)
-            if l.hasPrefix("m=") { inVideo = l.hasPrefix("m=video"); continue }
+            if l.hasPrefix("m=") {
+                inVideo = l.hasPrefix("m=video")
+                inAudio = l.hasPrefix("m=audio") && audioControl.isEmpty && audio == nil
+                if inAudio {
+                    // "m=audio 0 RTP/AVP 0": types 0 and 8 are G.711 by definition, without a line of their own
+                    let f = l.split(separator: " ")
+                    audioPT = f.count > 3 ? Int(f[3]) ?? -1 : -1                // the first format offered
+                    if audioPT == 0 { audio = AudioFormat(kind: .pcmu, rate: 8000, channels: 1) }
+                    if audioPT == 8 { audio = AudioFormat(kind: .pcma, rate: 8000, channels: 1) }
+                }
+                continue
+            }
+            if inAudio { sdpAudio(l); continue }
             guard inVideo else { continue }
             if l.hasPrefix("a=rtpmap:") {
                 let u = l.uppercased()
@@ -233,6 +273,59 @@ public final class RTSPClient {
             }
         }
         return found
+    }
+
+    private func sdpAudio(_ l: String) {
+        if l.hasPrefix("a=control:") { audioControl = String(l.dropFirst("a=control:".count)); return }
+        if l.hasPrefix("a=rtpmap:"), let sp = l.firstIndex(of: " ") {
+            guard Int(l.dropFirst("a=rtpmap:".count).prefix { $0 != " " }) == audioPT else { return }
+            let f = l[l.index(after: sp)...].split(separator: "/").map(String.init)
+            guard let name = f.first?.uppercased() else { return }
+            let rate = f.count > 1 ? Int(f[1]) ?? 8000 : 8000
+            let ch = f.count > 2 ? Int(f[2]) ?? 1 : 1
+            switch name {
+            case "PCMU": audio = AudioFormat(kind: .pcmu, rate: rate, channels: ch)
+            case "PCMA": audio = AudioFormat(kind: .pcma, rate: rate, channels: ch)
+            case "MPEG4-GENERIC": audio = AudioFormat(kind: .aac, rate: rate, channels: ch)
+            default: audio = nil            // G.726, Opus and the rest: the picture plays without sound
+            }
+        } else if l.hasPrefix("a=fmtp:"), let sp = l.firstIndex(of: " ") {
+            for kv in l[l.index(after: sp)...].split(separator: ";") {
+                let t = kv.trimmingCharacters(in: .whitespaces).lowercased()
+                if t.hasPrefix("sizelength="), let v = Int(t.dropFirst("sizelength=".count)) { aacSizeBits = v }
+                if t.hasPrefix("indexlength="), let v = Int(t.dropFirst("indexlength=".count)) { aacIndexBits = v }
+            }
+        }
+    }
+
+    private func rtpAudio(_ start: Int, _ len: Int) {
+        guard let a = audio, len > 12, let out = onAudio else { return }
+        let b0 = buf[start]
+        guard Int(buf[start + 1] & 0x7f) == audioPT else { return }
+        let ts = UInt32(buf[start + 4]) << 24 | UInt32(buf[start + 5]) << 16 | UInt32(buf[start + 6]) << 8 | UInt32(buf[start + 7])
+        var o = 12 + Int(b0 & 0x0f) * 4
+        if b0 & 0x10 != 0 {
+            guard len >= o + 4 else { return }
+            o += 4 + (Int(buf[start + o + 2]) << 8 | Int(buf[start + o + 3])) * 4
+        }
+        var end = len
+        if b0 & 0x20 != 0 { end -= Int(buf[start + len - 1]) }
+        guard end - o >= 1 else { return }
+        let pl = buf[(start + o)..<(start + end)]
+        guard a.kind == .aac else { out(Data(pl), ts); return }
+        // AAC arrives as a list of frame sizes followed by the frames themselves
+        guard pl.count > 2, aacSizeBits + aacIndexBits == 16 else { return }
+        let s = pl.startIndex
+        let headers = (Int(pl[s]) << 8 | Int(pl[s + 1])) / 16
+        var data = s + 2 + headers * 2
+        guard headers > 0, data <= pl.endIndex else { return }
+        for i in 0..<headers {
+            let h = Int(pl[s + 2 + i * 2]) << 8 | Int(pl[s + 3 + i * 2])
+            let size = h >> aacIndexBits
+            guard size > 0, data + size <= pl.endIndex else { return }
+            out(Data(pl[data..<(data + size)]), ts &+ UInt32(i * 1024))
+            data += size
+        }
     }
 
     // MARK: RTP depacketisation

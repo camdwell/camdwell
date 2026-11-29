@@ -29,6 +29,7 @@ public final class Recording {
         var current = [Frame]()
         var fh: FileHandle?
         var ix: FileHandle?
+        var ah: FileHandle?                       // the sound recorded beside this chunk, if the camera sends any
         var off: UInt32 = 0
         var cache = [(Int32, [Frame])]()          // a few recently read chunks, newest first
         var written: Int64 = 0                    // bytes since launch, for the space estimate
@@ -204,6 +205,7 @@ public final class Recording {
     private func dir(_ id: String) -> URL { root.appendingPathComponent(id, isDirectory: true) }
     public func url(_ id: String, _ chunk: Int32) -> URL { dir(id).appendingPathComponent("\(chunk).bin") }
     private func idxURL(_ id: String, _ chunk: Int32) -> URL { dir(id).appendingPathComponent("\(chunk).idx") }
+    private func audURL(_ id: String, _ chunk: Int32) -> URL { dir(id).appendingPathComponent("\(chunk).aud") }
 
     private func track(_ id: String) -> Track {
         tl.lock(); defer { tl.unlock() }
@@ -262,7 +264,7 @@ public final class Recording {
         let ch = Int32(now / Recording.chunkLen)
         if t.fh == nil || (ch != t.chunk && key) {
             guard key else { return }                                   // every piece starts with a complete picture
-            try? t.fh?.close(); try? t.ix?.close()
+            try? t.fh?.close(); try? t.ix?.close(); try? t.ah?.close(); t.ah = nil
             if t.chunk >= 0, !t.current.isEmpty { t.cache.insert((t.chunk, t.current), at: 0); if t.cache.count > 4 { t.cache.removeLast() } }
             try? FileManager.default.createDirectory(at: dir(id), withIntermediateDirectories: true)
             let u = url(id, ch), iu = idxURL(id, ch)
@@ -291,7 +293,7 @@ public final class Recording {
         }
         do { try fh.write(contentsOf: buf) } catch {
             // the disk filled up or went away: stop cleanly, and let housekeeping work out which
-            try? fh.close(); try? t.ix?.close(); t.fh = nil; t.ix = nil
+            try? fh.close(); try? t.ix?.close(); try? t.ah?.close(); t.fh = nil; t.ix = nil; t.ah = nil
             return
         }
         var rec = Data(capacity: Recording.recLen)
@@ -307,6 +309,97 @@ public final class Recording {
         t.written += Int64(rs)
         tl.lock(); total += Int64(rs); tl.unlock()
     }
+
+    // MARK: sound
+
+    /// One packet of recorded sound.
+    public struct Sound {
+        public let t: Double
+        public let format: AudioFormat
+        public let data: Data
+    }
+
+    private static let soundHead = 16         // time 8, kind 1, channels 1, rate 4, size 2
+
+    /// Sound is kept beside the picture, in a file of its own per chunk, exactly as the camera sent it.
+    public func appendAudio(_ id: String, _ f: AudioFormat, _ payload: Data) {
+        guard available, !payload.isEmpty, payload.count < 65536 else { return }
+        let t = track(id)
+        t.lock.lock(); defer { t.lock.unlock() }
+        guard t.fh != nil, t.chunk >= 0 else { return }                 // sound is only kept while the picture is
+        if t.ah == nil {
+            let u = audURL(id, t.chunk)
+            if !FileManager.default.fileExists(atPath: u.path) { FileManager.default.createFile(atPath: u.path, contents: nil) }
+            t.ah = try? FileHandle(forWritingTo: u)
+            _ = try? t.ah?.seekToEnd()
+        }
+        guard let h = t.ah else { return }
+        var rec = Data(capacity: Recording.soundHead + payload.count)
+        var tt = Date().timeIntervalSince1970, rate = UInt32(f.rate), size = UInt16(payload.count)
+        withUnsafeBytes(of: &tt) { rec.append(contentsOf: $0) }
+        rec.append(f.kind.rawValue); rec.append(UInt8(min(f.channels, 255)))
+        withUnsafeBytes(of: &rate) { rec.append(contentsOf: $0) }
+        withUnsafeBytes(of: &size) { rec.append(contentsOf: $0) }
+        rec.append(payload)
+        do { try h.write(contentsOf: rec) } catch { try? h.close(); t.ah = nil; return }
+        t.written += Int64(rec.count)
+        tl.lock(); total += Int64(rec.count); tl.unlock()
+    }
+
+    /// Reads recorded sound forwards from a moment, a little at a time, for playing back beside the picture.
+    public final class SoundReader {
+        private let rec: Recording
+        private let id: String
+        private var chunk: Int32
+        private var data = [UInt8]()
+        private var pos = 0
+        private var loaded: Int32 = -1
+        private var fileRead: UInt64 = 0          // how much of the chunk's file has been read so far
+
+        init(_ rec: Recording, _ id: String, from t: Double) {
+            self.rec = rec; self.id = id
+            chunk = Int32(t / Recording.chunkLen)
+            _ = next(until: t)                                           // skip what came before
+        }
+
+        /// Everything recorded before `time` that has not been handed out yet.
+        public func next(until time: Double) -> [Sound] {
+            var out = [Sound]()
+            while true {
+                if loaded != chunk {
+                    data = [UInt8]((try? Data(contentsOf: rec.audURL(id, chunk))) ?? Data())
+                    pos = 0; loaded = chunk; fileRead = UInt64(data.count)
+                } else if chunk >= Int32(Date().timeIntervalSince1970 / Recording.chunkLen) - 1 {
+                    // a chunk that may still be growing: read only what has been added since last time
+                    if let h = try? FileHandle(forReadingFrom: rec.audURL(id, chunk)) {
+                        if (try? h.seek(toOffset: fileRead)) != nil, let more = try? h.readToEnd(), !more.isEmpty {
+                            data.removeFirst(pos); pos = 0                       // what has been played is let go
+                            data.append(contentsOf: more)
+                            fileRead += UInt64(more.count)
+                        }
+                        try? h.close()
+                    }
+                }
+                while pos + Recording.soundHead <= data.count {
+                    let t = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: pos, as: Double.self) }
+                    if t >= time { return out }
+                    let size = Int(data[pos + 14]) | Int(data[pos + 15]) << 8
+                    guard pos + Recording.soundHead + size <= data.count else { break }
+                    let rate = Int(data[pos + 10]) | Int(data[pos + 11]) << 8 | Int(data[pos + 12]) << 16 | Int(data[pos + 13]) << 24
+                    if let kind = AudioFormat.Kind(rawValue: data[pos + 8]) {
+                        let p = pos + Recording.soundHead
+                        out.append(Sound(t: t, format: AudioFormat(kind: kind, rate: rate, channels: Int(data[pos + 9])), data: Data(data[p..<(p + size)])))
+                    }
+                    pos += Recording.soundHead + size
+                }
+                // this chunk is used up: move on if the moment asked for lies beyond it
+                guard Double(chunk + 1) * Recording.chunkLen <= time else { return out }
+                chunk += 1
+            }
+        }
+    }
+
+    public func soundReader(_ id: String, from t: Double) -> SoundReader { SoundReader(self, id, from: t) }
 
     // MARK: reading
 
@@ -434,9 +527,10 @@ public final class Recording {
     public static func reserve(total: Int64) -> Int64 { max(5_000_000_000, total / 20) }
 
     private func remove(_ id: String, _ t: Track, _ chunk: Int32) {
-        let freed = Recording.size(url(id, chunk))
+        let freed = Recording.size(url(id, chunk)) + Recording.size(audURL(id, chunk))
         try? FileManager.default.removeItem(at: url(id, chunk))
         try? FileManager.default.removeItem(at: idxURL(id, chunk))
+        try? FileManager.default.removeItem(at: audURL(id, chunk))
         t.chunks.removeAll { $0 == chunk }
         t.cache.removeAll { $0.0 == chunk }
         tl.lock(); total -= freed; tl.unlock()
@@ -484,9 +578,9 @@ public final class Recording {
         tl.lock(); let all = tracks; tl.unlock()
         for (id, t) in all {
             t.lock.lock()
-            try? t.fh?.close(); try? t.ix?.close()
-            t.fh = nil; t.ix = nil; t.chunk = -1; t.current = []; t.cache = []
-            for c in t.chunks { try? FileManager.default.removeItem(at: url(id, c)); try? FileManager.default.removeItem(at: idxURL(id, c)) }
+            try? t.fh?.close(); try? t.ix?.close(); try? t.ah?.close()
+            t.fh = nil; t.ix = nil; t.ah = nil; t.chunk = -1; t.current = []; t.cache = []
+            for c in t.chunks { try? FileManager.default.removeItem(at: url(id, c)); try? FileManager.default.removeItem(at: idxURL(id, c)); try? FileManager.default.removeItem(at: audURL(id, c)) }
             t.chunks = []
             t.lock.unlock()
         }

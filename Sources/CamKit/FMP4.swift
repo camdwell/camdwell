@@ -189,6 +189,46 @@ public enum FMP4 {
         return Data(ftyp + moov)
     }
 
+    // MARK: sound (AAC)
+
+    /// The header for a sound-only stream of AAC, which browsers play as it is. Time is counted in samples.
+    public static func audioInit(_ f: AudioFormat) -> Data {
+        let asc = [UInt8](f.aacConfig)
+        // the "elementary stream descriptor" that carries the AAC settings
+        let dsi: [UInt8] = [0x05, UInt8(asc.count)] + asc
+        let dcd: [UInt8] = [0x04, UInt8(13 + dsi.count), 0x40, 0x15, 0, 0, 0] + u32(0) + u32(0) + dsi
+        let esd: [UInt8] = [0x03, UInt8(3 + dcd.count + 3), 0, 1, 0] + dcd + [0x06, 0x01, 0x02]
+        let entry = box("mp4a", [0, 0, 0, 0, 0, 0], u16(1), u32(0), u32(0), u16(f.channels), u16(16), u16(0), u16(0), u32(UInt32(f.rate) << 16), full("esds", esd))
+        let stbl = box("stbl", full("stsd", u32(1), entry), full("stts", u32(0)), full("stsc", u32(0)), full("stsz", u32(0), u32(0)), full("stco", u32(0)))
+        let minf = box("minf", full("smhd", [0, 0, 0, 0]), box("dinf", full("dref", u32(1), full("url ", flags: 1))), stbl)
+        let mdia = box("mdia", full("mdhd", u32(0), u32(0), u32(UInt32(f.rate)), u32(0), [0x55, 0xc4, 0, 0]),
+                       full("hdlr", u32(0), Array("soun".utf8), u32(0), u32(0), u32(0), Array("Camdwell\0".utf8)), minf)
+        let trak = box("trak", full("tkhd", flags: 3, u32(0), u32(0), u32(1), u32(0), u32(0), u32(0), u32(0), [0, 0, 0, 0], [1, 0, 0, 0], matrix, u32(0), u32(0)), mdia)
+        let mvhd = full("mvhd", u32(0), u32(0), u32(UInt32(f.rate)), u32(0), u32(0x10000), [1, 0, 0, 0], u32(0), u32(0), matrix, [UInt8](repeating: 0, count: 24), u32(2))
+        let moov = box("moov", mvhd, trak, box("mvex", full("trex", u32(1), u32(1), u32(1024), u32(0), u32(0))))
+        let ftyp = box("ftyp", Array("isom".utf8), u32(0x200), Array("isomiso6mp41".utf8))
+        return Data(ftyp + moov)
+    }
+
+    /// A handful of AAC frames in their envelope. Each frame is 1024 samples long; `time` is in samples.
+    public static func audioFragment(sequence: UInt32, time: UInt64, frames: [Data]) -> Data {
+        var size = 0
+        for f in frames { size += f.count }
+        func moof(_ offset: UInt32) -> [UInt8] {
+            var sizes = [UInt8]()
+            for f in frames { sizes += u32(UInt32(f.count)) }
+            return box("moof", full("mfhd", u32(sequence)),
+                       box("traf", full("tfhd", flags: 0x020008, u32(1), u32(1024)), full("tfdt", version: 1, u64(time)),
+                           full("trun", flags: 0x000201, u32(UInt32(frames.count)), u32(offset), sizes)))
+        }
+        let head = moof(UInt32(moof(0).count + 8))
+        var out = Data(capacity: head.count + 8 + size)
+        out.append(contentsOf: head)
+        out.append(contentsOf: u32(UInt32(size + 8)) + Array("mdat".utf8))
+        for f in frames { out.append(f) }
+        return out
+    }
+
     /// One picture in its envelope. `time` and `duration` are in units of 1/90000 s.
     public static func fragment(sequence: UInt32, time: UInt64, duration: UInt32, nals: [Data], key: Bool) -> Data {
         var size = 0

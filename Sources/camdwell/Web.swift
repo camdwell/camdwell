@@ -29,9 +29,12 @@ select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--
 #banner{background:var(--warn);color:#000;padding:7px 14px;font-size:14px}
 .pad{display:inline-grid;grid-template-columns:repeat(3,42px);gap:4px;vertical-align:middle}.pad button,.zoom button{width:42px;height:38px;padding:0;font-size:17px}.zoom{display:inline-flex;flex-direction:column;gap:4px;vertical-align:middle;margin:0 10px}
 .field{display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap}.field>span:first-child{width:120px;color:var(--dim)}h3{margin:18px 0 4px;font-size:15px}
+#scrubwrap{flex:1;min-width:60px;position:relative;display:flex}#marks{position:absolute;left:8px;right:8px;top:-7px;height:5px;pointer-events:none}#marks i{position:absolute;top:0;height:5px;min-width:2px;border-radius:2px;background:var(--warn);opacity:.85}#marks i.k{background:var(--accent);opacity:1}
+.ev{display:flex;gap:12px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}.ev:last-child{border:0}.ev:hover{background:#ffffff0d}.ev img,.ev .noimg{width:128px;height:72px;object-fit:cover;border-radius:6px;background:#000;flex:none}.ev small{color:var(--dim);display:block}
+.tag{display:inline-block;background:var(--accent);color:#0b0c0e;border-radius:99px;padding:0 8px;font-size:12px;font-weight:600;margin-right:4px}.tag.m{background:var(--warn)}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--dim);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}@keyframes s{to{transform:rotate(360deg)}}
 </style></head><body><div id="app"></div>
-<div id="big"><div class="bar"><button onclick="closeBig()">‹ All cameras</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
+<div id="big"><div class="bar"><button onclick="closeBig()">‹ All cameras</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><button id="bigSound" style="display:none"></button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
 <dialog id="dlg"></dialog>
 <script>
 const $=s=>document.querySelector(s), app=$('#app'), dlg=$('#dlg');
@@ -66,6 +69,30 @@ function play(video,cam,onState){
   },{once:true});
   return{stop(){stop=true;ctl.abort();try{video.removeAttribute('src');video.load()}catch(e){}}}
 }
+// The wall: every camera down one connection (a browser allows only six to a site), split up again here.
+function muxPlay(tiles){
+  const past=mode.past, MS=window.ManagedMediaSource||window.MediaSource; let stop=false,ctl=new AbortController(),timer=null;
+  const url='/mux?ids='+tiles.map(t=>t.cam.id).join(',')+(past?'&t='+mode.t+'&rate='+mode.rate:''), st=tiles.map(()=>({ms:null,sb:null,q:[],bad:false})), text=p=>new TextDecoder().decode(p);
+  const end=i=>{const s=st[i];s.q=[];s.sb=null;s.ms=null;try{tiles[i].video.removeAttribute('src');tiles[i].video.load()}catch(e){}};
+  const pump=i=>{const s=st[i];if(stop||!s.sb||s.sb.updating||!s.q.length)return;try{s.sb.appendBuffer(s.q.shift())}catch(e){s.q.length=0}const v=tiles[i].video;if(v.paused)v.play().catch(()=>{})};
+  const begin=(i,mime)=>{end(i);const t=tiles[i],s=st[i],v=t.video;
+    if(!MS||!mime||!MS.isTypeSupported(mime)){s.bad=true;t.msg.textContent='This browser cannot play this camera\'s video format'+(mime?' ('+mime.replace(/.*codecs="|"/g,'')+')':'')+'. Try Safari, Chrome or Edge.';return}
+    s.bad=false;const ms=new MS();s.ms=ms;v.disableRemotePlayback=true;v.src=URL.createObjectURL(ms);if(past)v.playbackRate=mode.rate;t.msg.textContent='';
+    ms.addEventListener('sourceopen',()=>{if(s.ms!==ms)return;let sb;try{sb=ms.addSourceBuffer(mime)}catch(e){t.msg.textContent='This browser cannot play this camera.';return}
+      s.sb=sb;sb.addEventListener('updateend',()=>{try{const b=v.buffered;if(b.length){const e=b.end(b.length-1);if(!past&&e-v.currentTime>2.5)v.currentTime=e-.4;if(!sb.updating&&b.start(0)<v.currentTime-20){sb.remove(b.start(0),v.currentTime-10);return}}}catch(e){}pump(i)});pump(i)},{once:true})};
+  const retry=()=>{if(stop||past)return;tiles.forEach((t,i)=>{end(i);t.msg.textContent='Reconnecting…'});timer=setTimeout(run,3000)};
+  const run=async()=>{let r;try{r=await fetch(url,{signal:ctl.signal})}catch(e){retry();return}if(!r.ok){retry();return}
+    let buf=new Uint8Array(0);
+    try{const rd=r.body.getReader();for(;;){const{done,value}=await rd.read();if(done||stop)break;
+      if(buf.length){const n=new Uint8Array(buf.length+value.length);n.set(buf);n.set(value,buf.length);buf=n}else buf=value;
+      let o=0;while(buf.length-o>=6){const len=(buf[o+2]<<24|buf[o+3]<<16|buf[o+4]<<8|buf[o+5])>>>0;if(buf.length-o<6+len)break;const kind=buf[o],i=buf[o+1],p=buf.slice(o+6,o+6+len);o+=6+len;
+        if(kind===9||!tiles[i])continue;
+        if(kind===1)begin(i,text(p));else if(kind===0){const s=st[i];if(!s.bad&&s.ms){s.q.push(p);if(s.q.length>400)s.q.splice(0,s.q.length-50);pump(i)}}
+        else if(kind===2){end(i);tiles[i].msg.textContent=text(p)||(past?'':'Reconnecting…')}else if(kind===3)tiles[i].video._start=parseFloat(text(p))}
+      buf=buf.subarray(o)}}catch(e){}
+    retry()};
+  run(); return{stop(){stop=true;clearTimeout(timer);ctl.abort();tiles.forEach((t,i)=>end(i))}}
+}
 function attach(tile,cam){
   const v=tile.querySelector('video'),msg=tile.querySelector('.msg'); let p=null,timer=null;
   const start=()=>{p=play(v,cam,s=>{if(s==='retry'){msg.textContent='Reconnecting…';timer=setTimeout(async()=>{try{const st=await api('/api/state');const c=st.cameras.find(x=>x.id===cam.id);if(c)cam=c}catch(e){}start()},3000)}else msg.textContent=s})};
@@ -76,18 +103,20 @@ function attach(tile,cam){
 function cols(n){const w=innerWidth-16,h=innerHeight-122;let best=1,bw=0;for(let c=1;c<=Math.min(n,8);c++){const r=Math.ceil(n/c),x=Math.min(w/c,h/r*16/9);if(x>bw){bw=x;best=c}}return best}
 function wall(){
   Object.values(players).forEach(p=>p.stop()); players={};
+  if(bigCam){const c=state.cameras.find(x=>x.id===bigCam.id); if(c)openBig(c); else closeBig()}
   const n=state.cameras.length;
-  app.innerHTML='<header><b>Camdwell</b><span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><button onclick="addCameras()">+ Add cameras</button><button onclick="settings()">Settings</button><button onclick="signOut()">Sign out</button></header><div id="banner" style="display:none"></div>'+
+  app.innerHTML='<header><b>Camdwell</b><span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><button onclick="addCameras()">+ Add cameras</button><button onclick="eventsList()">Events</button><button onclick="settings()">Settings</button><button onclick="signOut()">Sign out</button></header><div id="banner" style="display:none"></div>'+
     (n?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(n)+',1fr);padding-bottom:58px"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Camdwell can look for the cameras on your network.</p><button class="primary" onclick="addCameras()">Find my cameras</button></div>');
-  const grid=$('#grid'); if(!grid)return;
+  const grid=$('#grid'); if(!grid)return; const shown=[];
   for(const cam of state.cameras){
     const t=document.createElement('div'); t.className='tile';
     t.innerHTML='<video muted autoplay playsinline></video><div class="msg">'+esc(cam.live?'':cam.status)+'</div><div class="name">'+esc(cam.name)+'</div>'+(cam.trouble?'<div class="warn" title="This camera sends a complete picture only now and then, so it is slow to appear. In the camera\'s own settings, set the I-frame interval (or GOP) of this stream to about twice its frame rate.">⚠ '+esc(cam.trouble)+'</div>':'')+'<div class="menu"><button title="Rename">✎</button> <button title="Remove from Camdwell">✕</button></div>';
     const [ren,rem]=t.querySelectorAll('.menu button');
     ren.onclick=async e=>{e.stopPropagation();const name=prompt('A name for this camera',cam.name);if(name){await api('/api/rename',{id:cam.id,name});refresh()}};
     rem.onclick=async e=>{e.stopPropagation();if(confirm('Remove '+cam.name+' from Camdwell? The camera itself is not changed.')){await api('/api/remove',{id:cam.id});refresh()}};
-    t.onclick=()=>openBig(cam); grid.append(t); if(!mode.paused)players[cam.id]=attach(t,cam);
+    t.onclick=()=>openBig(cam); grid.append(t); shown.push({cam,video:t.querySelector('video'),msg:t.querySelector('.msg')});
   }
+  if(!mode.paused&&shown.length)players.wall=muxPlay(shown);
   timeline();
 }
 // ---- the timeline: one clock for every camera
@@ -101,7 +130,7 @@ async function timeline(){
   if(!recInfo||!recInfo.on){bar.innerHTML='<span class="t">Recording is switched off, so there is nothing to look back at. Turn it on in Settings.</span>';return}
   const start=Math.min(recInfo.start,recInfo.now-60);
   bar.innerHTML='<button id="pp" title="Pause or play">'+(mode.paused?'▶':'❚❚')+'</button><button id="b10" title="Back 10 seconds">−10 s</button><span class="t">'+hm(start)+'</span>'+
-    '<input type="range" id="scrub" min="'+start+'" max="'+recInfo.now+'" step="1" value="'+(mode.past?mode.t:recInfo.now)+'">'+
+    '<span id="scrubwrap"><span id="marks"></span><input type="range" id="scrub" style="flex:1" min="'+start+'" max="'+recInfo.now+'" step="1" value="'+(mode.past?mode.t:recInfo.now)+'"></span>'+
     (mode.past?'<span class="t" id="clk"></span><select id="rate"><option value="1">1×</option><option value="4">4×</option><option value="16">16×</option></select><button id="golive" class="primary">Live</button>':'<span class="live">● LIVE</span>');
   const go=(t)=>{mode={past:true,t:Math.max(start,Math.min(t,Date.now()/1000-3)),rate:mode.rate||1,paused:false};wall()};
   $('#scrub').onchange=e=>go(parseFloat(e.target.value));
@@ -109,7 +138,32 @@ async function timeline(){
   $('#b10').onclick=()=>go(nowShown()-10);
   $('#pp').onclick=()=>{if(!mode.past){go(Date.now()/1000-10);return} if(mode.paused){mode.paused=false;wall()}else{mode.t=nowShown();mode.paused=true;Object.values(players).forEach(p=>p.stop());players={};timeline()}};
   if(mode.past){$('#rate').value=String(mode.rate);$('#rate').onchange=e=>{mode.t=nowShown();mode.rate=parseFloat(e.target.value);wall()};$('#golive').onclick=()=>{mode={past:false,t:0,rate:1,paused:false};wall()}}
+  api('/api/events?from='+start+'&to='+recInfo.now).then(r=>{const m=$('#marks');if(!m)return;const span=recInfo.now-start;if(span<=0)return;
+    m.innerHTML=r.events.map(e=>'<i class="'+(Object.keys(e.labels).length?'k':'')+'" style="left:'+(100*(e.start-start)/span).toFixed(3)+'%;width:'+Math.max(100*(e.end-e.start)/span,.15).toFixed(3)+'%"></i>').join('')}).catch(()=>{});
   clearInterval(clock); clock=setInterval(()=>{const c=$('#clk'),s=$('#scrub');if(!mode.past||!c)return;const t=nowShown();c.textContent=hms(t);if(s&&document.activeElement!==s)s.value=t;if(t>Date.now()/1000-4){mode={past:false,t:0,rate:1,paused:false};wall()}},500);
+}
+
+// ---- what the cameras saw
+function goTo(t){const start=recInfo?Math.min(recInfo.start,recInfo.now-60):0;mode={past:true,t:Math.max(start,Math.min(t,Date.now()/1000-3)),rate:1,paused:false};wall()}
+const words=e=>{const k=Object.keys(e.labels).sort((a,b)=>e.labels[b]-e.labels[a]);return k.length?k.map(l=>'<span class="tag">'+esc(l)+'</span>').join(''):'<span class="tag m">movement</span>'};
+let evFilter={camera:'',known:false};
+async function eventsList(){
+  dlg.showModal(); dlg.innerHTML='<h2>Events</h2><p><span class="spin"></span></p>';
+  let d={},r={events:[]}; try{d=await api('/api/detection');r=await api('/api/events?from='+(Date.now()/1000-86400*3)+(evFilter.camera?'&camera='+evFilter.camera:''))}catch(e){}
+  const name=id=>(state.cameras.find(c=>c.id===id)||{}).name||'A camera that was removed';
+  const list=r.events.filter(e=>!evFilter.known||Object.keys(e.labels).length).reverse().slice(0,200);
+  const day=t=>{const x=new Date(t*1000),n=new Date();return x.toDateString()===n.toDateString()?'Today':x.toLocaleDateString([], {weekday:'short',day:'numeric',month:'short'})};
+  dlg.innerHTML='<h2>Events</h2>'+
+    (!d.available?'<p>Camdwell needs FFmpeg to notice movement, and it is not installed on this machine. Install it with <b>sudo apt install ffmpeg</b> and restart Camdwell.</p>':!d.on?'<p>Noticing movement is switched off. Turn it on in Settings.</p>':
+     '<p>Movement your cameras saw in the last three days, newest first. Click one to watch it.</p>')+
+    '<div class="line"><select id="evCam"><option value="">Every camera</option>'+state.cameras.map(c=>'<option value="'+c.id+'" '+(c.id===evFilter.camera?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select>'+
+    (d.detector?'<label><input type="checkbox" id="evKnown" '+(evFilter.known?'checked':'')+'> Only when something was recognised</label>':'')+'</div>'+
+    '<div class="rows" style="max-height:56vh">'+(list.length?list.map((e,i)=>'<div class="ev" data-i="'+i+'">'+(e.picture?'<img loading="lazy" alt="" src="/event/'+e.id+'.jpg">':'<span class="noimg"></span>')+
+      '<span><b>'+esc(name(e.camera))+'</b><small>'+day(e.start)+' '+hms(e.start)+' · '+Math.max(1,Math.round(e.end-e.start))+' s</small><span>'+words(e)+'</span></span></div>').join(''):'<div class="row"><span style="color:var(--dim)">Nothing yet.</span></div>')+'</div>'+
+    '<div class="line"><span class="sp"></span><button id="close">Close</button></div>';
+  $('#evCam').onchange=e=>{evFilter.camera=e.target.value;eventsList()}; if($('#evKnown'))$('#evKnown').onchange=e=>{evFilter.known=e.target.checked;eventsList()};
+  dlg.querySelectorAll('.ev').forEach(x=>x.onclick=()=>{const e=list[x.dataset.i];dlg.close();const c=state.cameras.find(c=>c.id===e.camera);if(c)bigCam=c;goTo(e.start-3)});
+  $('#close').onclick=()=>dlg.close();
 }
 
 // ---- turning and zooming
@@ -136,7 +190,7 @@ function verdict(r){
   if(room>=need)return[line+'This disk has room for that ('+gb(r.freeBytes)+' free).',false];
   const fits=Math.max(room/r.perDay,0);return[line+'This disk only has room for about '+(fits<1?(Math.round(fits*24)==1?'1 hour':Math.round(fits*24)+' hours'):fits.toFixed(1)+' days')+'. Camdwell will keep as much as fits and delete the oldest video first.',true]}
 async function settings(note){
-  dlg.showModal(); let r; try{r=await api('/api/recording')}catch(e){r={on:false,days:3,path:''}}
+  dlg.showModal(); let r,d; try{r=await api('/api/recording')}catch(e){r={on:false,days:3,path:''}} try{d=await api('/api/detection')}catch(e){d={available:false}}
   const v=r.on?verdict(r):['',false];
   dlg.innerHTML='<h2>Settings</h2><h3>Recording</h3>'+
     '<div class="field"><span>Keep a recording</span><label><input type="checkbox" id="recOn" '+(r.on?'checked':'')+'> '+(r.on?'on':'off')+'</label></div>'+
@@ -144,17 +198,57 @@ async function settings(note){
     '<p>Type the full path of a folder on this machine, for example a disk mounted at /mnt/recordings. '+(r.on?(r.network?'This folder is on a network share. ':r.volume==='This machine'?'This folder is on this machine\'s own disk. ':'This folder is on the disk mounted at '+esc(r.volume||'')+'. '):'')+' A disk that is always connected is more dependable than a network share.</p>'+
     '<div class="field"><span>Keep for</span><select id="recDays">'+[1,2,3,7,14,30,60,90].map(d=>'<option value="'+d+'" '+(d==r.days?'selected':'')+'>'+d+(d==1?' day':' days')+'</option>').join('')+'</select></div>'+
     (r.on?'<p style="color:'+(v[1]?'var(--warn)':'var(--dim)')+'">'+esc(v[0])+'</p><div class="field"><span>Recorded so far</span><b>'+gb(r.usedBytes||0)+'</b><button id="recDel" '+(r.usedBytes?'':'disabled')+'>Delete the recording…</button></div>':'')+
+    '<h3>Movement and objects</h3>'+(!d.available?'<p>Camdwell can mark the moments when something moved, so you do not have to search the recording. It needs FFmpeg for that, and FFmpeg is not installed on this machine. Install it with <b>sudo apt install ffmpeg</b>, then restart Camdwell.</p>':
+      '<div class="field"><span>Notice movement</span><label><input type="checkbox" id="detOn" '+(d.on?'checked':'')+'> '+(d.on?'on':'off')+'</label><select id="detSens" title="How easily movement is noticed"><option value="low">Only large movement</option><option value="medium">Normal</option><option value="high">Small movement too</option></select></div>'+
+      '<p>Each camera is checked about once a second. Movement shows as marks on the timeline and in Events.'+(d.on&&d.looked?' '+d.looked.toLocaleString()+' pictures checked since Camdwell started.':'')+'</p>'+
+      '<div class="field"><span>Recognise objects</span><input type="text" id="detAddr" placeholder="http://192.168.1.50:32168" value="'+esc(d.detector||'')+'" style="flex:1"><button id="detSave">Save and test</button></div>'+
+      '<p>Optional. To tell people and cars from swaying trees, give the address of an object-detection service on your network that answers the DeepStack request (CodeProject.AI Server is one). Run it on a machine with a graphics card for speed. Camdwell sends it one small picture when movement starts.'+(d.problem?' <span style="color:var(--warn)">'+esc(d.problem)+'</span>':'')+'</p>')+
     '<h3>Password</h3><div class="field"><span>Change it</span><input type="password" id="pwOld" placeholder="Current password"><input type="password" id="pwNew" placeholder="New password (8 or more)"><button id="pwGo">Change</button></div><p>Changing the password signs out every other browser.</p>'+
     '<div class="note">'+esc(note||'')+'</div><div class="line"><span class="sp"></span><button id="close">Done</button></div>';
   const post=async(body,msg)=>{try{const x=await api('/api/recording',body);settings(x.restartNeeded?'Restart Camdwell for this to take effect (systemctl restart camdwell).':msg||'')}catch(e){settings(e.message)}};
+  const det=async(body,msg)=>{try{const x=await api('/api/detection',body);settings(body.test?(x.test==='ok'?'The detector answered.':x.test):msg||'Saved.')}catch(e){settings(e.message)}};
+  if($('#detOn')){$('#detSens').value=d.sensitivity;$('#detOn').onchange=e=>det({on:e.target.checked});$('#detSens').onchange=e=>det({sensitivity:e.target.value});
+    $('#detSave').onclick=()=>{const a=$('#detAddr').value.trim();det(a?{detector:a,test:true}:{detector:''},'Objects will not be recognised.')}}
   $('#recOn').onchange=e=>post({on:e.target.checked}); $('#recDays').onchange=e=>post({days:parseFloat(e.target.value)},'Saved.');
   $('#recUse').onclick=()=>post({folder:$('#recPath').value},'Recording to that folder from now on. What was recorded before stays where it was.');
   if($('#recDel'))$('#recDel').onclick=async()=>{if(confirm('Delete everything Camdwell has recorded? This cannot be undone. Live pictures are not affected.')){await api('/api/recording/delete',{});settings('The recording was deleted.')}};
   $('#pwGo').onclick=async()=>{try{await api('/api/password',{old:$('#pwOld').value,new:$('#pwNew').value});settings('The password was changed.')}catch(e){settings(e.message)}};
   $('#close').onclick=()=>{dlg.close();refresh()};
 }
-function openBig(cam){$('#big').style.display='flex';$('#bigName').textContent=cam.name;$('#bigInfo').textContent=[cam.maker,cam.model,cam.ip].filter(Boolean).join(' · ');bigPlayer=play($('#bigVideo'),cam,()=>{});ptzControls(cam)}
-function closeBig(){$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null;$('#bigCtl').innerHTML=''}
+let bigCam=null,sound=null,soundWanted=false;
+function openBig(cam){
+  bigPlayer&&bigPlayer.stop(); soundOff(); bigCam=cam;
+  $('#big').style.display='flex';$('#bigName').textContent=cam.name;$('#bigInfo').textContent=[cam.maker,cam.model,cam.ip].filter(Boolean).join(' · ');
+  bigPlayer=mode.paused?null:play($('#bigVideo'),cam,()=>{});ptzControls(cam);
+  const b=$('#bigSound'); b.style.display=cam.audio?'':'none';
+  const label=()=>{b.textContent=soundWanted?'🔊 Sound on':'🔈 Sound off';b.title=mode.past&&mode.rate!=1?'Sound plays at normal speed only':''};
+  b.onclick=()=>{soundWanted=!soundWanted;label();soundWanted?soundOn(cam):soundOff()}; label();
+  if(soundWanted&&cam.audio)soundOn(cam);
+}
+function closeBig(){$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null;bigCam=null;soundOff();$('#bigCtl').innerHTML=''}
+// ---- sound: G.711 arrives as plain samples and is played through Web Audio; AAC goes to the browser's own player
+function soundOff(){if(sound){sound.stop();sound=null}}
+function soundOn(cam){
+  soundOff(); if(mode.paused||(mode.past&&mode.rate!=1))return;
+  const q=mode.past?'?t='+nowShown():'', ctl=new AbortController(); let stop=false, ctx=null, el=null;
+  sound={stop(){stop=true;ctl.abort();try{ctx&&ctx.close()}catch(e){}if(el){try{el.pause();el.removeAttribute('src');el.load()}catch(e){}}}};
+  if(cam.audio==='aac'){
+    const MS=window.ManagedMediaSource||window.MediaSource, mime='audio/mp4; codecs="mp4a.40.2"'; if(!MS||!MS.isTypeSupported(mime))return;
+    el=new Audio(); el.disableRemotePlayback=true; const ms=new MS(); el.src=URL.createObjectURL(ms);
+    ms.addEventListener('sourceopen',async()=>{let r;try{r=await fetch('/audio/'+cam.id+'.m4a'+q,{signal:ctl.signal})}catch(e){return} if(!r.ok)return;
+      const sb=ms.addSourceBuffer(mime),qq=[];const pump=()=>{if(stop||sb.updating||!qq.length)return;try{sb.appendBuffer(qq.shift())}catch(e){qq.length=0}};
+      sb.addEventListener('updateend',()=>{try{const b=el.buffered;if(b.length){const end=b.end(b.length-1);if(end-el.currentTime>1.5)el.currentTime=end-.3;if(!sb.updating&&b.start(0)<el.currentTime-20){sb.remove(b.start(0),el.currentTime-10);return}}}catch(e){}pump()});
+      try{const rd=r.body.getReader();for(;;){const{done,value}=await rd.read();if(done||stop)break;qq.push(value);pump();if(el.paused)el.play().catch(()=>{})}}catch(e){}},{once:true});
+    return}
+  (async()=>{let r;try{r=await fetch('/audio/'+cam.id+'.pcm'+q,{signal:ctl.signal})}catch(e){return} if(!r.ok)return;
+    const rate=parseInt(r.headers.get('X-Rate'))||8000, up=Math.max(1,Math.ceil(24000/rate));     // some browsers refuse very low sample rates, so samples are spread out
+    ctx=new (window.AudioContext||window.webkitAudioContext)(); let next=0,left=new Uint8Array(0),last=0;
+    try{const rd=r.body.getReader();for(;;){const{done,value}=await rd.read();if(done||stop)break;
+      const buf=new Uint8Array(left.length+value.length);buf.set(left);buf.set(value,left.length);const n=buf.length>>1;left=buf.slice(n*2);if(!n)continue;
+      const ab=ctx.createBuffer(1,n*up,rate*up),ch=ab.getChannelData(0),dv=new DataView(buf.buffer,0,n*2);
+      for(let i=0;i<n;i++){const v=dv.getInt16(i*2,true)/32768;for(let k=0;k<up;k++)ch[i*up+k]=last+(v-last)*(k+1)/up;last=v}
+      const src=ctx.createBufferSource();src.buffer=ab;src.connect(ctx.destination);const now=ctx.currentTime;if(next<now+.03||next>now+1.2)next=now+.12;src.start(next);next+=n/rate}}catch(e){}})();
+}
 addEventListener('keydown',e=>{if(e.key==='Escape')closeBig()}); addEventListener('resize',()=>{const g=$('#grid');if(g)g.style.gridTemplateColumns='repeat('+cols(state.cameras.length)+',1fr)'});
 
 function passwordScreen(first){
