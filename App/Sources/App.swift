@@ -114,10 +114,10 @@ struct WallView: View {
                     EnlargedView(cam: lib.cameras.first { $0.id == cam.id } ?? cam) { enlarged = nil }
                 } else {
                     GeometryReader { g in
-                        let cols = WallView.columns(lib.cameras.count, g.size)
+                        let cols = WallView.columns(lib.visible.count, g.size)
                         ScrollView {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: cols), spacing: 8) {
-                                ForEach(lib.cameras) { cam in
+                                ForEach(lib.visible) { cam in
                                     TileView(cam: cam, player: lib.player(cam), large: false)
                                         .aspectRatio(16 / 9, contentMode: .fit)
                                         .onTapGesture { enlarged = cam }
@@ -141,13 +141,27 @@ struct WallView: View {
                         }
                     }
                 }
-                if UserDefaults.standard.bool(forKey: "record") {
+                // the recording strip belongs only to walls that are actually recorded here, not to view-only walls from a recorder
+                if UserDefaults.standard.bool(forKey: "record"), lib.visible.contains(where: { lib.alwaysOn($0) }) {
                     RecordingNotice()
                     TimelineBar().padding(.horizontal, 10).padding(.bottom, 10)
                 }
             }
         }
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                if lib.walls.count > 1 {
+                    Menu {
+                        ForEach(lib.walls, id: \.self) { w in
+                            Button { enlarged = nil; lib.show(wall: w) } label: {
+                                Label(w, systemImage: w == lib.wall ? "checkmark" : "")
+                            }
+                        }
+                    } label: {
+                        Label(lib.wall, systemImage: "rectangle.grid.2x2").labelStyle(.titleAndIcon)
+                    }.help("Choose which wall to show")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button { showEvents = true } label: { Label("Events", systemImage: "figure.walk.motion").labelStyle(.titleAndIcon) }
                     .keyboardShortcut("e", modifiers: .command).help("What your cameras saw (⌘E)")
@@ -179,8 +193,8 @@ struct WallView: View {
     }
 
     var title: String {
-        let n = lib.cameras.count
-        let base = n == 1 ? "1 camera" : "\(n) cameras"
+        let n = lib.visible.count
+        let base = (lib.walls.count > 1 ? lib.wall + " · " : "") + (n == 1 ? "1 camera" : "\(n) cameras")
         return lib.offline == 0 ? base : base + " · \(lib.offline) not connected"
     }
 

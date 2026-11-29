@@ -19,6 +19,13 @@ struct SavedCamera: Codable, Identifiable, Equatable {
     var onvif: String?
     var ptzService: String?
     var ptzProfile: String?
+    /// The wall this camera belongs to. nil or empty = the main "Home" wall.
+    var group: String?
+    /// A view-only camera (already recorded elsewhere, e.g. on an NVR): it streams only while its wall is shown and is never recorded here.
+    var liveOnly: Bool?
+    /// Stream addresses for a camera that needs no login (for example one reached through a local relay); when set, the Keychain is not used.
+    var mainURL: String?
+    var subURL: String?
 }
 
 /// What is kept in the Keychain for one device: its login and its stream addresses (some cameras write the login into those).
@@ -60,6 +67,34 @@ final class Library: ObservableObject {
     @Published var cameras: [SavedCamera] = []
     /// How many cameras have no picture right now.
     @Published var offline = 0
+    /// The wall now on screen. "Home" is the main wall of the user's own, recorded cameras.
+    @Published var wall = UserDefaults.standard.string(forKey: "wall") ?? "Home"
+
+    /// The wall a camera belongs to ("Home" when it has none).
+    func group(of c: SavedCamera) -> String {
+        let g = (c.group ?? "").trimmingCharacters(in: .whitespaces)
+        return g.isEmpty ? "Home" : g
+    }
+    /// A camera that streams all the time and is recorded here (not a view-only wall from a recorder).
+    func alwaysOn(_ c: SavedCamera) -> Bool { !(c.liveOnly ?? false) }
+    /// Every wall, Home first, then the others in the order they first appear.
+    var walls: [String] {
+        var out = ["Home"]
+        for c in cameras { let g = group(of: c); if !out.contains(g) { out.append(g) } }
+        return out
+    }
+    /// The cameras shown on the wall now selected.
+    var visible: [SavedCamera] { cameras.filter { group(of: $0) == wall } }
+    /// Cameras whose players should be running: the always-on ones plus whatever wall is on screen.
+    private var activeIDs: Set<UUID> { Set(cameras.filter { alwaysOn($0) || group(of: $0) == wall }.map { $0.id }) }
+
+    /// Switch the wall on screen: start that wall's view-only cameras and stop the ones left behind (the always-on cameras keep running and recording).
+    func show(wall name: String) {
+        guard name != wall else { return }
+        wall = name
+        UserDefaults.standard.set(name, forKey: "wall")
+        startStreams()
+    }
     private var secrets = [String: DeviceSecret]()
     private var watch: Timer?
     private var lastSearch = 0.0
@@ -79,7 +114,7 @@ final class Library: ObservableObject {
     func player(_ cam: SavedCamera) -> LivePlayer {
         if let p = Players.wall[cam.id] { return p }
         let p = LivePlayer()
-        if UserDefaults.standard.bool(forKey: "record") { p.recordAs = cam.id.uuidString }
+        if UserDefaults.standard.bool(forKey: "record"), alwaysOn(cam) { p.recordAs = cam.id.uuidString }
         Players.wall[cam.id] = p
         if let (url, c) = stream(cam, main: false) { p.play(url, c) }
         else { p.status = "This camera's login is missing from the Keychain. Remove it and add it again." }
@@ -87,15 +122,17 @@ final class Library: ObservableObject {
     }
 
     private func startStreams() {
-        let ids = Set(cameras.map { $0.id })
-        for (id, p) in Players.wall where !ids.contains(id) { p.stop(); Players.wall[id] = nil }
-        for c in cameras { _ = player(c) }
+        let active = activeIDs
+        for (id, p) in Players.wall where !active.contains(id) { p.stop(); Players.wall[id] = nil }
+        for c in cameras where active.contains(c.id) { _ = player(c) }
     }
 
     private func check() {
         let now = Date().timeIntervalSince1970
         // a camera counts as not connected only after ten seconds without a picture, so starting up is not reported as a fault
+        let active = activeIDs
         let down = cameras.filter { c in
+            guard active.contains(c.id) else { return false }
             guard let p = Players.wall[c.id] else { return true }
             return !p.live && (p.downSince.map { now - $0 > 10 } ?? false)
         }
@@ -182,6 +219,9 @@ final class Library: ObservableObject {
 
     /// Where to play a camera from. `main` is the full picture, otherwise the light one for the wall.
     func stream(_ cam: SavedCamera, main: Bool) -> (URL, Credentials)? {
+        if let direct = main ? cam.mainURL : cam.subURL, let u = URL(string: direct) {
+            return (u, Credentials(user: "", password: "", allowPlain: true))
+        }
         guard let s = secret(cam.ip), cam.picture < s.streams.count, let u = URL(string: s.streams[cam.picture][main ? 0 : 1]) else { return nil }
         return (u, Credentials(user: s.user, password: s.password, allowPlain: s.allowPlain ?? false))
     }
