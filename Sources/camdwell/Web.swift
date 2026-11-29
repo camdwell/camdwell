@@ -42,7 +42,7 @@ select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--
 const $=s=>document.querySelector(s), app=$('#app'), dlg=$('#dlg');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 async function api(path,body){const r=await fetch(path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});let j={};try{j=await r.json()}catch(e){}if(!r.ok)throw new Error(j.error||('The server answered '+r.status));return j}
-let state={cameras:[]},players={},bigPlayer=null,devices=[];
+let state={cameras:[]},players={},bigPlayer=null,devices=[],curWall=localStorage.getItem('wall')||'Home';
 
 // ---- playing a camera: the server sends the camera's own video in pieces a browser can play
 let mode={past:false,t:0,rate:1,paused:false};   // what every tile is showing: now, or the recording from a moment on
@@ -106,14 +106,18 @@ function cols(n){const w=innerWidth-16,h=innerHeight-122;let best=1,bw=0;for(let
 function wall(){
   Object.values(players).forEach(p=>p.stop()); players={};
   if(bigCam){const c=state.cameras.find(x=>x.id===bigCam.id); if(c)openBig(c); else closeBig()}
-  const n=state.cameras.length;
-  app.innerHTML='<header><b>Camdwell</b><span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><button onclick="addCameras()">+ Add cameras</button><button onclick="eventsList()">Events</button><button onclick="settings()">Settings</button><button onclick="signOut()">Sign out</button></header><div id="banner" style="display:none"></div>'+
-    (n?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(n)+',1fr);padding-bottom:58px"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Camdwell can look for the cameras on your network.</p><button class="primary" onclick="addCameras()">Find my cameras</button></div>');
+  const wallOf=c=>c.group||'Home', walls=['Home']; state.cameras.forEach(c=>{if(!walls.includes(wallOf(c)))walls.push(wallOf(c))});
+  if(!walls.includes(curWall))curWall='Home';
+  const cams=state.cameras.filter(c=>wallOf(c)===curWall), n=cams.length, total=state.cameras.length;
+  app.innerHTML='<header><b>Camdwell</b>'+(walls.length>1?'<select id="wallSel" title="Choose which wall to show">'+walls.map(w=>'<option '+(w===curWall?'selected':'')+'>'+esc(w)+'</option>').join('')+'</select>':'')+'<span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><button onclick="addCameras()">+ Add cameras</button><button onclick="eventsList()">Events</button><button onclick="settings()">Settings</button><button onclick="signOut()">Sign out</button></header><div id="banner" style="display:none"></div>'+
+    (total?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(Math.max(n,1))+',1fr);padding-bottom:58px"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Camdwell can look for the cameras on your network.</p><button class="primary" onclick="addCameras()">Find my cameras</button></div>');
+  const sel=$('#wallSel'); if(sel)sel.onchange=()=>{curWall=sel.value;localStorage.setItem('wall',curWall);wall()};
   const grid=$('#grid'); if(!grid)return; const shown=[];
-  for(const cam of state.cameras){
+  for(const cam of cams){
     const t=document.createElement('div'); t.className='tile';
-    t.innerHTML='<video muted autoplay playsinline></video><div class="msg">'+esc(cam.live?'':cam.status)+'</div><div class="name">'+esc(cam.name)+'</div>'+(cam.trouble?'<div class="warn" title="This camera sends a complete picture only now and then, so it is slow to appear. In the camera\'s own settings, set the I-frame interval (or GOP) of this stream to about twice its frame rate.">⚠ '+esc(cam.trouble)+'</div>':'')+'<div class="menu"><button title="Movement detection for this camera">'+(cam.detect==='off'?'◌':'◉')+'</button> <button title="Rename">✎</button> <button title="Remove from Camdwell">✕</button></div>';
-    const [mov,ren,rem]=t.querySelectorAll('.menu button');
+    t.innerHTML='<video muted autoplay playsinline></video><div class="msg">'+esc(cam.live?'':cam.status)+'</div><div class="name">'+esc(cam.name)+'</div>'+(cam.trouble?'<div class="warn" title="This camera sends a complete picture only now and then, so it is slow to appear. In the camera\'s own settings, set the I-frame interval (or GOP) of this stream to about twice its frame rate.">⚠ '+esc(cam.trouble)+'</div>':'')+'<div class="menu"><button title="Movement detection for this camera">'+(cam.detect==='off'?'◌':'◉')+'</button> <button title="Rename">✎</button> <button title="Move to another wall">▦</button> <button title="Remove from Camdwell">✕</button></div>';
+    const [mov,ren,mv,rem]=t.querySelectorAll('.menu button');
+    mv.onclick=async e=>{e.stopPropagation();const w=prompt('Which wall should this camera be on? Type a new name to make a new wall. Home is the main wall.',wallOf(cam));if(w!==null){await api('/api/camera-wall',{id:cam.id,wall:w});refresh()}};
     mov.onclick=e=>{e.stopPropagation();cameraMovement(cam)};
     ren.onclick=async e=>{e.stopPropagation();const name=prompt('A name for this camera',cam.name);if(name){await api('/api/rename',{id:cam.id,name});refresh()}};
     rem.onclick=async e=>{e.stopPropagation();if(confirm('Remove '+cam.name+' from Camdwell? The camera itself is not changed.')){await api('/api/remove',{id:cam.id});refresh()}};

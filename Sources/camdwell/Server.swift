@@ -25,6 +25,10 @@ struct Camera: Codable {
     var ptzProfile: String?
     /// Movement detection for this camera alone: "off", "low", "medium" or "high"; nil follows the main setting.
     var detect: String?
+    /// The wall this camera is shown on; nil or empty = the main "Home" wall.
+    var group: String?
+    /// A view-only camera (recorded elsewhere, e.g. on an NVR): connected only while someone is watching it, never recorded or analysed here.
+    var liveOnly: Bool?
 }
 
 struct Settings: Codable {
@@ -123,6 +127,12 @@ final class Feed {
         return Info(live: live, status: live ? "Live" : status, mime: track?.mime, width: track?.width ?? 0, height: track?.height ?? 0, frames: frames, trouble: trouble,
                     audio: live ? audio : nil)
     }
+
+    private var wantedAt = Date().timeIntervalSince1970
+    /// Someone asked for this camera just now.
+    func touch() { lock.lock(); wantedAt = Date().timeIntervalSince1970; lock.unlock() }
+    /// Nobody is watching or listening, and nobody has asked for a while.
+    var idle: Bool { lock.lock(); defer { lock.unlock() }; return viewers.isEmpty && listeners.isEmpty && Date().timeIntervalSince1970 - wantedAt > 45 }
 
     func start() { q.async { self.connect() } }
     func stop() { q.async { self.stopped = true; self.gen += 1; self.client?.stop(); self.client = nil }; watcher?.stop() }
@@ -243,6 +253,7 @@ final class Server {
     private var ptz = [String: OnvifClient]()
     let events: EventLog
     private var tidy: DispatchSourceTimer?
+    private var idleTimer: DispatchSourceTimer?
 
     var detection: DetectionSettings {
         let s = store.current()
@@ -252,6 +263,7 @@ final class Server {
 
     private func newFeed(_ c: Camera) -> Feed {
         let id = c.id
+        if c.liveOnly ?? false { return Feed(c, rec: nil, watcher: nil) }
         return Feed(c, rec: rec, watcher: Watcher(camera: c.id, events: events) { [weak self] in
             guard let self else { return DetectionSettings(on: false, sensitivity: .medium, detector: "", minConfidence: 0.45) }
             var d = self.detection
@@ -277,7 +289,19 @@ final class Server {
             rec = r
             log(r.available ? "Recording to \(folder.path), keeping \(Int(s.recDays ?? 3)) days" : "Recording paused: " + r.notice)
         } else { log("Recording is switched off") }
-        for c in store.all() { feeds[c.id] = newFeed(c); feeds[c.id]?.start() }
+        for c in store.all() where !(c.liveOnly ?? false) { feeds[c.id] = newFeed(c); feeds[c.id]?.start() }
+        // view-only cameras are connected when someone looks at them, and let go a little after the last viewer leaves
+        let it = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        it.schedule(deadline: .now() + 20, repeating: 20)
+        it.setEventHandler { [weak self] in
+            guard let self else { return }
+            let only = Set(self.store.all().filter { $0.liveOnly ?? false }.map { $0.id })
+            self.lock.lock()
+            for (id, f) in self.feeds where only.contains(id) && f.idle { f.stop(); self.feeds[id] = nil }
+            self.lock.unlock()
+        }
+        it.resume()
+        idleTimer = it
         log(FFmpeg.path == nil ? "Movement detection is off: FFmpeg is not installed (apt install ffmpeg)" : "Movement detection uses \(FFmpeg.path!)")
         // events point into the recording: when the recording they point into has gone, so do they
         let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
@@ -294,12 +318,21 @@ final class Server {
 
     private func feed(_ id: String) -> Feed? { lock.lock(); defer { lock.unlock() }; return feeds[id] }
 
+    /// The feed for a camera someone wants to see now: a view-only camera is connected at this moment if it is not already.
+    private func demand(_ id: String) -> Feed? {
+        lock.lock(); defer { lock.unlock() }
+        if let f = feeds[id] { f.touch(); return f }
+        guard let c = store.all().first(where: { $0.id == id }), c.liveOnly ?? false else { return nil }
+        let f = newFeed(c); feeds[id] = f; f.start()
+        return f
+    }
+
     private func sync() {
         let cams = store.all()
         lock.lock()
         let ids = Set(cams.map { $0.id })
         for (id, f) in feeds where !ids.contains(id) { f.stop(); feeds[id] = nil }
-        for c in cams where feeds[c.id] == nil { let f = newFeed(c); feeds[c.id] = f; f.start() }
+        for c in cams where feeds[c.id] == nil && !(c.liveOnly ?? false) { let f = newFeed(c); feeds[c.id] = f; f.start() }
         lock.unlock()
     }
 
@@ -338,7 +371,7 @@ final class Server {
 
     private func cameraJSON(_ c: Camera) -> [String: Any] {
         let i = feed(c.id)?.info
-        return ["id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
+        return ["group": c.group ?? "", "liveOnly": c.liveOnly ?? false, "id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
                 "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": c.ptzProfile != nil && c.ptzService != nil,
                 "trouble": i?.trouble ?? "", "detect": c.detect ?? "", "audio": i?.audio.map { $0.kind == .aac ? "aac" : "pcm" } ?? "", "audioRate": i?.audio?.rate ?? 0]
     }
@@ -350,7 +383,7 @@ final class Server {
         case ("GET", "/"): send(r, type: "text/html; charset=utf-8", Data(Web.page.utf8)); return
         case ("GET", "/api/state"):
             let ok = !needsSetup && signedIn(r)
-            json(r, ["needsSetup": needsSetup, "signedIn": ok, "cameras": ok ? store.all().map(cameraJSON) : [], "version": "0.2.5"]); return
+            json(r, ["needsSetup": needsSetup, "signedIn": ok, "cameras": ok ? store.all().map(cameraJSON) : [], "version": "0.3.0"]); return
         case ("POST", "/api/setup"):
             // the very first visitor chooses the password; after that this door is shut
             guard needsSetup else { fail(r, "409 Conflict", "A password has already been chosen."); return }
@@ -411,6 +444,18 @@ final class Server {
             let b = body(r)
             guard let id = b["id"] as? String, let level = b["level"] as? String, ["", "off", "low", "medium", "high"].contains(level) else { fail(r, "400 Bad Request", "That is not a setting."); return }
             store.update { cs in if let i = cs.firstIndex(where: { $0.id == id }) { cs[i].detect = level.isEmpty ? nil : level } }
+            json(r, ["ok": true])
+        case ("POST", "/api/camera-wall"):
+            let b = body(r)
+            guard let id = b["id"] as? String else { fail(r, "400 Bad Request", "Which camera?"); return }
+            let wall = ((b["wall"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
+            guard wall.count <= 40 else { fail(r, "400 Bad Request", "That name is too long."); return }
+            let only = b["liveOnly"] as? Bool
+            store.update { cs in if let i = cs.firstIndex(where: { $0.id == id }) {
+                cs[i].group = wall.isEmpty || wall == "Home" ? nil : wall
+                if let only { cs[i].liveOnly = only ? true : nil }
+            } }
+            if only != nil { lock.lock(); feeds[id]?.stop(); feeds[id] = nil; lock.unlock(); sync() }       // recorded <-> view-only: start afresh
             json(r, ["ok": true])
         case ("POST", "/api/remove"):
             let id = body(r)["id"] as? String ?? ""
@@ -570,7 +615,7 @@ final class Server {
             if !sentHead { fail(r, "404 Not Found", "No sound was recorded then.") }
             return
         }
-        guard let f = feed(id) else { fail(r, "404 Not Found", "That camera is not here."); return }
+        guard let f = demand(id) else { fail(r, "404 Not Found", "That camera is not here."); return }
         let cond = NSCondition()
         var queue = [Data](), queued = 0, over = false
         guard let l = f.listen({ d in
@@ -664,7 +709,7 @@ final class Server {
     private func liveTo(_ id: String, _ emit: (UInt8, Data) -> Bool) {
         var said = ""
         while true {
-            guard let f = feed(id) else { _ = emit(2, Data("This camera was removed.".utf8)); return }
+            guard let f = demand(id) else { _ = emit(2, Data("This camera was removed.".utf8)); return }
             let cond = NSCondition()
             var queue = [Data](), queued = 0, over = false
             guard let s = f.watch({ d in
@@ -774,7 +819,7 @@ final class Server {
 
     /// Streams one camera to a browser for as long as the browser stays. The connection's own thread does the writing.
     private func live(_ r: Request, _ id: String) {
-        guard let f = feed(id) else { fail(r, "404 Not Found", "That camera is not here."); return }
+        guard let f = demand(id) else { fail(r, "404 Not Found", "That camera is not here."); return }
         let cond = NSCondition()
         var queue = [Data](), queued = 0, over = false
         var started: (first: [Data], id: Int)?
