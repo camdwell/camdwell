@@ -14,7 +14,7 @@ ssh pve "pct exec $CT -- bash -c '
   set -e
   . /root/.local/share/swiftly/env.sh
   rm -rf /root/camdwell-build && mkdir -p /root/camdwell-build && cd /root/camdwell-build && tar xf /root/camdwell-src.tar
-  swift build -c release --static-swift-stdlib --product camdwell 2>&1 | tail -1
+  swift build -j 2 -c release --static-swift-stdlib --product camdwell 2>&1 | tail -1
   rm -rf /root/$NAME && mkdir /root/$NAME
   cp .build/release/camdwell packaging/camdwell.service packaging/install.sh /root/$NAME/
   strip /root/$NAME/camdwell
