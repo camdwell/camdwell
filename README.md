@@ -44,8 +44,13 @@ and choose the folder under Settings in the web page.
 
 ### Proxmox
 
-A container script in the style of the Proxmox VE community scripts is in `proxmox/`. It is not yet listed
-on the community-scripts site.
+Run this in the Proxmox VE host's shell. It creates a small Debian 13 container (2 cores, 1 GB memory, 8 GB
+disk) with Camdwell running in it, and prints the address to open:
+
+    bash -c "$(curl -fsSL https://raw.githubusercontent.com/camdwell/camdwell/main/proxmox/ct/camdwell.sh)"
+
+The script uses the Proxmox VE community-scripts build engine but lives in this repository; Camdwell is not
+listed on the community-scripts site.
 
 ### Mac
 
