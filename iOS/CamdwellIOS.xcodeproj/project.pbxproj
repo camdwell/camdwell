@@ -17,10 +17,12 @@
 		9437CFF2F00F974D9A057F4E /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 301251F728BBE6A2BCFE7561 /* Store.swift */; };
 		9591AACE412EFF2516D44A5E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 446D7024B983A883065E1C1C /* Assets.xcassets */; };
 		B7EC94675F986817BD64DA43 /* PTZ.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB5E046C1A5691B5086DC45D /* PTZ.swift */; };
+		BD9B58A4FDB563CB1E680A1B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 0D74BD87603FA9EFAD307944 /* PrivacyInfo.xcprivacy */; };
 		E91B655E62CC1187E36F0355 /* CamKit in Frameworks */ = {isa = PBXBuildFile; productRef = C2FCAEF30FF43FD5DE714DEE /* CamKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0D74BD87603FA9EFAD307944 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		1F20D7C1B4F296B93C2ECD1A /* Sound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Sound.swift; path = ../App/Sources/Sound.swift; sourceTree = "<group>"; };
 		301251F728BBE6A2BCFE7561 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Store.swift; path = ../App/Sources/Store.swift; sourceTree = "<group>"; };
 		446D7024B983A883065E1C1C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -71,6 +73,7 @@
 			isa = PBXGroup;
 			children = (
 				446D7024B983A883065E1C1C /* Assets.xcassets */,
+				0D74BD87603FA9EFAD307944 /* PrivacyInfo.xcprivacy */,
 				A649BFA326103EC81E559DBC /* Packages */,
 				E7627B088DA6D99892A0DFED /* Shared */,
 				A049D5D004CE2E4C188523FE /* Sources */,
@@ -163,6 +166,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				9591AACE412EFF2516D44A5E /* Assets.xcassets in Resources */,
+				BD9B58A4FDB563CB1E680A1B /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

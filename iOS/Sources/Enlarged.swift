@@ -67,7 +67,7 @@ struct EnlargedScreen: View {
             Button { dismiss() } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)).frame(width: 44, height: 44).background(.white.opacity(0.12), in: .circle) }
                 .accessibilityLabel("Back to all cameras")
             VStack(alignment: .leading, spacing: 2) {
-                Text(cam.name).font(.headline).lineLimit(1)
+                Text(cam.name).font(.headline).lineLimit(2).minimumScaleFactor(0.75)
                 let a = EnlargedScreen.about(cam)
                 if !a.isEmpty { Text(a).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }
@@ -113,33 +113,40 @@ struct EnlargedScreen: View {
     }
 
     private var lookBack: some View {
-        VStack(spacing: 10) {
+        // buttons flow onto as many rows as the text size needs, and are never squeezed until their words break
+        let flow = [GridItem(.adaptive(minimum: 84), spacing: 8)]
+        return VStack(spacing: 10) {
             if recorded {
-                HStack(spacing: 10) {
-                    Button { playLive() } label: { Label("Live", systemImage: "dot.radiowaves.left.and.right") }.buttonStyle(.borderedProminent)
-                    Text("From " + lookWhen.formatted(date: .abbreviated, time: .shortened)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer(minLength: 0)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { liveButton; playingFrom; Spacer(minLength: 0) }
+                    VStack(alignment: .leading, spacing: 6) { liveButton; playingFrom }.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                HStack(spacing: 8) {
+                LazyVGrid(columns: flow, spacing: 8) {
                     ForEach([("−10 min", -600.0), ("−1 min", -60.0), ("+1 min", 60.0), ("+10 min", 600.0)], id: \.0) { label, dt in
-                        Button(label) { skip(dt) }.buttonStyle(.bordered).font(.footnote)
+                        Button { skip(dt) } label: { Text(label).lineLimit(1).fixedSize().frame(maxWidth: .infinity) }.buttonStyle(.bordered).font(.footnote)
+                            .accessibilityLabel(dt < 0 ? "Back \(Int(-dt / 60)) minutes" : "Forward \(Int(dt / 60)) minutes")
                     }
                 }
             } else {
-                HStack(spacing: 8) {
-                    Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
-                    DatePicker("Time to look back to", selection: $lookWhen, in: ...Date()).labelsHidden()
-                    Button("Play") { playRecorded() }.buttonStyle(.borderedProminent)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary).accessibilityHidden(true); picker; playButton }
+                    VStack(spacing: 8) { picker; playButton }
                 }
-                HStack(spacing: 8) {
+                LazyVGrid(columns: flow, spacing: 8) {
                     ForEach([("1 min ago", -60.0), ("15 min", -900.0), ("1 hour", -3600.0), ("1 day", -86400.0)], id: \.0) { label, dt in
-                        Button(label) { lookWhen = Date().addingTimeInterval(dt); playRecorded() }.buttonStyle(.bordered).font(.footnote)
+                        Button { lookWhen = Date().addingTimeInterval(dt); playRecorded() } label: { Text(label).lineLimit(1).fixedSize().frame(maxWidth: .infinity) }
+                            .buttonStyle(.bordered).font(.footnote).accessibilityLabel("Look back " + label.replacingOccurrences(of: " ago", with: ""))
                     }
                 }
             }
         }
         .padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 14))
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
+    private var liveButton: some View { Button { playLive() } label: { Label("Live", systemImage: "dot.radiowaves.left.and.right") }.buttonStyle(.borderedProminent) }
+    private var playingFrom: some View { Text("From " + lookWhen.formatted(date: .abbreviated, time: .shortened)).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+    private var picker: some View { DatePicker("Time to look back to", selection: $lookWhen, in: ...Date()).labelsHidden() }
+    private var playButton: some View { Button("Play") { playRecorded() }.buttonStyle(.borderedProminent) }
 
     /// The small print under the name: what the camera is and where it is reached.
     static func about(_ cam: SavedCamera) -> String {

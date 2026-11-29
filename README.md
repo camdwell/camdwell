@@ -72,6 +72,14 @@ listed on the community-scripts site.
 Download the disk image from the releases page, open it and drag Camdwell to Applications. The first time
 it runs, macOS asks to let it find devices on your local network: choose Allow.
 
+### iPhone and iPad (in development)
+
+The `iOS` folder holds a native app on the same camera code: find cameras and sign in, walls, a large view with sound,
+pinch zoom, turn-and-zoom and recorder look-back, and bringing in the camera list from the Mac app (File > Export Camera
+List). It is not in the App Store or TestFlight yet. To try it, open `iOS/CamdwellIOS.xcodeproj` in Xcode (after
+`xcodegen generate` in that folder) and run it on your own device or in the Simulator. So far it has been tested in the
+Simulator only.
+
 ## Building from source
 
     swift build -c release            # the server (camdwell) and the test tool (camdwell-scan)

@@ -13,6 +13,8 @@ targets:
     sources:
       - Sources
       - Assets.xcassets
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
       # shared with the Mac app
       - path: ../App/Sources/Store.swift
         group: Shared

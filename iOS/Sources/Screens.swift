@@ -143,6 +143,7 @@ struct SettingsScreen: View {
     @State private var note = ""
     @State private var confirmRemove = false
     @State private var openRecorder: String?
+    @AppStorage("keepAwake") private var keepAwake = true
 
     var body: some View {
         NavigationStack {
@@ -151,7 +152,10 @@ struct SettingsScreen: View {
                     Section {
                         ForEach(lib.recorders, id: \.host) { r in
                             NavigationLink(value: r.host) {
-                                HStack { Text(r.host); Spacer(); Text(r.saved ? "Login saved" : "Needs a login").foregroundStyle(r.saved ? .green : .orange).font(.callout) }
+                                ViewThatFits(in: .horizontal) {
+                                    HStack { Text(r.host).lineLimit(1).fixedSize(); Spacer(); Text(r.saved ? "Login saved" : "Needs a login").foregroundStyle(r.saved ? .green : .orange).font(.callout).lineLimit(1).fixedSize() }
+                                    VStack(alignment: .leading, spacing: 2) { Text(r.host); Text(r.saved ? "Login saved" : "Needs a login").foregroundStyle(r.saved ? .green : .orange).font(.callout) }
+                                }
                             }
                         }
                     } header: { Text("Recorders") } footer: { Text("A recorder's login lets you look back through its footage from a camera's large view. It is kept in this device's Keychain.") }
@@ -162,6 +166,9 @@ struct SettingsScreen: View {
                 } header: { Text("Camera list") } footer: {
                     Text("Choose the cameras.json file from another copy of Camdwell. Cameras that need no login come across with their names and walls. Cameras whose login is in the other device's Keychain do not: find those again here.")
                 }
+                Section {
+                    Toggle("Keep the Screen On", isOn: $keepAwake)
+                } footer: { Text("While Camdwell is in front the screen does not dim or lock by itself. Pull the wall down to connect to every camera on it again.") }
                 Section {
                     Button(role: .destructive) { confirmRemove = true } label: { Label("Remove All Cameras", systemImage: "trash") }.disabled(lib.cameras.isEmpty)
                 }

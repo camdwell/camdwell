@@ -6,6 +6,7 @@ struct CamdwellApp: App {
     @StateObject private var lib = Library()
     @StateObject private var setup = SetupModel()
     @Environment(\.scenePhase) private var phase
+    @AppStorage("keepAwake") private var keepAwake = true
 
     var body: some Scene {
         WindowGroup {
@@ -17,7 +18,10 @@ struct CamdwellApp: App {
         .onChange(of: phase) { _, now in
             // iOS cuts an app's connections while it is in the background: ask every picture on screen again on return
             if now == .active { for p in Players.wall.values { p.wake() }; Players.enlarged?()?.wake() }
+            // a camera wall is watched, not touched: the screen stays on while Camdwell is in front, unless switched off in Settings
+            UIApplication.shared.isIdleTimerDisabled = keepAwake && now == .active
         }
+        .onChange(of: keepAwake) { _, on in UIApplication.shared.isIdleTimerDisabled = on && phase == .active }
     }
 }
 
@@ -134,6 +138,7 @@ struct WallScreen: View {
             .padding(8)
             Text(summary).font(.footnote).foregroundStyle(.secondary).padding(.bottom, 14)
         }
+        .refreshable { for p in Players.wall.values { p.wake() }; try? await Task.sleep(nanoseconds: 800_000_000) }
         .alert("Rename camera", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $text)
             Button("Rename") { if let c = renaming { lib.rename(c, text) }; renaming = nil }
