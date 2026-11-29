@@ -1,14 +1,67 @@
-# Camdwell (working name)
+# Camdwell
 
-Phase 1 of a camera app anyone can install: find the cameras and video recorders on the local network.
+Camdwell finds the cameras on your network and shows them all on one screen. It records them, lets you look
+back through the day, and moves the cameras that can move. Your video stays on your own disk: there is no
+account and no cloud.
 
-    swift build -c release
-    .build/release/camdwell-scan            # table
-    .build/release/camdwell-scan --json     # for the app
+**Status: under development.** It works on the author's cameras (Hikvision, Uniview and generic ONVIF models).
+Expect rough edges and please report what does not work.
 
-How it looks: ONVIF discovery, UPnP and Bonjour announcements, then a sweep of the local /24 for the
-ports cameras keep open, then one unauthenticated question to each candidate (RTSP OPTIONS/DESCRIBE,
-ONVIF GetSystemDateAndTime, the web page's Server header and title). It never logs in and never tries
-a password.
+## What it does
 
-`CamDiscovery` is the library the app will use; `camdwell-scan` is a command-line front end for testing it.
+- **Finds cameras for you.** ONVIF discovery, UPnP, Bonjour and a sweep of the local network. You type one
+  username and password and Camdwell tries it on the cameras it found, at most twice per camera.
+- **Live wall.** Every camera on one screen, straight from the camera with no re-encoding.
+- **Recording and look-back.** Records what the camera sends, keeps the number of days you choose, and never
+  fills the disk to the last byte. A timeline lets you go back to any moment.
+- **Pan, tilt and zoom** for cameras that support it, with their saved positions.
+- **Health warnings** when a camera drops out or sends video that will not play smoothly.
+
+## Two ways to run it
+
+| | Mac app | Linux server |
+|---|---|---|
+| For | A Mac that is on when you want to watch | A small always-on machine or a Proxmox container |
+| You use it through | The app | A web page, from any device on your network |
+| Needs | macOS 14 or later, Apple silicon | Debian 13 or Ubuntu 24.04, 64-bit Intel/AMD |
+
+### Linux
+
+Download `camdwell-<version>-linux-x86_64.tar.gz` from the releases page, then:
+
+    tar xzf camdwell-*-linux-x86_64.tar.gz
+    cd camdwell-*-linux-x86_64
+    sudo sh install.sh
+
+Open `http://<that machine>:8719` in a browser and choose a password. Camdwell runs as its own service
+account (`camdwell`), keeps its files in `/var/lib/camdwell`, and starts at boot.
+
+To record to another disk, mount it, then allow the service to write there:
+
+    sudo systemctl edit camdwell      # add:  [Service]  ReadWritePaths=/mnt/your-disk
+
+and choose the folder under Settings in the web page.
+
+### Proxmox
+
+A container script in the style of the Proxmox VE community scripts is in `proxmox/`. It is not yet listed
+on the community-scripts site.
+
+### Mac
+
+Download the disk image from the releases page, open it and drag Camdwell to Applications. The first time
+it runs, macOS asks to let it find devices on your local network: choose Allow.
+
+## Building from source
+
+    swift build -c release            # the server (camdwell) and the test tool (camdwell-scan)
+    swift test
+    cd App && xcodegen generate       # the Mac app; then build the Camdwell scheme in Xcode
+
+Everything is written in Swift with no third-party code: `Sources/CamKit` is the shared engine (discovery,
+ONVIF, RTSP, recording), `Sources/camdwell` the Linux server and its web page, `App/` the Mac app.
+
+## Privacy
+
+Camdwell talks to your cameras and to nothing else. It sends no usage data. Remote viewing is off unless you
+turn it on.

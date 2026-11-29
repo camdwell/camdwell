@@ -22,5 +22,7 @@ ssh pve "pct exec $CT -- bash -c '
 '"
 mkdir -p dist
 ssh pve "pct pull $CT /root/$NAME.tar.gz /tmp/$NAME.tar.gz && cat /tmp/$NAME.tar.gz" > "dist/$NAME.tar.gz"
-(cd dist && shasum -a 256 "$NAME.tar.gz" > "$NAME.tar.gz.sha256" && cat "$NAME.tar.gz.sha256")
+# the program on its own as well: the Proxmox community script downloads this single file
+tar xzf "dist/$NAME.tar.gz" -C dist "$NAME/camdwell" && mv "dist/$NAME/camdwell" dist/camdwell_linux_amd64 && rmdir "dist/$NAME"
+(cd dist && shasum -a 256 "$NAME.tar.gz" camdwell_linux_amd64 > SHA256SUMS && cat SHA256SUMS)
 echo "made dist/$NAME.tar.gz ($(du -h dist/$NAME.tar.gz | cut -f1))"
