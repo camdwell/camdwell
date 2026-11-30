@@ -5,23 +5,43 @@ import CamKit
 struct CamdwellApp: App {
     @StateObject private var lib = Library()
     @StateObject private var setup = SetupModel()
+    @StateObject private var gate = Gate.shared
     @Environment(\.scenePhase) private var phase
     @AppStorage("keepAwake") private var keepAwake = true
+    @AppStorage("lockOnOpen") private var lockOnOpen = false
+
+    init() { CamdwellApp.sweepTemporaryFiles() }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(lib).environmentObject(setup)
+                .overlay { if lockOnOpen && gate.locked { LockScreen() } }
                 .preferredColorScheme(.dark)
                 .tint(Color(red: 0.42, green: 0.62, blue: 1.0))
         }
         .onChange(of: phase) { _, now in
+            // with the lock switched on, leaving the app locks it; coming back asks for Face ID, Touch ID or the passcode
+            if now == .background, lockOnOpen { gate.locked = true }
+            if now == .active, lockOnOpen, gate.locked { gate.unlock() }
             // iOS cuts an app's connections while it is in the background: ask every picture on screen again on return
             if now == .active { for p in Players.wall.values { p.wake() }; Players.enlarged?()?.wake() }
             // a camera wall is watched, not touched: the screen stays on while Camdwell is in front, unless switched off in Settings
             UIApplication.shared.isIdleTimerDisabled = keepAwake && now == .active
         }
         .onChange(of: keepAwake) { _, on in UIApplication.shared.isIdleTimerDisabled = on && phase == .active }
+    }
+
+    /// Snapshots and videos made for sharing are kept in the temporary folder; those more than a day old are cleared out.
+    private static func sweepTemporaryFiles() {
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default, dir = fm.temporaryDirectory
+            for u in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+                guard ["jpg", "mp4", "mov"].contains(u.pathExtension.lowercased()) else { continue }
+                let when = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
+                if Date().timeIntervalSince(when) > 86_400 { try? fm.removeItem(at: u) }
+            }
+        }
     }
 }
 
@@ -30,29 +50,40 @@ enum Panel: String, Identifiable { case find, stream, settings; var id: String {
 struct RootView: View {
     @EnvironmentObject var lib: Library
     @EnvironmentObject var setup: SetupModel
+    @Environment(\.horizontalSizeClass) private var width
+    @ObservedObject private var router = Router.shared
     @State private var panel: Panel?
     @State private var enlarged: SavedCamera?
     /// Goes up when the enlarged view closes, so tiles take their video layers back.
     @State private var tick = 0
+    @State private var renamingWall = false
+    @State private var text = ""
 
     @AppStorage("tilesAcross") private var across = 0
+    /// A phone's screen is too narrow for more than four tiles side by side to be read.
+    private var mostAcross: Int { width == .compact ? 4 : 6 }
+
     var body: some View {
         NavigationStack {
             Group {
                 if lib.cameras.isEmpty { WelcomeView(panel: $panel) }
-                else { WallScreen(enlarged: $enlarged, tick: tick) }
+                else { WallScreen(enlarged: $enlarged, tick: tick, mostAcross: mostAcross) }
             }
             .background(Color.black)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    if lib.walls.count > 1 {
+                    if lib.walls.count > 1 || (lib.wall != "Home" && !lib.cameras.isEmpty) {
                         Menu {
                             ForEach(lib.walls, id: \.self) { w in
                                 Button { lib.show(wall: w) } label: { if w == lib.wall { Label(w, systemImage: "checkmark") } else { Text(w) } }
                             }
+                            if lib.wall != "Home" {
+                                Divider()
+                                Button { text = lib.wall; renamingWall = true } label: { Label("Rename This Wall…", systemImage: "pencil") }
+                            }
                         } label: {
-                            HStack(spacing: 5) { Text(lib.wall).font(.headline); Image(systemName: "chevron.down").font(.caption.weight(.bold)) }
+                            HStack(spacing: 5) { Text(lib.wall).font(.headline).lineLimit(1); Image(systemName: "chevron.down").font(.caption.weight(.bold)) }
                                 .foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 6).background(.white.opacity(0.12), in: .capsule)
                         }
                         .accessibilityLabel("Wall: \(lib.wall). Choose another wall")
@@ -60,22 +91,22 @@ struct RootView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Picker("Tiles across", selection: $across) {
+                        Picker("Tiles Across", selection: $across) {
                             Text("Automatic").tag(0)
-                            ForEach([1, 2, 3, 4, 5, 6], id: \.self) { n in Text(n == 1 ? "1 across" : "\(n) across").tag(n) }
+                            ForEach(Array(1...mostAcross), id: \.self) { n in Text("\(n) Across").tag(n) }
                         }
                     } label: { Image(systemName: "square.grid.2x2") }
                     .accessibilityLabel("How many tiles across")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button { panel = .find } label: { Label("Find Cameras on This Network", systemImage: "dot.radiowaves.left.and.right") }
-                        Button { panel = .stream } label: { Label("Add a Stream by Address", systemImage: "link") }
+                        Button { panel = .find } label: { Label("Find Cameras on This Network", systemImage: "dot.radiowaves.left.and.right") }.keyboardShortcut("f")
+                        Button { panel = .stream } label: { Label("Add a Stream by Address", systemImage: "link") }.keyboardShortcut("n")
                     } label: { Image(systemName: "plus") }
                     .accessibilityLabel("Add cameras")
                 }
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { panel = .settings } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
+                    Button { panel = .settings } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings").keyboardShortcut(",")
                 }
             }
         }
@@ -89,18 +120,40 @@ struct RootView: View {
         .fullScreenCover(item: $enlarged, onDismiss: { tick += 1 }) { cam in
             EnlargedScreen(cam: lib.cameras.first { $0.id == cam.id } ?? cam)
         }
+        .alert("Rename this wall", isPresented: $renamingWall) {
+            TextField("Wall name", text: $text)
+            Button("Rename") { lib.renameWall(lib.wall, to: text) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Giving it the name of another wall joins the two.") }
+        // Siri and Shortcuts: "open a wall", "show a camera"
+        .onChange(of: router.wall) { _, w in
+            guard let w else { return }
+            router.wall = nil; panel = nil; enlarged = nil
+            if lib.walls.contains(w) { lib.show(wall: w) }
+        }
+        .onChange(of: router.camera) { _, id in
+            guard let id else { return }
+            router.camera = nil; panel = nil
+            guard let cam = lib.cameras.first(where: { $0.id == id }) else { return }
+            lib.show(wall: lib.group(of: cam))
+            if Plus.shared.open || !lib.beyondFree(cam, free: Plus.freeCameras) { enlarged = cam }
+        }
         .onAppear {
             Plus.shared.start()
-            // the walls are brought into step with each server once at start: new cameras, removed ones, changed names
-            for base in lib.servers {
-                DispatchQueue.global(qos: .utility).async {
-                    let (r, list) = ServerLink.shared.cameras(base)
-                    if r == .ok { DispatchQueue.main.async { lib.syncServer(base, list) } }
-                }
-            }
+            RootView.syncServers(lib)
             #if DEVTOOLS
             DevTest.start(lib: lib, setup: setup, panel: { panel = $0 }, enlarge: { enlarged = $0 })
             #endif
+        }
+    }
+
+    /// The walls are brought into step with each server: new cameras, removed ones, changed names.
+    static func syncServers(_ lib: Library) {
+        for base in lib.servers {
+            DispatchQueue.global(qos: .utility).async {
+                let (r, list) = ServerLink.shared.cameras(base)
+                if r == .ok { DispatchQueue.main.async { lib.syncServer(base, list) } }
+            }
         }
     }
 }
@@ -111,13 +164,13 @@ struct WelcomeView: View {
     var body: some View {
         VStack(spacing: 16) {
             Spacer()
-            Image(systemName: "video.fill").font(.system(size: 52)).foregroundStyle(.tint)
+            Image(systemName: "video.fill").font(.system(size: 52)).foregroundStyle(.tint).accessibilityHidden(true)
             Text("Welcome to Camdwell").font(.title.weight(.semibold))
             Text("Camdwell finds the cameras on your network and shows them all on one screen. It talks to your cameras and nothing else.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 420)
-            Button { panel = .find } label: { Text("Find my cameras").frame(maxWidth: 260) }.buttonStyle(.borderedProminent).controlSize(.large)
-            Button("Add a stream by its address") { panel = .stream }
-            Button("Try it with demonstration cameras") { lib.addDemo() }
+            Button { panel = .find } label: { Text("Find My Cameras").frame(maxWidth: 260) }.buttonStyle(.borderedProminent).controlSize(.large)
+            Button("Add a Stream by Address") { panel = .stream }
+            Button("Try the Demonstration Cameras") { lib.addDemo() }
             Text("Your device will ask to let Camdwell find devices on your local network. Choose Allow, or it cannot see your cameras.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
             Spacer()
@@ -133,18 +186,24 @@ struct WallScreen: View {
     @EnvironmentObject var lib: Library
     @Binding var enlarged: SavedCamera?
     let tick: Int
+    var mostAcross = 6
     @State private var renaming: SavedCamera?
     @State private var moving: SavedCamera?
     @State private var removing: SavedCamera?
     @State private var steering: SavedCamera?
+    @State private var signing: SavedCamera?
     @State private var buying = false
     @ObservedObject private var plus = Plus.shared
     @State private var text = ""
     /// How many tiles sit side by side; 0 lets the width of the screen decide.
     @AppStorage("tilesAcross") private var across = 0
     private var columns: [GridItem] {
-        across > 0 ? Array(repeating: GridItem(.flexible(), spacing: 8), count: across) : [GridItem(.adaptive(minimum: 165), spacing: 8)]
+        across > 0 ? Array(repeating: GridItem(.flexible(), spacing: 8), count: min(across, mostAcross)) : [GridItem(.adaptive(minimum: 165), spacing: 8)]
     }
+
+    private func locked(_ cam: SavedCamera) -> Bool { !plus.open && lib.beyondFree(cam, free: Plus.freeCameras) }
+    /// A camera signed in to on this device with its own login (not a stream by address, a demonstration or a server's camera).
+    private func hasOwnLogin(_ cam: SavedCamera) -> Bool { cam.mainURL == nil && cam.server == nil }
 
     var body: some View {
         ScrollView {
@@ -154,32 +213,53 @@ struct WallScreen: View {
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(lib.visible) { cam in
                     WallTile(cam: cam, tick: tick)
-                        .onTapGesture { if !plus.open, lib.beyondFree(cam, free: Plus.freeCameras) { buying = true } else { enlarged = cam } }
+                        .onTapGesture { if locked(cam) { buying = true } else { enlarged = cam } }
                         .contextMenu {
                             Button { text = cam.name; renaming = cam } label: { Label("Rename", systemImage: "pencil") }
-                            Button { text = lib.group(of: cam); moving = cam } label: { Label("Move to Another Wall", systemImage: "rectangle.grid.2x2") }
-                            if cam.mainURL != nil, cam.server == nil { Button { steering = cam } label: { Label("Turn and Zoom…", systemImage: "arrow.up.and.down.and.arrow.left.and.right") } }
+                            Menu {
+                                ForEach(lib.walls.filter { $0 != lib.group(of: cam) }, id: \.self) { w in Button(w) { lib.move(cam, toWall: w) } }
+                                if lib.group(of: cam) != "Home", !lib.walls.contains("Home") { Button("Home") { lib.move(cam, toWall: "Home") } }
+                                Divider()
+                                Button { text = ""; moving = cam } label: { Label("New Wall…", systemImage: "plus") }
+                            } label: { Label("Move to Wall", systemImage: "rectangle.grid.2x2") }
+                            if hasOwnLogin(cam) { Button { signing = cam } label: { Label("Change Login…", systemImage: "key") } }
+                            if cam.mainURL != nil, cam.server == nil, !Library.isDemo(cam) {
+                                Button { steering = cam } label: { Label("Turn and Zoom…", systemImage: "arrow.up.and.down.and.arrow.left.and.right") }
+                            }
                             Button(role: .destructive) { removing = cam } label: { Label("Remove from Camdwell", systemImage: "trash") }
                         }
-                        .accessibilityLabel(cam.name).accessibilityHint("Opens this camera large").accessibilityAddTraits(.isButton)
+                        // a tile is picked up and dropped on another to change the order of the wall
+                        .draggable(cam.id.uuidString)
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let id = items.first.flatMap({ UUID(uuidString: $0) }), id != cam.id else { return false }
+                            withAnimation { lib.reorder(id, before: cam.id) }
+                            return true
+                        }
+                        .hoverEffect(.highlight)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(cam.name)
+                        .accessibilityValue(locked(cam) ? "Locked" : (Players.wall[cam.id]?.live == true ? "Live" : "Not connected"))
+                        .accessibilityHint(locked(cam) ? "Opens Camdwell Plus, which shows more than \(Plus.freeCameras) cameras" : "Opens this camera large")
+                        .accessibilityAddTraits(.isButton)
                 }
             }
             .padding(8)
-            Text(summary).font(.footnote).foregroundStyle(.secondary).padding(.bottom, 14)
+            Text(summary).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 16).padding(.bottom, 14)
         }
-        .refreshable { for p in Players.wall.values { p.wake() }; try? await Task.sleep(nanoseconds: 800_000_000) }
+        .refreshable { for p in Players.wall.values { p.wake() }; RootView.syncServers(lib); try? await Task.sleep(nanoseconds: 800_000_000) }
         .sheet(item: $steering) { cam in PTZSetupForm(cam: cam) { steering = nil }.environmentObject(lib) }
+        .sheet(item: $signing) { cam in ChangeLoginForm(cam: cam).environmentObject(lib) }
         .sheet(isPresented: $buying) { PlusScreen() }
         .alert("Rename camera", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $text)
             Button("Rename") { if let c = renaming { lib.rename(c, text) }; renaming = nil }
             Button("Cancel", role: .cancel) { renaming = nil }
         }
-        .alert("Which wall should this camera be on?", isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } })) {
+        .alert("Name the new wall", isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } })) {
             TextField("Wall name", text: $text)
-            Button("Move") { if let c = moving { lib.move(c, toWall: text) }; moving = nil }
+            Button("Move") { if let c = moving, !text.trimmingCharacters(in: .whitespaces).isEmpty { lib.move(c, toWall: text) }; moving = nil }
             Button("Cancel", role: .cancel) { moving = nil }
-        } message: { Text("Type a new name to make a new wall. Home is the main wall.") }
+        } message: { Text("The camera moves to it. A wall is there for as long as it has a camera on it.") }
         .confirmationDialog("Remove \(removing?.name ?? "this camera") from Camdwell?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let c = removing { lib.remove(c) }; removing = nil }
             Button("Cancel", role: .cancel) { removing = nil }
@@ -189,7 +269,7 @@ struct WallScreen: View {
     var summary: String {
         let n = lib.visible.count
         let base = n == 1 ? "1 camera" : "\(n) cameras"
-        return lib.offline == 0 ? base : base + " · \(lib.offline) not connected"
+        return lib.offline == 0 ? base : base + " · \(lib.offline) not connected. Pull down to connect again."
     }
 }
 
@@ -210,7 +290,7 @@ struct WallTile: View {
                     VStack(spacing: 6) {
                         Image(systemName: "lock.fill").font(.title3)
                         Text(cam.name).font(.caption.weight(.semibold)).lineLimit(1)
-                        Text("Tap to unlock").font(.caption2)
+                        Text("Tap to unlock").font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
                     }.foregroundStyle(.secondary).padding(8)
                 }
                 .clipShape(.rect(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.15), lineWidth: 1))
@@ -219,7 +299,7 @@ struct WallTile: View {
             else {
                 ZStack(alignment: .bottomLeading) {
                     Color.black
-                    Text(cam.name).font(.system(size: 11, weight: .semibold)).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 3)
+                    Text(cam.name).font(.caption2.weight(.semibold)).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 3)
                         .background(.black.opacity(0.55), in: .capsule).foregroundStyle(.white).padding(8)
                 }
                 .clipShape(.rect(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.15), lineWidth: 1))
@@ -241,31 +321,34 @@ struct TileView: View {
     var under: LivePlayer? = nil
     /// Said instead of the player's own words while there is no picture.
     var waiting: String? = nil
+    /// Recorded footage held still by the user: the last picture stays, with nothing drawn over it but a mark.
+    var paused = false
     var tick = 0
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             StreamView(player: player, tick: tick)
-            if !player.live {
+            if paused {
+                Image(systemName: "pause.fill").font(.largeTitle).foregroundStyle(.white.opacity(0.85)).padding(18).background(.black.opacity(0.45), in: .circle)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("Paused")
+            } else if !player.live {
                 if let under, under !== player, under.live {
                     StreamView(player: under, tick: tick)
                 } else {
                     VStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(waiting ?? player.status).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 12)
+                        // a spinner means Camdwell is still trying; a warning means it is waiting for the user
+                        if player.halted { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow).font(large ? .title2 : .body) }
+                        else { ProgressView().controlSize(.small) }
+                        Text(waiting ?? player.status).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            .lineLimit(large ? 6 : 3).minimumScaleFactor(0.8).padding(.horizontal, 12)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            if !large || !player.trouble.isEmpty {
-                HStack(spacing: 6) {
-                    if !large { Text(cam.name).font(.system(size: 11, weight: .semibold)).lineLimit(1) }
-                    if !player.trouble.isEmpty {
-                        Label(large ? player.trouble : "slow", systemImage: "exclamationmark.triangle.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(.yellow).lineLimit(1)
-                    }
-                }
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(.black.opacity(0.55), in: .capsule).foregroundStyle(.white).padding(8)
+            if !large {
+                Text(cam.name).font(.caption2.weight(.semibold)).lineLimit(1)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.black.opacity(0.55), in: .capsule).foregroundStyle(.white).padding(8)
             }
         }
         .clipShape(.rect(cornerRadius: large ? 0 : 10))

@@ -17,11 +17,13 @@
 		5EE040E319FF7838ECCC7754 /* CamdwellApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C412FAFED73523FC51384B25 /* CamdwellApp.swift */; };
 		6072C65EDCF2B7290AB4D881 /* DemoStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89578FA49DE4501643516C9A /* DemoStream.swift */; };
 		71254BF903DAA1FEA655E3C3 /* demo4.h264 in Resources */ = {isa = PBXBuildFile; fileRef = 3E9493946CF0019D32BFE468 /* demo4.h264 */; };
+		7BE95E388F1C687228675D71 /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ECA6030271E923540E629C7 /* Intents.swift */; };
 		84628F0C77F164E8498B500A /* DevTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2BCFC91C4E2FD64E2EE6068 /* DevTest.swift */; };
 		881930C897A2E26678FFB608 /* Sound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F20D7C1B4F296B93C2ECD1A /* Sound.swift */; };
 		9437CFF2F00F974D9A057F4E /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 301251F728BBE6A2BCFE7561 /* Store.swift */; };
 		9591AACE412EFF2516D44A5E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 446D7024B983A883065E1C1C /* Assets.xcassets */; };
 		A200186C5D98ADE0A5A66580 /* demo2.h264 in Resources */ = {isa = PBXBuildFile; fileRef = 9ADDF756035F0430BE8774A3 /* demo2.h264 */; };
+		B5FA4878FD642BE02956E347 /* Lock.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0563BD182E0A4C41405C215 /* Lock.swift */; };
 		B7EC94675F986817BD64DA43 /* PTZ.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB5E046C1A5691B5086DC45D /* PTZ.swift */; };
 		BCB6420F093C4ACDA235CEDE /* demo1.h264 in Resources */ = {isa = PBXBuildFile; fileRef = 1CCCE0E0D1D7C6C3407382C8 /* demo1.h264 */; };
 		BD9B58A4FDB563CB1E680A1B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 0D74BD87603FA9EFAD307944 /* PrivacyInfo.xcprivacy */; };
@@ -42,6 +44,7 @@
 		3E9493946CF0019D32BFE468 /* demo4.h264 */ = {isa = PBXFileReference; path = demo4.h264; sourceTree = "<group>"; };
 		446D7024B983A883065E1C1C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		628CFDAD3337B6ED95A31D3A /* Capture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Capture.swift; sourceTree = "<group>"; };
+		6ECA6030271E923540E629C7 /* Intents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Intents.swift; sourceTree = "<group>"; };
 		6FA61909BFAC3104B89D1295 /* Camdwell.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Camdwell.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		73B848366FA4A3D6B7E9B153 /* demo3.h264 */ = {isa = PBXFileReference; path = demo3.h264; sourceTree = "<group>"; };
 		89578FA49DE4501643516C9A /* DemoStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoStream.swift; sourceTree = "<group>"; };
@@ -52,6 +55,7 @@
 		B8F09C556E91BB0E5B93CE1E /* PhonePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePlayer.swift; sourceTree = "<group>"; };
 		C412FAFED73523FC51384B25 /* CamdwellApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CamdwellApp.swift; sourceTree = "<group>"; };
 		C71794F6459C1F1DC99C2B66 /* ServerStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerStream.swift; sourceTree = "<group>"; };
+		D0563BD182E0A4C41405C215 /* Lock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Lock.swift; sourceTree = "<group>"; };
 		D55C20072438A5FAB7D246D8 /* claude-camdwell */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "claude-camdwell"; path = ..; sourceTree = SOURCE_ROOT; };
 		DB5E046C1A5691B5086DC45D /* PTZ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PTZ.swift; path = ../App/Sources/PTZ.swift; sourceTree = "<group>"; };
 		E2BCFC91C4E2FD64E2EE6068 /* DevTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevTest.swift; sourceTree = "<group>"; };
@@ -92,6 +96,8 @@
 				89578FA49DE4501643516C9A /* DemoStream.swift */,
 				E2BCFC91C4E2FD64E2EE6068 /* DevTest.swift */,
 				B7166D8537AB09637852A1B3 /* Enlarged.swift */,
+				6ECA6030271E923540E629C7 /* Intents.swift */,
+				D0563BD182E0A4C41405C215 /* Lock.swift */,
 				B8F09C556E91BB0E5B93CE1E /* PhonePlayer.swift */,
 				00C944BDA6065A2D46D5748D /* Plus.swift */,
 				FD1CED690627E1675E3E5205 /* Screens.swift */,
@@ -229,6 +235,8 @@
 				6072C65EDCF2B7290AB4D881 /* DemoStream.swift in Sources */,
 				84628F0C77F164E8498B500A /* DevTest.swift in Sources */,
 				08DDD653D9CFF2BABDE367B3 /* Enlarged.swift in Sources */,
+				7BE95E388F1C687228675D71 /* Intents.swift in Sources */,
+				B5FA4878FD642BE02956E347 /* Lock.swift in Sources */,
 				B7EC94675F986817BD64DA43 /* PTZ.swift in Sources */,
 				42676AD41ECFF2B7979F7EC3 /* PhonePlayer.swift in Sources */,
 				D7544B753DA7434AED121D09 /* Plus.swift in Sources */,

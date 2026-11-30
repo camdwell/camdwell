@@ -120,7 +120,8 @@ struct CaptureRow: View {
                 row(words: true)
                 row(words: false)
             }
-            .buttonStyle(.bordered).font(.footnote).disabled(busy || !(player.live || Players.wall[cam.id]?.live == true))
+            // a video being saved can always be stopped, also when the picture has just dropped
+            .buttonStyle(.bordered).font(.footnote).disabled(busy || (player.clipSeconds == nil && !(player.live || Players.wall[cam.id]?.live == true)))
             if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
         }
         .padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 14))
@@ -149,7 +150,8 @@ struct CaptureRow: View {
                 Button { stop() } label: { mark(String(format: "Stop %d:%02d", Int(t) / 60, Int(t) % 60), "stop.circle.fill", words) }
                     .tint(.red).accessibilityLabel("Stop and save the video to Photos")
             } else {
-                Button { note = "Saving video… Press Stop when you have what you want."; player.startClip() } label: { mark("Video", "record.circle", words) }
+                Button { note = "Saving video… Press Stop when you have what you want."; Haptic.tap(); player.startClip() } label: { mark("Video", "record.circle", words) }
+                    .disabled(!(player.live))
                     .accessibilityLabel("Start saving a video of this camera")
             }
             Menu {
@@ -173,13 +175,14 @@ struct CaptureRow: View {
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name) \(f.string(from: Date())).jpg")
                 if let d = image.jpegData(compressionQuality: 0.9), (try? d.write(to: url)) != nil { sharing = Shared(items: [url]) } else { sharing = Shared(items: [image]) }
             } else {
+                Haptic.tap()
                 PhotoShelf.save(image: image) { note = $0 }
             }
         }
     }
 
     private func stop() {
-        busy = true
+        busy = true; Haptic.tap()
         player.stopClip { url in
             busy = false
             guard let url else { note = "Nothing was saved: the video was stopped before a complete picture arrived."; return }
@@ -187,4 +190,10 @@ struct CaptureRow: View {
             PhotoShelf.save(video: url) { note = $0 + " Share has it too." }
         }
     }
+}
+
+/// A small tap in the hand when something was done: a picture taken, a camera told to move, a purchase made.
+enum Haptic {
+    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
 }

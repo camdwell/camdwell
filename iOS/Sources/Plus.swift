@@ -9,7 +9,8 @@ import StoreKit
     static let freeCameras = 4
 
     /// True once the App Store confirms the purchase on this Apple account.
-    @Published private(set) var unlocked = false
+    /// Starts as it was last known, so someone who has bought it never sees locks while the App Store is being asked.
+    @Published private(set) var unlocked = UserDefaults.standard.bool(forKey: "plusOwned")
     /// What the App Store offers; nil until it has answered (or when the purchase is not on sale yet).
     @Published private(set) var product: Product?
     @Published var note = ""
@@ -47,7 +48,14 @@ import StoreKit
         for await e in Transaction.currentEntitlements {
             if case .verified(let t) = e, t.productID == Plus.productID, t.revocationDate == nil { has = true }
         }
-        unlocked = has
+        if unlocked != has { unlocked = has }
+        UserDefaults.standard.set(has, forKey: "plusOwned")
+    }
+
+    /// Asks the App Store again for the price when it has not answered yet (the purchase screen was opened again).
+    func again() {
+        guard updates != nil, product == nil else { return }
+        Task { await self.load(); await self.refresh() }
     }
 
     func buy() {
@@ -58,7 +66,7 @@ import StoreKit
             do {
                 switch try await product.purchase() {
                 case .success(let v):
-                    if case .verified(let t) = v { await t.finish(); await refresh(); note = unlocked ? "Thank you. Every camera is unlocked." : "" }
+                    if case .verified(let t) = v { await t.finish(); await refresh(); note = unlocked ? "Thank you. Every camera is unlocked." : ""; if unlocked { Haptic.success() } }
                     else { note = "The App Store could not confirm the purchase." }
                 case .pending: note = "The purchase is waiting for approval. The cameras unlock when it goes through."
                 case .userCancelled: break
@@ -119,6 +127,6 @@ struct PlusScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
-        .onAppear { plus.start() }
+        .onAppear { plus.start(); plus.again() }
     }
 }

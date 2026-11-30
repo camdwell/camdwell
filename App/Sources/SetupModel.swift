@@ -30,17 +30,43 @@ final class SetupModel: ObservableObject {
     var existing = Set<String>()
     /// Cameras another device's list named (address, and where each answers ONVIF): asked even when the search misses them.
     var hinted = [String: String?]()
+    /// What the user chose before adding: the pictures wanted of each device (all when it has no entry), names typed
+    /// for them, and the wall they go on.
+    @Published var picks = [String: Set<Int>]()
+    @Published var names = [String: [Int: String]]()
+    @Published var wall = "Home"
+
+    func wanted(_ ip: String, _ i: Int) -> Bool { picks[ip]?.contains(i) ?? true }
+    func want(_ ip: String, _ i: Int, _ on: Bool) {
+        guard let n = rows.first(where: { $0.device.ip == ip })?.details?.channels.count else { return }
+        var set = picks[ip] ?? Set(0..<n)
+        if on { set.insert(i) } else { set.remove(i) }
+        picks[ip] = set
+    }
+    /// Pictures of every signed-in device, and how many of them are still wanted.
+    var pictures: Int { rows.reduce(0) { if case .ok(let n) = $1.state { return $0 + n } else { return $0 } } }
+    var chosen: Int { rows.reduce(0) { t, r in if case .ok(let n) = r.state { return t + (picks[r.device.ip]?.count ?? n) } else { return t } } }
+
+    /// Brings the list into step with the walls when the screen is opened again: a camera removed since can be
+    /// signed in to again, and one added since is marked as there.
+    func settle() {
+        for i in rows.indices {
+            let have = existing.contains(rows[i].device.ip)
+            if rows[i].state == .have, !have { rows[i].state = .idle; rows[i].selected = rows[i].device.kind != .possible }
+            else if rows[i].state == .idle, have { rows[i].state = .have; rows[i].selected = false }
+        }
+    }
 
     var connected: Int { rows.filter { if case .ok = $0.state { return true } else { return false } }.count }
     var refused: Int { rows.filter { $0.selected && $0.state == .wrong }.count }
-    var waiting: Int { rows.filter { $0.selected && ($0.state == .idle || $0.state == .wrong) }.count }
+    var waiting: Int { rows.filter { $0.selected && ($0.state == .idle || $0.state == .wrong || $0.state == .unreachable) }.count }
 
     func scan(then done: (() -> Void)? = nil) {
         phase = .scanning
         progress = "Looking for cameras on your network…"
         DispatchQueue.global(qos: .userInitiated).async {
             var opt = ScanOptions()
-            opt.log = { line in DispatchQueue.main.async { self.progress = line.hasPrefix("Networks") ? "Looking for cameras on your network…" : line } }
+            opt.log = { line in DispatchQueue.main.async { self.progress = SetupModel.plain(line) } }
             let found = CamDiscovery.scan(opt)
             DispatchQueue.main.async {
                 // relays and "possible" devices are listed but not ticked: signing in to them is the user's call
@@ -114,10 +140,26 @@ final class SetupModel: ObservableObject {
             let r = rows[i]
             guard case .ok = r.state, let det = r.details, let c = used[r.device.ip] else { continue }
             // marked as on the wall, so closing the window afterwards does not add it a second time
-            if lib.add(r.device, det, c) { n += det.channels.count; rows[i].state = .have } else { failed += 1 }
+            let only = picks[r.device.ip]
+            if only?.isEmpty == true { continue }             // every picture of it was switched off: it stays signed in, and is not added
+            let w = wall.trimmingCharacters(in: .whitespaces)
+            if lib.add(r.device, det, c, only: only, names: names[r.device.ip] ?? [:], wall: w.isEmpty ? nil : w) {
+                n += only?.count ?? det.channels.count; rows[i].state = .have
+                picks[r.device.ip] = nil; names[r.device.ip] = nil
+            } else { failed += 1 }
         }
         note = failed == 0 ? "" : SetupModel.keychainNote(failed)
         return n
+    }
+
+    /// What the search says while it runs, in words that fit the device it runs on.
+    static func plain(_ line: String) -> String {
+        if line.hasPrefix("Networks") { return "Looking for cameras on your network…" }
+        #if os(iOS)
+        if line.contains("not on a local network") { return "This device is not on Wi-Fi or another local network." }
+        if line.contains("is a large network") { return "This is a large network: looking at the part nearest this device." }
+        #endif
+        return line
     }
 
     static func keychainNote(_ failed: Int) -> String {

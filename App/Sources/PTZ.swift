@@ -166,6 +166,17 @@ struct PTZSetupForm: View {
     private var current: SavedCamera { lib.cameras.first { $0.id == cam.id } ?? cam }
 
     var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            form.navigationTitle("Turn and Zoom").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(good ? "Done" : "Cancel") { done() } } }
+        }
+        #else
+        form
+        #endif
+    }
+
+    private var form: some View {
         Form {
             Section {
                 TextField("The camera's own address, e.g. 192.168.1.50", text: $address).autocorrectionDisabled()
@@ -187,7 +198,9 @@ struct PTZSetupForm: View {
                 if current.ptzHost != nil {
                     Button("Remove Turn and Zoom from This Camera", role: .destructive) { lib.removePTZ(cam); outcome = "Removed."; good = true }
                 }
+                #if !os(iOS)
                 Button(good ? "Done" : "Cancel") { done() }
+                #endif
             }
         }
         .onAppear { if let h = current.ptzHost { address = h } }

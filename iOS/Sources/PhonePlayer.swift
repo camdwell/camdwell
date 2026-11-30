@@ -13,6 +13,8 @@ final class LivePlayer: ObservableObject {
     @Published var status = "Connecting…"
     /// Something the user should know about a stream that is playing, in plain words; empty when all is well.
     @Published var trouble = ""
+    /// True when the player has stopped asking and waits for the user (a refused or missing login): no spinner then.
+    @Published var halted = false
     /// True once the camera has sent sound in a form that can be played.
     @Published var hasSound = false
     /// What to tell the user when a server's sound is not arriving; empty when all is well.
@@ -86,8 +88,22 @@ final class LivePlayer: ObservableObject {
         q.async { if self.url != nil { self.failures = 0; self.connect() } }
     }
 
-    private func say(_ s: String, live: Bool) {
+    /// Says why there will be no picture until the user does something about it.
+    func halt(_ why: String) { DispatchQueue.main.async { self.status = why; self.halted = true; self.live = false } }
+
+    /// A camera's own words for a failure, put the way a person would say it.
+    static func plain(_ why: String) -> String {
+        let w = why.lowercased()
+        if w.contains("no h.264/h.265") || w.contains("video track") { return "this camera sends a kind of video Camdwell cannot show" }
+        if w.contains("as many viewers") { return why }
+        if w.contains("timed out") || w.contains("no answer") { return "the camera did not answer" }
+        if w.contains("refused") && w.contains("connection") { return "the camera is not accepting connections" }
+        return why
+    }
+
+    private func say(_ s: String, live: Bool, halted: Bool = false) {
         DispatchQueue.main.async {
+            if self.halted != halted { self.halted = halted }
             if self.status != s { self.status = s }
             if self.live != live { self.live = live }
             if live { self.downSince = nil } else if self.downSince == nil { self.downSince = Date().timeIntervalSince1970 }
@@ -129,7 +145,7 @@ final class LivePlayer: ObservableObject {
                 let now = CACurrentMediaTime()
                 let gap = self.lastKeyAt > 0 ? now - self.lastKeyAt : 0
                 self.lastKeyAt = now
-                let t = gap > 8 ? String(format: "slow to start: full pictures %.0f s apart", gap) : ""
+                let t = gap > 8 ? String(format: "Slow to start: this camera sends a full picture only every %.0f s.", gap) : ""
                 if gap > 0 { DispatchQueue.main.async { if self.trouble != t { self.trouble = t } } }
             }
             if self.waitKey { if !key { return }; self.waitKey = false }
@@ -144,7 +160,7 @@ final class LivePlayer: ObservableObject {
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }
             let refused = c?.loginRefused == true
-            self.say(refused ? "The camera refused the login" : "No picture: \(why). Trying again…", live: false)
+            self.say(refused ? "The camera refused its login. The password may have been changed." : "No picture: \(LivePlayer.plain(why)). Trying again…", live: false, halted: refused)
             // a refused login is not hammered (cameras lock the account); anything else is retried, less and less often
             self.failures += 1
             let wait = refused ? 60.0 : min(3.0 * Double(self.failures), 30)
@@ -204,7 +220,7 @@ final class LivePlayer: ObservableObject {
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }
             let refused = c?.loginRefused == true
-            self.say("No picture: \(why)." + (refused ? "" : " Trying again…"), live: false)
+            self.say("No picture: \(LivePlayer.plain(why))." + (refused ? "" : " Trying again…"), live: false, halted: refused)
             self.failures += 1
             // recorded footage that has run out is not asked for again and again
             if url.path.hasPrefix("/play/"), self.drawn > 0 { return }
@@ -387,7 +403,12 @@ final class Detection {
 }
 
 final class VideoHostView: UIView {
-    let video: AVSampleBufferDisplayLayer
+    private(set) var video: AVSampleBufferDisplayLayer
+    /// A tile kept on screen can be handed a new player (the old one was let go while the camera was shown large).
+    func show(_ v: AVSampleBufferDisplayLayer) {
+        if v !== video { if video.superlayer === layer { video.removeFromSuperlayer() }; video = v }
+        attach()
+    }
     init(_ v: AVSampleBufferDisplayLayer) {
         video = v
         super.init(frame: .zero)
@@ -412,5 +433,5 @@ struct StreamView: UIViewRepresentable {
     /// Changes when a borrowed layer may have come back (see `VideoHostView.attach`).
     var tick = 0
     func makeUIView(context: Context) -> VideoHostView { VideoHostView(player.layer) }
-    func updateUIView(_ v: VideoHostView, context: Context) { v.attach() }
+    func updateUIView(_ v: VideoHostView, context: Context) { v.show(player.layer) }
 }

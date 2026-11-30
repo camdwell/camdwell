@@ -42,6 +42,10 @@ struct SavedCamera: Codable, Identifiable, Equatable {
     /// so that looking back plays the server's recording.
     var recServer: String?
     var recID: String?
+    /// What the server last called this camera and the wall it gave it: a name or wall changed on this device since
+    /// then is the user's own, and is kept.
+    var serverName: String?
+    var serverWall: String?
 }
 
 /// What is kept in the Keychain for one device: its login and its stream addresses (some cameras write the login into those).
@@ -152,7 +156,13 @@ final class Library: ObservableObject {
         if UserDefaults.standard.bool(forKey: "record"), alwaysOn(cam) { p.recordAs = cam.id.uuidString }
         Players.wall[cam.id] = p
         if let (url, c) = stream(cam, main: false) { p.play(url, c) }
-        else { p.status = "This camera's login is missing from the Keychain. Remove it and add it again." }
+        else {
+            #if os(iOS)
+            p.halt("This camera's login is not saved on this device. Change its login to type it again.")
+            #else
+            p.status = "This camera's login is not saved on this Mac. Remove it and add it again."
+            #endif
+        }
         return p
     }
 
@@ -264,10 +274,14 @@ final class Library: ObservableObject {
             var c = cameras.first { $0.server == base && $0.serverID == id }
                 ?? SavedCamera(name: name, ip: host, picture: 0, width: 0, height: 0)
             let new = c.server == nil
-            c.name = name; c.ip = host
+            let itsWall = wall.isEmpty ? "Remote" : "Remote · " + wall
+            // a name or wall the user changed here stays; one still as the server gave it follows the server
+            if new || c.serverName == nil || c.name == c.serverName { c.name = name }
+            if new || c.serverWall == nil || c.group == c.serverWall { c.group = itsWall }
+            c.serverName = name; c.serverWall = itsWall
+            c.ip = host
             c.maker = (e["maker"] as? String).flatMap { $0.isEmpty ? nil : $0 }; c.model = (e["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             c.width = e["width"] as? Int ?? c.width; c.height = e["height"] as? Int ?? c.height
-            c.group = wall.isEmpty ? "Remote" : "Remote · " + wall
             c.liveOnly = true
             c.mainURL = live; c.subURL = live
             c.server = base; c.serverID = id
@@ -347,8 +361,11 @@ final class Library: ObservableObject {
     func addStream(name: String, main: String, sub: String, wall: String) {
         let w = wall.trimmingCharacters(in: .whitespaces)
         cameras.append(SavedCamera(name: name, ip: URL(string: main)?.host ?? "", picture: 0, width: 0, height: 0,
-                                   group: w.isEmpty || w == "Home" ? nil : w, liveOnly: true, mainURL: main, subURL: sub.isEmpty ? main : sub))
+                                   group: w.isEmpty || w == "Home" ? nil : wallNamed(w), liveOnly: true, mainURL: main, subURL: sub.isEmpty ? main : sub))
         save(); settleWall(); startStreams()
+        #if os(iOS)
+        if let c = cameras.last { show(wall: group(of: c)) }
+        #endif
     }
 
     enum RecorderCheck { case ok, refused, unknown }
@@ -434,6 +451,11 @@ final class Library: ObservableObject {
         return n == 1 ? base : "\(base) · \(i + 1)"
     }
 
+    /// The name a picture would be given: the one it has, one another device's list gave it, or a plain one.
+    func proposedName(_ d: FoundDevice, _ det: CameraDetails, picture i: Int) -> String {
+        cameras.first { $0.ip == d.ip && $0.picture == i }?.name ?? hints["\(d.ip)#\(i)"]?.name ?? Library.niceName(d, det, picture: i, of: det.channels.count)
+    }
+
     private func save() {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -448,24 +470,33 @@ final class Library: ObservableObject {
     }
 
     /// Adds every picture of a device that was just logged in to. Returns false when the Keychain refused to keep the login.
-    @discardableResult func add(_ d: FoundDevice, _ det: CameraDetails, _ c: Credentials) -> Bool {
+    /// `only` names the pictures wanted (all when nil), `names` what to call them, `wall` where new ones go.
+    @discardableResult func add(_ d: FoundDevice, _ det: CameraDetails, _ c: Credentials, only: Set<Int>? = nil, names: [Int: String] = [:], wall: String? = nil) -> Bool {
         let s = DeviceSecret(user: c.user, password: c.password, allowPlain: c.allowPlain, streams: det.channels.map { [$0.main.url, $0.sub.url] })
         guard let data = try? JSONEncoder().encode(s), Keychain.save(d.ip, data) else { return false }
         secrets[d.ip] = s
         // adding a device again (a new password, say) keeps the names the user gave its pictures
         let kept = Dictionary(cameras.filter { $0.ip == d.ip }.map { ($0.picture, $0) }, uniquingKeysWith: { a, _ in a })
         cameras.removeAll { $0.ip == d.ip }
+        var firstNew: SavedCamera?
         for (i, ch) in det.channels.enumerated() {
+            if let only, !only.contains(i), kept[i] == nil { continue }
             let hint = hints["\(d.ip)#\(i)"]
-            let name = kept[i]?.name ?? hint?.name ?? Library.niceName(d, det, picture: i, of: det.channels.count)
+            let typed = names[i]?.trimmingCharacters(in: .whitespaces) ?? ""
+            let name = !typed.isEmpty ? typed : kept[i]?.name ?? hint?.name ?? Library.niceName(d, det, picture: i, of: det.channels.count)
             cameras.append(SavedCamera(name: name, ip: d.ip, maker: det.manufacturer ?? d.brand, model: det.model ?? d.model,
                                        picture: i, width: ch.main.width, height: ch.main.height, mac: d.mac,
                                        onvif: d.onvif, ptzService: det.ptzService, ptzProfile: ch.ptzProfile))
             if let k = kept[i] { cameras[cameras.count - 1].id = k.id }          // and their place in the recording
-            cameras[cameras.count - 1].group = kept[i]?.group ?? hint?.group
+            let w = (wall ?? "").trimmingCharacters(in: .whitespaces)
+            cameras[cameras.count - 1].group = kept[i]?.group ?? (w.isEmpty ? hint?.group : (w == "Home" ? nil : wallNamed(w)))
+            if kept[i] == nil, firstNew == nil { firstNew = cameras[cameras.count - 1] }
         }
         save()
         settleWall()
+        #if os(iOS)
+        if let f = firstNew { show(wall: group(of: f)) }      // the wall the new cameras went to is the one shown
+        #endif
         startStreams()
         for c in cameras where c.ip == d.ip { if let (url, cr) = stream(c, main: false) { Players.wall[c.id]?.play(url, cr) } }
         return true
@@ -522,10 +553,38 @@ final class Library: ObservableObject {
     func move(_ cam: SavedCamera, toWall name: String) {
         guard let i = cameras.firstIndex(where: { $0.id == cam.id }) else { return }
         let n = name.trimmingCharacters(in: .whitespaces)
-        cameras[i].group = n.isEmpty || n == "Home" ? nil : String(n.prefix(40))
+        cameras[i].group = n.isEmpty || n.lowercased() == "home" ? nil : wallNamed(String(n.prefix(40)))
         save()
         settleWall()
         startStreams()
+    }
+
+    /// A wall name as it is already written, when one differs only in capitals ("shop" joins "Shop").
+    func wallNamed(_ n: String) -> String { walls.first { $0.lowercased() == n.lowercased() } ?? n }
+
+    /// Gives a wall another name. Home, the main wall, keeps its name.
+    func renameWall(_ old: String, to name: String) {
+        let n = String(name.trimmingCharacters(in: .whitespaces).prefix(40))
+        guard old != "Home", !n.isEmpty, n != old else { return }
+        let target: String? = n.lowercased() == "home" ? nil : wallNamed(n)
+        for i in cameras.indices where group(of: cameras[i]) == old { cameras[i].group = target }
+        if wall == old { wall = target ?? "Home"; UserDefaults.standard.set(wall, forKey: "wall") }
+        save(); settleWall(); startStreams()
+    }
+
+    /// Puts one tile in front of another on its wall.
+    func reorder(_ id: UUID, before target: UUID) {
+        guard id != target, let from = cameras.firstIndex(where: { $0.id == id }) else { return }
+        let c = cameras.remove(at: from)
+        guard let to = cameras.firstIndex(where: { $0.id == target }) else { cameras.insert(c, at: min(from, cameras.count)); return }
+        cameras.insert(c, at: to)
+        save()
+    }
+
+    /// Forgets a recorder's login.
+    func removeNVRLogin(host: String) {
+        Keychain.delete("nvr:" + host); secrets["nvr:" + host] = nil
+        objectWillChange.send()
     }
 
     func rename(_ cam: SavedCamera, _ name: String) {
@@ -546,6 +605,8 @@ final class Library: ObservableObject {
         Detection.shared.forget(camera: cam.id.uuidString)
         cameras.removeAll { $0.id == cam.id }
         if !cameras.contains(where: { $0.ip == cam.ip }) { Keychain.delete(cam.ip); secrets[cam.ip] = nil }
+        if let h = cam.ptzHost, !cameras.contains(where: { $0.ptzHost == h }) { Keychain.delete("ptz:" + h); secrets["ptz:" + h] = nil }
+        if let h = cam.nvrHost, !cameras.contains(where: { $0.nvrHost == h }) { Keychain.delete("nvr:" + h); secrets["nvr:" + h] = nil }
         save()
         settleWall()
         startStreams()
@@ -553,6 +614,9 @@ final class Library: ObservableObject {
 
     func removeAll() {
         for ip in Set(cameras.map { $0.ip }) { Keychain.delete(ip) }
+        for h in Set(cameras.compactMap { $0.ptzHost }) { Keychain.delete("ptz:" + h) }
+        for h in Set(cameras.compactMap { $0.nvrHost }) { Keychain.delete("nvr:" + h) }
+        for s in servers { ServerLink.shared.forget(s) }
         cameras = []; secrets = [:]
         save()
         settleWall()
