@@ -33,6 +33,11 @@ struct SavedCamera: Codable, Identifiable, Equatable {
     var nvrHost: String?
     var nvrTrack: String?
     var nvrVendor: String?          // "hik" (Hikvision ISAPI) or "uniview"
+    /// A camera watched through a Camdwell server's web address (for viewing away from home): the server's address,
+    /// the camera's name there, and whether the server records it.
+    var server: String?
+    var serverID: String?
+    var serverRecords: Bool?
 }
 
 /// What is kept in the Keychain for one device: its login and its stream addresses (some cameras write the login into those).
@@ -195,6 +200,52 @@ final class Library: ObservableObject {
         var out = [String: String?]()
         for h in hints.values where !cameras.contains(where: { $0.ip == h.ip && $0.mainURL == nil }) { out[h.ip] = h.onvif }
         return out
+    }
+
+    // MARK: cameras watched through a Camdwell server
+
+    /// The servers whose cameras are on the walls.
+    var servers: [String] { var out = [String](); for c in cameras { if let s = c.server, !out.contains(s) { out.append(s) } }; return out }
+
+    /// Makes the walls match what the server at `base` has now: new cameras appear, removed ones go, names follow.
+    /// A camera on the server's main wall goes on a wall called Remote here, so it does not mix with this device's own.
+    @discardableResult func syncServer(_ base: String, _ list: [[String: Any]]) -> (added: Int, removed: Int) {
+        var added = 0, seen = Set<String>()
+        let host = URL(string: base)?.host ?? base
+        for e in list {
+            guard let id = e["id"] as? String, !id.isEmpty else { continue }
+            seen.insert(id)
+            let name = e["name"] as? String ?? "Camera"
+            let wall = (e["group"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            // the address carries what the player needs to know about the camera's sound
+            let kind = e["audio"] as? String ?? "", rate = e["audioRate"] as? Int ?? 0
+            let live = "\(base)/live/\(id).mp4" + (kind.isEmpty ? "" : "?a=\(kind)&r=\(rate)")
+            var c = cameras.first { $0.server == base && $0.serverID == id }
+                ?? SavedCamera(name: name, ip: host, picture: 0, width: 0, height: 0)
+            let new = c.server == nil
+            c.name = name; c.ip = host
+            c.maker = (e["maker"] as? String).flatMap { $0.isEmpty ? nil : $0 }; c.model = (e["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            c.width = e["width"] as? Int ?? c.width; c.height = e["height"] as? Int ?? c.height
+            c.group = wall.isEmpty ? "Remote" : wall
+            c.liveOnly = true
+            c.mainURL = live; c.subURL = live
+            c.server = base; c.serverID = id
+            c.serverRecords = !(e["liveOnly"] as? Bool ?? false)
+            let turns = e["ptz"] as? Bool ?? false
+            c.ptzService = turns ? "server" : nil; c.ptzProfile = turns ? id : nil
+            if new { cameras.append(c); added += 1 } else if let i = cameras.firstIndex(where: { $0.id == c.id }) { cameras[i] = c }
+        }
+        let gone = cameras.filter { $0.server == base && !seen.contains($0.serverID ?? "") }
+        cameras.removeAll { c in gone.contains { $0.id == c.id } }
+        save(); settleWall(); startStreams()
+        return (added, gone.count)
+    }
+
+    /// Takes a server's cameras off the walls and forgets its password.
+    func removeServer(_ base: String) {
+        cameras.removeAll { $0.server == base }
+        ServerLink.shared.forget(base)
+        save(); settleWall(); startStreams()
     }
 
     // MARK: turn and zoom for a camera shown through a relay
@@ -389,10 +440,15 @@ final class Library: ObservableObject {
     func login(_ cam: SavedCamera) -> Credentials? { secret(cam.ip).map { Credentials(user: $0.user, password: $0.password, allowPlain: $0.allowPlain ?? false) } }
 
     /// Whether this camera's recorder can be asked for old footage.
-    func canLookBack(_ cam: SavedCamera) -> Bool { cam.nvrHost != nil && cam.nvrTrack != nil && nvrSecret(cam.nvrHost ?? "") != nil }
+    func canLookBack(_ cam: SavedCamera) -> Bool { if cam.server != nil { return cam.serverRecords == true }; return cam.nvrHost != nil && cam.nvrTrack != nil && nvrSecret(cam.nvrHost ?? "") != nil }
 
     /// The recorded-video stream for a time, straight from the camera's recorder. `span` seconds are asked for.
     func lookBack(_ cam: SavedCamera, from: Date, span: TimeInterval = 7200) -> (URL, Credentials)? {
+        if let base = cam.server, let id = cam.serverID {
+            // the server's own recording, from the nearest complete picture at or before that moment
+            guard let u = URL(string: "\(base)/play/\(id).mp4?t=\(Int(from.timeIntervalSince1970))") else { return nil }
+            return (u, Credentials(user: "", password: ""))
+        }
         guard let host = cam.nvrHost, let track = cam.nvrTrack, let s = nvrSecret(host) else { return nil }
         guard let u = RecorderPlayback.url(host: host, vendor: cam.nvrVendor, track: track, from: from, span: span) else { return nil }
         return (u, Credentials(user: s.user, password: s.password, allowPlain: s.allowPlain ?? false))

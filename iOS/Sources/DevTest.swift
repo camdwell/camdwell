@@ -104,6 +104,24 @@ enum DevTest {
                 }
             }
         }
+        // `--dev-server <address> --dev-server-login <file>`: connects to a Camdwell server with the login in a JSON file
+        // {"pass":.., "id":.., "secret":..} (the last two only for Cloudflare Access), then says what came of it.
+        if let addr = arg("--dev-server"), let p = arg("--dev-server-login"), let d = try? Data(contentsOf: URL(fileURLWithPath: p)),
+           let m = try? JSONDecoder().decode([String: String].self, from: d) {
+            try? FileManager.default.removeItem(atPath: p)
+            DispatchQueue.global(qos: .userInitiated).async {
+                let r = ServerScreen.connect(ServerAccount(base: ServerLink.tidy(addr), password: m["pass"] ?? "", accessID: m["id"], accessSecret: m["secret"]), lib)
+                say("server \(addr): \(r.ok ? "ok" : "failed") · \(r.text) · walls \(DispatchQueue.main.sync { lib.walls })")
+            }
+        }
+        // `--dev-server-prefill <address> --dev-server-login <file>`: saves a server's address and Cloudflare Access service token
+        // ({"id":.., "secret":..}) so that only the server's password is left to type under Settings. Nothing is asked of the server.
+        if let addr = arg("--dev-server-prefill"), let p = arg("--dev-server-login"), let d = try? Data(contentsOf: URL(fileURLWithPath: p)),
+           let m = try? JSONDecoder().decode([String: String].self, from: d) {
+            try? FileManager.default.removeItem(atPath: p)
+            let ok = ServerLink.shared.save(ServerAccount(base: ServerLink.tidy(addr), password: "", accessID: m["id"], accessSecret: m["secret"]))
+            say("server prefill \(addr): saved \(ok) · file removed \(!FileManager.default.fileExists(atPath: p))")
+        }
         // `--dev-ptz-file <file>`: attaches turn and zoom to several relayed cameras from a JSON list of
         // {"stream": relay stream name, "host":.., "user":.., "pass":..}. Each camera is asked once; the file is deleted afterwards.
         if let p = arg("--dev-ptz-file"), let d = try? Data(contentsOf: URL(fileURLWithPath: p)), let list = try? JSONDecoder().decode([[String: String]].self, from: d) {

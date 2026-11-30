@@ -37,6 +37,32 @@ final class SoundPlayer {
         }
     }
 
+    /// Sound that is already plain 16-bit samples (what a Camdwell server sends for cameras that use G.711).
+    func feedPCM16(rate: Int, _ d: Data) {
+        let f = AudioFormat(kind: .pcmu, rate: rate, channels: 1)            // only the rate matters to the speakers
+        q.async { [self] in
+            if f != format || engine == nil { guard start(f) else { return } }
+            guard let node, let pcm else { return }
+            lock.lock(); let waiting = pending; lock.unlock()
+            if waiting > rate { return }
+            let n = d.count / 2
+            guard n > 0, let buf = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(n)), let ch = buf.floatChannelData else { return }
+            buf.frameLength = AVAudioFrameCount(n)
+            d.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
+                for i in 0..<n {
+                    let v = Float(Int16(bitPattern: UInt16(p[i * 2]) | UInt16(p[i * 2 + 1]) << 8)) / 32768
+                    for c in 0..<Int(pcm.channelCount) { ch[c][i] = v }
+                }
+            }
+            lock.lock(); pending += n; lock.unlock()
+            node.scheduleBuffer(buf) { [weak self] in
+                guard let self else { return }
+                self.lock.lock(); self.pending = max(0, self.pending - n); SoundPlayer.played += n; self.lock.unlock()
+            }
+            if !node.isPlaying { node.play() }
+        }
+    }
+
     /// Silence at once (a seek, the speaker switched off, the view closed).
     func stop() {
         q.async { [self] in

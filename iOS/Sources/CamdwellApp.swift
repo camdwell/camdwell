@@ -146,7 +146,7 @@ struct WallScreen: View {
                         .contextMenu {
                             Button { text = cam.name; renaming = cam } label: { Label("Rename", systemImage: "pencil") }
                             Button { text = lib.group(of: cam); moving = cam } label: { Label("Move to Another Wall", systemImage: "rectangle.grid.2x2") }
-                            if cam.mainURL != nil { Button { steering = cam } label: { Label("Turn and Zoom…", systemImage: "arrow.up.and.down.and.arrow.left.and.right") } }
+                            if cam.mainURL != nil, cam.server == nil { Button { steering = cam } label: { Label("Turn and Zoom…", systemImage: "arrow.up.and.down.and.arrow.left.and.right") } }
                             Button(role: .destructive) { removing = cam } label: { Label("Remove from Camdwell", systemImage: "trash") }
                         }
                         .accessibilityLabel(cam.name).accessibilityHint("Opens this camera large").accessibilityAddTraits(.isButton)

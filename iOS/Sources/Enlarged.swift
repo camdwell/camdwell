@@ -197,7 +197,7 @@ struct EnlargedScreen: View {
     /// The small print under the name: what the camera is and where it is reached.
     static func about(_ cam: SavedCamera) -> String {
         let what = [cam.maker, cam.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
-        let place = cam.mainURL == nil ? cam.ip : (cam.nvrHost.map { "recorder " + $0 } ?? "")
+        let place = cam.server != nil ? "through " + cam.ip : cam.mainURL == nil ? cam.ip : (cam.nvrHost.map { "recorder " + $0 } ?? "")
         return [what, place].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 

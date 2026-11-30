@@ -1,0 +1,237 @@
+import Foundation
+import CamKit
+
+/// Reads a run of MP4 boxes as they arrive. Camdwell's server sends one picture (or one packet of sound) per piece.
+private struct Boxes {
+    var buf = [UInt8]()
+    /// Complete boxes received so far, in order; `false` when what arrived is not MP4.
+    mutating func take(_ d: Data, _ each: (String, ArraySlice<UInt8>) -> Void) -> Bool {
+        buf.append(contentsOf: d)
+        var off = 0
+        while buf.count - off >= 8 {
+            let size = Int(buf[off]) << 24 | Int(buf[off + 1]) << 16 | Int(buf[off + 2]) << 8 | Int(buf[off + 3])
+            guard size >= 8, size < 64_000_000 else { return false }
+            if buf.count - off < size { break }
+            each(String(decoding: buf[(off + 4)..<(off + 8)], as: UTF8.self), buf[(off + 8)..<(off + size)])
+            off += size
+        }
+        if off > 0 { buf.removeFirst(off) }
+        return true
+    }
+    static func find(_ tag: String, in b: ArraySlice<UInt8>) -> Int? {
+        let t = Array(tag.utf8)
+        guard b.count >= 4 else { return nil }
+        var i = b.startIndex
+        while i + 4 <= b.endIndex {
+            if b[i] == t[0], b[i + 1] == t[1], b[i + 2] == t[2], b[i + 3] == t[3] { return i + 4 }
+            i += 1
+        }
+        return nil
+    }
+}
+
+/// One camera's picture from a Camdwell server, over the web address. Offers the same calls as the straight-from-camera
+/// client, so the player does not care which it has.
+final class ServerStream: NSObject, URLSessionDataDelegate {
+    var onParams: ((RTSPClient.Codec, [Data]) -> Void)?
+    var onAU: (([Data], Bool) -> Void)?
+    var onClose: ((String) -> Void)?
+    private(set) var loginRefused = false
+
+    private let url: URL
+    private let q: DispatchQueue
+    private var session: URLSession?
+    private var boxes = Boxes()
+    private var codec = RTSPClient.Codec.h264
+    private var closed = false
+    private var status = 0
+    private var problem = Data()
+    private var retried = false
+    /// Recorded video arrives up to a second early and is shown at its own pace; live video is shown as it comes.
+    private let paced: Bool
+    private var began = 0.0
+    private var media = 0.0
+    private var duration = 3600.0
+
+    init(url: URL, queue: DispatchQueue) {
+        self.url = url; q = queue
+        paced = url.path.hasPrefix("/play/")
+    }
+
+    func start() { q.async { self.open() } }
+
+    /// Called on the player's queue.
+    func stop() { closed = true; session?.invalidateAndCancel(); session = nil }
+
+    private func open() {
+        guard !closed else { return }
+        let oq = OperationQueue(); oq.underlyingQueue = q; oq.maxConcurrentOperationCount = 1
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 30
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        boxes = Boxes(); status = 0; problem = Data()
+        let s = URLSession(configuration: c, delegate: self, delegateQueue: oq)
+        session = s
+        s.dataTask(with: ServerLink.shared.request(url)).resume()
+    }
+
+    private func fail(_ why: String) {
+        guard !closed else { return }
+        closed = true
+        session?.invalidateAndCancel(); session = nil
+        onClose?(why)
+    }
+
+    private static let accessNote = "Cloudflare Access is asking for a sign-in. Add this server's service token under Settings"
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        if ServerLink.isAccess(request.url) { completionHandler(nil); loginRefused = true; fail(ServerStream.accessNote) } else { completionHandler(request) }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401, !retried {
+            // the sign-in ran out: sign in again once with the saved password, then ask again
+            retried = true
+            completionHandler(.cancel)
+            session.invalidateAndCancel(); self.session = nil
+            switch ServerLink.shared.signIn(ServerLink.base(of: url)) {
+            case .ok: open()
+            case .access: loginRefused = true; fail(ServerStream.accessNote)
+            case .wrongPassword: loginRefused = true; fail("the server refused the saved password")
+            case .locked: loginRefused = true; fail("the server is refusing sign-ins for five minutes after too many wrong passwords")
+            case .needsSetup: loginRefused = true; fail("the server has no password yet")
+            case .unreachable(let why): fail(why)
+            }
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard !closed, session === self.session else { return }
+        guard status == 200 else { if problem.count < 4000 { problem.append(data) }; return }
+        let ok = boxes.take(data) { type, body in
+            switch type {
+            case "moov": self.header(body)
+            case "moof":
+                // the picture's length on screen sits in the "trun" box: flags, count, offset, then the duration
+                if let p = Boxes.find("trun", in: body), p + 16 <= body.endIndex {
+                    self.duration = Double(UInt32(body[p + 12]) << 24 | UInt32(body[p + 13]) << 16 | UInt32(body[p + 14]) << 8 | UInt32(body[p + 15]))
+                }
+            case "mdat": self.picture(body)
+            default: break
+            }
+        }
+        if !ok { fail("the server sent something that is not video") }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard !closed, session === self.session else { return }
+        if status != 200, status != 0 {
+            let said = ((try? JSONSerialization.jsonObject(with: problem)) as? [String: Any])?["error"] as? String
+            fail(said.map { $0.prefix(1).lowercased() + $0.dropFirst() } ?? "the server answered \(status)")
+        } else {
+            fail(error.map { $0.localizedDescription } ?? (paced ? "that is the end of this stretch of recording" : "the server ended the picture"))
+        }
+    }
+
+    /// The video's settings, from the header the server sends first.
+    private func header(_ b: ArraySlice<UInt8>) {
+        func u16(_ i: Int) -> Int { Int(b[i]) << 8 | Int(b[i + 1]) }
+        if let p = Boxes.find("avcC", in: b), p + 8 <= b.endIndex {
+            let n = u16(p + 6)
+            let s = p + 8
+            guard s + n + 3 <= b.endIndex else { return }
+            let m = u16(s + n + 1), t = s + n + 3
+            guard t + m <= b.endIndex else { return }
+            codec = .h264
+            onParams?(.h264, [Data(b[s..<(s + n)]), Data(b[t..<(t + m)])])
+        } else if let p = Boxes.find("hvcC", in: b) {
+            var i = p + 23, sets = [Data]()
+            for _ in 0..<3 {
+                guard i + 5 <= b.endIndex else { return }
+                let n = u16(i + 3)
+                guard i + 5 + n <= b.endIndex else { return }
+                sets.append(Data(b[(i + 5)..<(i + 5 + n)]))
+                i += 5 + n
+            }
+            codec = .h265
+            onParams?(.h265, sets)
+        }
+    }
+
+    private func picture(_ b: ArraySlice<UInt8>) {
+        var nals = [Data](), key = false
+        var i = b.startIndex
+        while i + 4 <= b.endIndex {
+            let n = Int(b[i]) << 24 | Int(b[i + 1]) << 16 | Int(b[i + 2]) << 8 | Int(b[i + 3])
+            guard n > 0, i + 4 + n <= b.endIndex else { break }
+            let first = b[i + 4]
+            if codec == .h264 { if first & 0x1f == 5 { key = true } } else { let t = (first >> 1) & 0x3f; if t >= 16 && t <= 21 { key = true } }
+            nals.append(Data(b[(i + 4)..<(i + 4 + n)]))
+            i += 4 + n
+        }
+        guard !nals.isEmpty else { return }
+        guard paced else { onAU?(nals, key); return }
+        let now = Date().timeIntervalSince1970
+        if began == 0 { began = now }
+        let wait = began + media - now
+        media += min(duration, 90_000) / 90_000
+        if wait > 0.005 {
+            q.asyncAfter(deadline: .now() + wait) { [weak self] in if let self, !self.closed { self.onAU?(nals, key) } }
+        } else { onAU?(nals, key) }
+    }
+}
+
+/// One camera's live sound from a Camdwell server.
+final class ServerSound: NSObject, URLSessionDataDelegate {
+    private let url: URL
+    private let aac: Bool
+    private let rate: Int
+    private let player: SoundPlayer
+    private var session: URLSession?
+    private var boxes = Boxes()
+    private var odd = Data()
+    private var status = 0
+    private var channels = 1
+
+    /// `kind` is what the server said the camera sends: "aac" or "pcm".
+    init?(live: URL, kind: String, rate: Int, into player: SoundPlayer) {
+        let id = live.deletingPathExtension().lastPathComponent
+        guard let u = URL(string: ServerLink.base(of: live) + "/audio/" + id + (kind == "aac" ? ".m4a" : ".pcm")) else { return nil }
+        url = u; aac = kind == "aac"; self.rate = rate; self.player = player
+    }
+
+    func start() {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 30
+        let s = URLSession(configuration: c, delegate: self, delegateQueue: nil)
+        session = s
+        s.dataTask(with: ServerLink.shared.request(url)).resume()
+    }
+
+    func stop() { session?.invalidateAndCancel(); session = nil }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        let h = response as? HTTPURLResponse
+        status = h?.statusCode ?? 0
+        channels = Int(h?.value(forHTTPHeaderField: "X-Channels") ?? "") ?? 1
+        completionHandler(status == 200 ? .allow : .cancel)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard status == 200, session === self.session else { return }
+        if aac {
+            let f = AudioFormat(kind: .aac, rate: rate, channels: channels)
+            _ = boxes.take(data) { type, body in if type == "mdat", !body.isEmpty { self.player.feed(f, Data(body)) } }
+        } else {
+            // 16-bit samples: a piece that ends half-way through one waits for its other half
+            var d = odd + data
+            odd = d.count % 2 == 1 ? d.suffix(1) : Data()
+            if d.count % 2 == 1 { d.removeLast() }
+            if !d.isEmpty { player.feedPCM16(rate: rate, d) }
+        }
+    }
+}

@@ -164,6 +164,13 @@ struct SettingsScreen: View {
                     } header: { Text("Recorders") } footer: { Text("A recorder's login lets you look back through its footage from a camera's large view. It is kept in this device's Keychain.") }
                 }
                 Section {
+                    NavigationLink { ServerScreen() } label: {
+                        HStack { Label("Camdwell Server", systemImage: "globe"); Spacer(); Text(lib.servers.isEmpty ? "Not set up" : "Connected").foregroundStyle(.secondary).font(.callout) }
+                    }
+                } header: { Text("Away from home") } footer: {
+                    Text("If you run a Camdwell server and have given it a web address, its cameras can be watched from anywhere, without being on the cameras' network.")
+                }
+                Section {
                     Button { importing = true } label: { Label("Bring In a Camera List…", systemImage: "square.and.arrow.down") }
                     if !note.isEmpty { Text(note).font(.callout).foregroundStyle(.secondary) }
                 } header: { Text("Camera list") } footer: {
@@ -259,6 +266,83 @@ struct RecorderLoginScreen: View {
                 DevTest.say("recorder \(host): \(outcome)")
                 #endif
             }
+        }
+    }
+}
+
+
+/// Connects this device to a Camdwell server by its web address, so its cameras can be watched from anywhere.
+struct ServerScreen: View {
+    @EnvironmentObject var lib: Library
+    @State private var address = ""
+    @State private var password = ""
+    @State private var accessID = ""
+    @State private var accessSecret = ""
+    @State private var busy = false
+    @State private var outcome = ""
+    @State private var good = false
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("camdwell.example.net", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                SecureField("The server's password", text: $password).textContentType(.password)
+            } header: { Text("Server") } footer: {
+                Text("The address you open the server's page at, and the password you sign in to that page with. The password is kept in this device's Keychain. A wrong password is not tried again by itself: the server shuts out sign-ins for five minutes after five wrong ones.")
+            }
+            Section {
+                TextField("Client ID", text: $accessID).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField("Client secret", text: $accessSecret)
+            } header: { Text("Cloudflare Access (only if you use it)") } footer: {
+                Text("If Cloudflare Access stands in front of the address, an app cannot fill in its sign-in page. Make a service token in Cloudflare (Zero Trust, Access controls, Service credentials), give it a Service Auth policy on the application, and paste its two parts here.")
+            }
+            Section {
+                Button { connect() } label: { HStack { Text(busy ? "Asking the server…" : (lib.servers.isEmpty ? "Connect" : "Connect Again and Refresh")); if busy { Spacer(); ProgressView() } } }
+                    .disabled(busy || ServerLink.tidy(address).isEmpty || password.isEmpty)
+                if !outcome.isEmpty { Label(outcome, systemImage: good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(good ? .green : .orange) }
+            }
+            if !lib.servers.isEmpty {
+                Section {
+                    ForEach(lib.servers, id: \.self) { s in
+                        LabeledContent(URL(string: s)?.host ?? s, value: "\(lib.cameras.filter { $0.server == s }.count) cameras")
+                    }
+                    Button(role: .destructive) { for s in lib.servers { lib.removeServer(s) }; outcome = "Removed."; good = true; password = "" } label: { Label("Remove the Server's Cameras", systemImage: "trash") }
+                } header: { Text("Connected") }
+            }
+        }
+        .navigationTitle("Camdwell Server").navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            guard address.isEmpty, let s = lib.servers.first ?? UserDefaults.standard.string(forKey: "serverBase"), let a = ServerLink.shared.account(s) else { return }
+            address = s; password = a.password; accessID = a.accessID ?? ""; accessSecret = a.accessSecret ?? ""
+        }
+    }
+
+    private func connect() {
+        let base = ServerLink.tidy(address)
+        let a = ServerAccount(base: base, password: password, accessID: accessID.trimmingCharacters(in: .whitespaces), accessSecret: accessSecret.trimmingCharacters(in: .whitespaces))
+        busy = true; outcome = ""
+        DispatchQueue.global(qos: .userInitiated).async {
+            let said = ServerScreen.connect(a, lib)
+            DispatchQueue.main.async { busy = false; good = said.ok; outcome = said.text }
+        }
+    }
+
+    /// Saves the account, asks the server for its cameras and puts them on the walls. Waits on the network.
+    static func connect(_ a: ServerAccount, _ lib: Library) -> (ok: Bool, text: String) {
+        let had = ServerLink.shared.account(a.base)
+        guard ServerLink.shared.save(a) else { return (false, "The password could not be saved on this device.") }
+        let (r, list) = ServerLink.shared.cameras(a.base)
+        if r != .ok { if let had { ServerLink.shared.save(had) } else { ServerLink.shared.forget(a.base) } }
+        switch r {
+        case .ok:
+            var n = (added: 0, removed: 0)
+            DispatchQueue.main.sync { n = lib.syncServer(a.base, list) }
+            return (true, list.isEmpty ? "Connected, but the server has no cameras yet." : "Connected: \(list.count) cameras\(n.added > 0 ? ", \(n.added) new" : ""). Those on the server's main wall are on the wall called Remote.")
+        case .wrongPassword: return (false, "The server refused that password. Nothing was saved. Check it before trying again.")
+        case .locked: return (false, "The server is refusing sign-ins for five minutes, after too many wrong passwords.")
+        case .needsSetup: return (false, "That server has no password yet. Open its page in a browser and choose one first.")
+        case .access: return (false, "Cloudflare Access is in front of that address and wants a sign-in. Add a service token below.")
+        case .unreachable(let why): return (false, why)
         }
     }
 }

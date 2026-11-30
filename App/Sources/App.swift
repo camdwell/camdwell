@@ -149,7 +149,7 @@ struct WallView: View {
                                                     Button((now == v ? "✓ " : "    ") + title) { Detection.setLevel(id, v) }
                                                 }
                                             }
-                                            if cam.mainURL != nil { Button("Turn and Zoom…") { steering = cam } }
+                                            if cam.mainURL != nil, cam.server == nil { Button("Turn and Zoom…") { steering = cam } }
                                             if cam.mainURL == nil {
                                                 Button("Open This Camera's Own Settings Page") { if let u = URL(string: "http://\(cam.ip)") { NSWorkspace.shared.open(u) } }
                                             }

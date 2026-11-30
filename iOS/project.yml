@@ -24,6 +24,8 @@ targets:
         group: Shared
       - path: ../App/Sources/PTZ.swift
         group: Shared
+      - path: ../App/Sources/ServerLink.swift
+        group: Shared
     dependencies:
       - package: CamKit
         product: CamKit
@@ -39,6 +41,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Camdwell looks for cameras on your network and shows their video. Nothing leaves your network.
         NSBonjourServices: ["_rtsp._tcp", "_onvif._tcp", "_axis-video._tcp", "_psia._tcp", "_camera._tcp"]
     settings:

@@ -10,6 +10,7 @@
 		05EB60000B8F71C5DEBF6FFB /* LivePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0B9552897CCA97598FBA50 /* LivePlayer.swift */; };
 		3034C3BFA381A5FAF32FE2BE /* Sound.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD1F049EC92E37175CAC6705 /* Sound.swift */; };
 		35CE12F93E9E459CB5D5C69A /* CamKit in Frameworks */ = {isa = PBXBuildFile; productRef = 85D9B1D9F81B00B1D9138182 /* CamKit */; };
+		486E255A639F3929F659E858 /* ServerLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C21C346A394A17EA10E768F /* ServerLink.swift */; };
 		50E185A03C4823F29BF05873 /* Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21F3872D79D909DAB47DD7CC /* Setup.swift */; };
 		56F378F2A0F3CF3EEDCF057B /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81909ADDC0900070A157826 /* App.swift */; };
 		6BBE01B2C896E08264F98BD3 /* SetupModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E0E8DAAF2271D58C519AA5F /* SetupModel.swift */; };
@@ -35,6 +36,7 @@
 		5E0B9552897CCA97598FBA50 /* LivePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePlayer.swift; sourceTree = "<group>"; };
 		5E82DBB43600B103C1B62E0D /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
 		6E3AD78B59736BD1688B28FA /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
+		7C21C346A394A17EA10E768F /* ServerLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerLink.swift; sourceTree = "<group>"; };
 		8953D5F9C5C53BB470B5F3CB /* Snapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Snapshot.swift; sourceTree = "<group>"; };
 		8EDA5842410CB6ACF19552FE /* Recorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recorder.swift; sourceTree = "<group>"; };
 		B43FEF972C84909BC2486EB2 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
@@ -88,6 +90,7 @@
 				2B3F41CC091A7A0C5BD94E28 /* PTZ.swift */,
 				8EDA5842410CB6ACF19552FE /* Recorder.swift */,
 				59B00916D726E01815034BB8 /* Remote.swift */,
+				7C21C346A394A17EA10E768F /* ServerLink.swift */,
 				21F3872D79D909DAB47DD7CC /* Setup.swift */,
 				1E0E8DAAF2271D58C519AA5F /* SetupModel.swift */,
 				8953D5F9C5C53BB470B5F3CB /* Snapshot.swift */,
@@ -191,6 +194,7 @@
 				9CAB912EA886B97CBBD4F6F3 /* PTZ.swift in Sources */,
 				7E0EDA160594C20C3BCE2AD5 /* Recorder.swift in Sources */,
 				7CB5E23C7DF9821065A36A35 /* Remote.swift in Sources */,
+				486E255A639F3929F659E858 /* ServerLink.swift in Sources */,
 				50E185A03C4823F29BF05873 /* Setup.swift in Sources */,
 				6BBE01B2C896E08264F98BD3 /* SetupModel.swift in Sources */,
 				A8ED2655CE703F434D3944ED /* Snapshot.swift in Sources */,

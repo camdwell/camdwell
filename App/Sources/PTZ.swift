@@ -18,7 +18,21 @@ final class PTZController: ObservableObject {
     private static let resigned = NSApplication.didResignActiveNotification
     #endif
 
+    /// Set for a camera watched through a Camdwell server: the commands go to the server, which passes them on.
+    private var remote: (base: String, id: String)?
+
     func attach(_ cam: SavedCamera, _ login: Credentials?) {
+        if let base = cam.server, let id = cam.serverID {
+            guard cam.ptzService == "server" else { return }
+            remote = (base, id)
+            q.async { [weak self] in
+                let r = ServerLink.shared.call(base, "/api/ptz?id=\(id)")
+                let list = (r.json["presets"]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { try? JSONDecoder().decode([OnvifClient.Preset].self, from: $0) } ?? []
+                DispatchQueue.main.async { self?.presets = list }
+            }
+            observer = NotificationCenter.default.addObserver(forName: PTZController.resigned, object: nil, queue: .main) { [weak self] _ in self?.stop() }
+            return
+        }
         guard let login, let s = cam.ptzService.flatMap({ URL(string: $0) }), let p = cam.ptzProfile else { return }
         client = OnvifClient(ip: cam.ptzHost ?? cam.ip, onvif: cam.onvif, login)
         service = s; profile = p
@@ -31,7 +45,21 @@ final class PTZController: ObservableObject {
         observer = NotificationCenter.default.addObserver(forName: PTZController.resigned, object: nil, queue: .main) { [weak self] _ in self?.stop() }
     }
 
+    private func tell(_ r: (base: String, id: String), _ body: [String: Any], failing: String) {
+        var b = body; b["id"] = r.id
+        q.async { [weak self] in
+            let ok = ServerLink.shared.call(r.base, "/api/ptz", method: "POST", body: b).status == 200
+            if !failing.isEmpty { DispatchQueue.main.async { self?.note = ok ? "" : failing } }
+        }
+    }
+
     func move(pan: Double, tilt: Double, zoom: Double) {
+        if let r = remote {
+            guard !(moving && last == (pan, tilt, zoom)) else { return }
+            moving = true; last = (pan, tilt, zoom)
+            tell(r, ["pan": pan, "tilt": tilt, "zoom": zoom], failing: "The camera did not accept the move.")
+            return
+        }
         guard let c = client, let s = service, !(moving && last == (pan, tilt, zoom)) else { return }
         moving = true; last = (pan, tilt, zoom)
         let p = profile
@@ -42,6 +70,7 @@ final class PTZController: ObservableObject {
     }
 
     func stop() {
+        if let r = remote { if moving { moving = false; tell(r, ["stop": true], failing: "") }; return }
         guard moving, let c = client, let s = service else { return }
         moving = false
         let p = profile
@@ -49,6 +78,7 @@ final class PTZController: ObservableObject {
     }
 
     func go(_ preset: OnvifClient.Preset) {
+        if let r = remote { tell(r, ["preset": preset.id], failing: "The camera did not go to that view."); return }
         guard let c = client, let s = service else { return }
         let p = profile
         q.async { [weak self] in
@@ -59,6 +89,7 @@ final class PTZController: ObservableObject {
 
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        if moving, let r = remote { let id = r.id, base = r.base; q.async { _ = ServerLink.shared.call(base, "/api/ptz", method: "POST", body: ["id": id, "stop": true]) } }
         if moving, let c = client, let s = service { let p = profile; q.async { c.stop(service: s, profile: p) } }
     }
 }

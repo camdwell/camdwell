@@ -16,7 +16,7 @@ final class LivePlayer: ObservableObject {
     @Published var hasSound = false
     let layer = AVSampleBufferDisplayLayer()
     /// Switched on by the enlarged view's speaker button (main thread); read on the player's queue.
-    var soundOn = false { didSet { if soundOn { LivePlayer.speakers() } else { sound.stop() } } }
+    var soundOn = false { didSet { if soundOn { LivePlayer.speakers() } else { sound.stop() }; q.async { self.serverSound() } } }
     /// Present so the shared camera list can set it; nothing is recorded on a phone.
     var recordAs: String?
     /// When the picture was lost, if it is lost now (main thread only).
@@ -28,6 +28,9 @@ final class LivePlayer: ObservableObject {
     private var audioFormat: AudioFormat?
     private let q = DispatchQueue(label: "player", qos: .userInteractive)
     private var client: RTSPClient?
+    /// The same camera reached through a Camdwell server's web address, when that is how it is watched.
+    private var server: ServerStream?
+    private var serverAudio: ServerSound?
     private var format: CMVideoFormatDescription?
     private var waitKey = true
     private var gen = 0
@@ -61,6 +64,8 @@ final class LivePlayer: ObservableObject {
         q.async {
             self.gen += 1
             self.client?.stop(); self.client = nil; self.url = nil
+            self.server?.stop(); self.server = nil
+            self.serverAudio?.stop(); self.serverAudio = nil
             self.sound.stop()
             DispatchQueue.main.async { self.live = false }
         }
@@ -82,11 +87,14 @@ final class LivePlayer: ObservableObject {
     private func connect() {
         gen += 1
         let g = gen
-        client?.stop()
+        client?.stop(); client = nil
+        server?.stop(); server = nil
+        serverAudio?.stop(); serverAudio = nil
         format = nil; waitKey = true; lastKeyAt = 0
         lock.lock(); drawnCount = 0; lock.unlock()
         guard let url else { return }
         say("Connecting…", live: false)
+        if url.scheme?.hasPrefix("http") == true { connectServer(url, g); return }
         let c = RTSPClient(url: url, credentials: creds, queue: q)
         c.onParams = { [weak self] codec, sets in
             guard let self, g == self.gen else { return }
@@ -131,6 +139,51 @@ final class LivePlayer: ObservableObject {
         }
         client = c
         c.start()
+    }
+
+    /// The picture comes from a Camdwell server over its web address.
+    private func connectServer(_ url: URL, _ g: Int) {
+        let c = ServerStream(url: url, queue: q)
+        c.onParams = { [weak self] codec, sets in
+            guard let self, g == self.gen else { return }
+            self.format = LivePlayer.describe(codec, sets)
+            self.waitKey = true
+        }
+        c.onAU = { [weak self] nals, key in
+            guard let self, g == self.gen, let fmt = self.format else { return }
+            if self.waitKey { if !key { return }; self.waitKey = false }
+            guard let sb = LivePlayer.sample(nals, key: key, fmt) else { return }
+            let r = self.layer.sampleBufferRenderer
+            if r.status == .failed { r.flush(); self.waitKey = true; return }
+            r.enqueue(sb)
+            self.lock.lock(); self.drawnCount += 1; let first = self.drawnCount == 1; self.lock.unlock()
+            if first { self.failures = 0; self.say("Live", live: true); self.serverSound() }
+        }
+        c.onClose = { [weak self, weak c] why in
+            guard let self, g == self.gen else { return }
+            let refused = c?.loginRefused == true
+            self.say("No picture: \(why)." + (refused ? "" : " Trying again…"), live: false)
+            self.failures += 1
+            // recorded footage that has run out is not asked for again and again
+            if url.path.hasPrefix("/play/"), self.drawn > 0 { return }
+            let wait = refused ? 60.0 : min(3.0 * Double(self.failures), 30)
+            self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
+        }
+        server = c
+        // the address says whether the camera sends sound (see Library.syncServer)
+        let has = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "a" && !($0.value ?? "").isEmpty } == true
+        DispatchQueue.main.async { if self.hasSound != has { self.hasSound = has } }
+        c.start()
+    }
+
+    /// Starts or stops the server's sound for this camera, to match the speaker button. On the player's queue.
+    private func serverSound() {
+        guard let url, server != nil, url.path.hasPrefix("/live/") else { return }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let kind = items.first { $0.name == "a" }?.value ?? "", rate = Int(items.first { $0.name == "r" }?.value ?? "") ?? 8000
+        if soundOn, !kind.isEmpty, drawn > 0 {
+            if serverAudio == nil, let a = ServerSound(live: url, kind: kind, rate: rate, into: sound) { serverAudio = a; a.start() }
+        } else { serverAudio?.stop(); serverAudio = nil }
     }
 
     static func describe(_ codec: RTSPClient.Codec, _ sets: [Data]) -> CMVideoFormatDescription? {
