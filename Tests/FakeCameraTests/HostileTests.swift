@@ -219,9 +219,8 @@ struct HostileTests {
             return watch("rtsp://127.0.0.1:\(l.port)/x", nil, timeout: 35) { _ in false }
         }
         // This is a made-up hostile device, not a camera's known behaviour.
-        withKnownIssue("RTSPClient has no time limit on the handshake as a whole, only 15 s between bytes (Sources/CamKit/RTSPClient.swift:75): a device that trickles its answer keeps the player \"connecting\" indefinitely") {
-            #expect(w.closed != nil, "still waiting after \(Int(w.seconds)) s")
-        }
+        #expect(w.closed != nil && w.seconds < 33, "still waiting after \(Int(w.seconds)) s")
+        #expect(w.closed?.contains("30 seconds") == true, "\(w.closed ?? "-")")
     }
 
     /// The pairing of opening and closing tags that `blocks` replaced, kept here as the reference to compare with.

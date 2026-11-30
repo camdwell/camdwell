@@ -182,9 +182,7 @@ struct MatrixTests {
             defer { cam.stop() }
             return watch(cam.url("main"), cam.creds(), timeout: 8)
         }
-        withKnownIssue("CameraLogin.describe reconnects when a recorder hangs up after its 401 (Sources/CamKit/Login.swift:29) but RTSPClient does not (Sources/CamKit/RTSPClient.swift:84): such a device passes setup and then never plays") {
-            #expect(w.gotPicture, "\(w.closed ?? "timed out")")
-        }
+        #expect(w.gotPicture, "\(w.closed ?? "timed out")")
     }
 
     @Test("a login answered with stale=true and a new nonce is sent again, not reported as a wrong password")
@@ -197,9 +195,7 @@ struct MatrixTests {
         }
         #expect(failed == 0)
         // stale=TRUE as an Axis camera sends it when a nonce has expired: https://bugzilla.gnome.org/show_bug.cgi?id=635532
-        withKnownIssue("RTSPClient gives up on the second 401 without looking at `stale` (Sources/CamKit/RTSPClient.swift:190): an expired nonce is shown to the user as a refused password") {
-            #expect(w.gotPicture && !w.refused, "\(w.closed ?? "timed out")")
-        }
+        #expect(w.gotPicture && !w.refused, "\(w.closed ?? "timed out")")
     }
 
     @Test("a camera with all its viewer places taken: a clear message, no hang", arguments: ["hang up", "453"])
@@ -256,9 +252,7 @@ struct MatrixTests {
             defer { cam.stop() }
             return watch(cam.url("main"), cam.creds(), timeout: 19) { _ in false }
         }
-        withKnownIssue("RTSPClient sends its keep-alive every 20 s whatever `timeout=` the camera states (Sources/CamKit/RTSPClient.swift:228); a camera that enforces timeout=15 hangs up after 15 s, over and over") {
-            #expect(w.closed == nil, "dropped after \(Int(w.seconds)) s: \(w.closed ?? "")")
-        }
+        #expect(w.closed == nil, "dropped after \(Int(w.seconds)) s: \(w.closed ?? "")")
     }
 
     // MARK: ONVIF oddities
