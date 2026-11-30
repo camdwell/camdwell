@@ -719,6 +719,21 @@ enum DevTest {
             for (host, cr) in m { if lib.saveNVRLogin(host: host, user: cr["user"] ?? "", password: cr["pass"] ?? "") { n += 1 } }
             print("dev: stored \(n) recorder logins"); fflush(stdout)
         }
+        // `--dev-ptz-homestead`: gives each relayed camera that the Homestead app can turn (its config names them by relay stream)
+        // the same turn-and-zoom address and login here. Each camera is asked once; logins are read and used, never printed.
+        if args.contains("--dev-ptz-homestead"),
+           let d = try? Data(contentsOf: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Homestead/config.json")),
+           let cfg = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let ptz = cfg["ptz"] as? [String: [String: Any]] {
+            DispatchQueue.global(qos: .userInitiated).async {
+                for (key, e) in ptz.sorted(by: { $0.key < $1.key }) {
+                    guard let host = e["host"] as? String, let u = e["user"] as? String, let pw = e["pass"] as? String,
+                          let cam = DispatchQueue.main.sync(execute: { lib.cameras.first { $0.mainURL?.hasSuffix("/" + key) == true } }) else { continue }
+                    let r = lib.setUpPTZ(cam, address: host, user: u, password: pw)
+                    print("dev: ptz \(cam.name) at \(host): \(r)"); fflush(stdout)
+                }
+                print("dev: ptz done"); fflush(stdout)
+            }
+        }
         // `--dev-remove-ip a.b.c.d`: removes every picture of one device
         if let ip = arg("--dev-remove-ip") { for c in lib.cameras where c.ip == ip { lib.remove(c) }; print("dev: removed \(ip)"); fflush(stdout) }
         // `--dev-move real fake`: pretends a camera's address was `fake` all along, to test finding it again at `real` by its hardware address

@@ -1,0 +1,76 @@
+{
+  "" : {
+    "const-values" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell-primary.swiftconstvalues",
+    "dependencies" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell-primary.d",
+    "diagnostics" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell-primary.dia",
+    "emit-module-dependencies" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell-primary-emit-module.dia",
+    "pch" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Camdwell-primary.swiftdeps"
+  },
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/App.swift" : {
+    "index-unit-output-path" : "/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/App.o",
+    "llvm-bc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/App.bc",
+    "object" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/App.o"
+  },
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/Detection.swift" : {
+    "index-unit-output-path" : "/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Detection.o",
+    "llvm-bc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Detection.bc",
+    "object" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Detection.o"
+  },
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/LivePlayer.swift" : {
+    "index-unit-output-path" : "/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/LivePlayer.o",
+    "llvm-bc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/LivePlayer.bc",
+    "object" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/LivePlayer.o"
+  },
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/PTZ.swift" : {
+    "index-unit-output-path" : "/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/PTZ.o",
+    "llvm-bc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/PTZ.bc",
+    "object" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/PTZ.o"
+  },
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/Recorder.swift" : {
+    "index-unit-output-path" : "/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Recorder.o",
+    "llvm-bc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Recorder.bc",
+    "object" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Recorder.o"
+  },
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/Remote.swift" : {
+    "index-unit-output-path" : "/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Remote.o",
+    "llvm-bc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Remote.bc",
+    "object" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Remote.o"
+  },
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/Setup.swift" : {
+    "index-unit-output-path" : "/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Setup.o",
+    "llvm-bc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Setup.bc",
+    "object" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Setup.o"
+  },
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/SetupModel.swift" : {
+    "index-unit-output-path" : "/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/SetupModel.o",
+    "llvm-bc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/SetupModel.bc",
+    "object" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/SetupModel.o"
+  },
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/Snapshot.swift" : {
+    "index-unit-output-path" : "/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Snapshot.o",
+    "llvm-bc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Snapshot.bc",
+    "object" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Snapshot.o"
+  },
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/Sound.swift" : {
+    "index-unit-output-path" : "/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Sound.o",
+    "llvm-bc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Sound.bc",
+    "object" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Sound.o"
+  },
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/Store.swift" : {
+    "index-unit-output-path" : "/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Store.o",
+    "llvm-bc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Store.bc",
+    "object" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Store.o"
+  },
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/Timeline.swift" : {
+    "index-unit-output-path" : "/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Timeline.o",
+    "llvm-bc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Timeline.bc",
+    "object" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/Timeline.o"
+  },
+  "/Users/stephen/Claude/claude-camdwell/App/Sources/WebServer.swift" : {
+    "index-unit-output-path" : "/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/WebServer.o",
+    "llvm-bc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/WebServer.bc",
+    "object" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/Camdwell.build/Objects-normal/arm64/WebServer.o"
+  }
+}

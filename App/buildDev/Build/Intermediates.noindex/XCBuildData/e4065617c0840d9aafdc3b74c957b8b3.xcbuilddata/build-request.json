@@ -1,0 +1,66 @@
+{
+  "buildCommand" : {
+    "command" : "build",
+    "skipDependencies" : false,
+    "style" : "buildOnly"
+  },
+  "configuredTargets" : [
+    {
+      "guid" : "dc5a494dac95f28d04969203da2c4062054ef06761722eeb674eba2f7ac3e168"
+    }
+  ],
+  "containerPath" : "/Users/stephen/Claude/claude-camdwell/App/Camdwell.xcodeproj",
+  "continueBuildingAfterErrors" : false,
+  "dependencyScope" : "workspace",
+  "enableIndexBuildArena" : false,
+  "hideShellScriptEnvironment" : false,
+  "parameters" : {
+    "action" : "build",
+    "activeArchitecture" : "arm64",
+    "activeRunDestination" : {
+      "disableOnlyActiveArch" : false,
+      "hostTargetedPlatform" : null,
+      "platform" : "macosx",
+      "sdk" : "macosx27.2",
+      "sdkVariant" : "macos",
+      "supportedArchitectures" : [
+        "arm64e",
+        "arm64",
+        "x86_64"
+      ],
+      "targetArchitecture" : "arm64"
+    },
+    "arenaInfo" : {
+      "buildIntermediatesPath" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex",
+      "buildProductsPath" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Products",
+      "derivedDataPath" : "/Users/stephen/Claude/claude-camdwell/App/buildDev",
+      "indexDataStoreFolderPath" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Index.noindex/DataStore",
+      "indexEnableDataStore" : true,
+      "indexPCHPath" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Index.noindex/PrecompiledHeaders",
+      "pchPath" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/PrecompiledHeaders"
+    },
+    "configurationName" : "Release",
+    "overrides" : {
+      "commandLine" : {
+        "table" : {
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS" : "DEVTOOLS"
+        }
+      },
+      "synthesized" : {
+        "table" : {
+          "ACTION" : "build",
+          "ENABLE_PREVIEWS" : "NO",
+          "ENABLE_XOJIT_PREVIEWS" : "YES",
+          "ONLY_ACTIVE_ARCH" : "YES",
+          "TOOLCHAINS" : "com.apple.dt.toolchain.Metal.32023.922.4 $(inherited)"
+        }
+      }
+    }
+  },
+  "schemeCommand" : "launch",
+  "showNonLoggedProgress" : true,
+  "useDryRun" : false,
+  "useImplicitDependencies" : true,
+  "useLegacyBuildLocations" : false,
+  "useParallelTargets" : true
+}

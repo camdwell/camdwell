@@ -1,0 +1,12 @@
+{
+  "/Users/stephen/Claude/claude-camdwell/Sources/CamKit/Audio.swift" : {
+    "abi-baseline-json" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/CamKit-t.build/Objects-normal/arm64/CamKit.abi.json",
+    "const-values" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/CamKit-t.build/Objects-normal/arm64/CamKit-primary.swiftconstvalues",
+    "dependencies" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/CamKit-t.build/Objects-normal/arm64/CamKit-primary.d",
+    "diagnostics" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/CamKit-t.build/Objects-normal/arm64/CamKit-primary.dia",
+    "objc-header" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/CamKit-t.build/Objects-normal/arm64/CamKit-Swift.h",
+    "swiftdoc" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/CamKit-t.build/Objects-normal/arm64/CamKit.swiftdoc",
+    "swiftmodule" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/CamKit-t.build/Objects-normal/arm64/CamKit.swiftmodule",
+    "swiftsourceinfo" : "/Users/stephen/Claude/claude-camdwell/App/buildDev/Build/Intermediates.noindex/Camdwell.build/Release/CamKit-t.build/Objects-normal/arm64/CamKit.swiftsourceinfo"
+  }
+}
