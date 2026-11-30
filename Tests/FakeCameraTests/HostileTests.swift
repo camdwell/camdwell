@@ -180,9 +180,23 @@ struct HostileTests {
 
     @Test("an answer with a negative Content-Length does not bring the program down")
     func negativeContentLength() async {
-        await withKnownIssue("RTSPClient.parse turns a negative Content-Length into a backwards range and traps (Sources/CamKit/RTSPClient.swift:155-157): one bad answer from any device on the network ends the whole app") {
-            await #expect(processExitsWith: .success) { runNegativeContentLength() }
+        await #expect(processExitsWith: .success) { runNegativeContentLength() }
+    }
+
+    @Test("a negative or enormous Content-Length ends the stream with a message, at once", arguments: ["-5", "-9223372036854775808", "5000000", "99999999999999999999"])
+    func badContentLength(_ length: String) async {
+        let w = await offThread { () -> Watched in
+            let l = FakeListener { conn in
+                guard let (head, _) = conn.readMessage(timeout: 5) else { return }
+                conn.write("RTSP/1.0 200 OK\r\nCSeq: \(headerValue("CSeq", head) ?? "1")\r\nContent-Type: application/sdp\r\nContent-Length: \(length)\r\n\r\n")
+                _ = conn.read(timeout: 3)
+            }!
+            defer { l.stop() }
+            return watch("rtsp://127.0.0.1:\(l.port)/x", nil, timeout: 8)
         }
+        #expect(!w.gotPicture)
+        #expect(w.closed != nil && w.seconds < 5, "\(w.closed ?? "still open") after \(Int(w.seconds)) s")
+        if length == "5000000" { #expect(w.closed?.contains("too large") == true, "\(w.closed ?? "-")") }
     }
 
     @Test("thousands of malformed RTP packets do not bring the program down", arguments: [1, 2, 3])

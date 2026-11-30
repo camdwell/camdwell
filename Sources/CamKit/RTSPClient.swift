@@ -21,6 +21,9 @@ public final class RTSPClient {
     /// The last failure was the camera refusing the login.
     public private(set) var loginRefused = false
 
+    /// The longest body accepted on an RTSP reply.
+    static let maxReplyBody = 1_000_000
+
     private let creds: Credentials?
     private var challenge: AuthChallenge?
     private var lastRequest: (String, String, [String])?
@@ -152,7 +155,13 @@ public final class RTSPClient {
                         hdr[k] = v
                     }
                 }
-                let clen = Int(hdr["content-length"] ?? "0") ?? 0
+                // a reply's body is a few kilobytes at most (an SDP); a negative length is read as none, and one beyond
+                // a megabyte is a protocol error, which ends the stream cleanly rather than waiting for it
+                let clen = max(0, Int(hdr["content-length"] ?? "0") ?? 0)
+                if clen > RTSPClient.maxReplyBody {
+                    fail("the camera sent an answer that is too large to be right")
+                    return
+                }
                 if n - (end + 4) < clen { break }
                 let body = String(decoding: buf[(end + 4)..<(end + 4 + clen)], as: UTF8.self)
                 off = end + 4 + clen
