@@ -102,7 +102,7 @@ function attach(tile,cam){
 }
 
 // ---- screens
-function cols(n){const w=innerWidth-16,h=innerHeight-122;let best=1,bw=0;for(let c=1;c<=Math.min(n,8);c++){const r=Math.ceil(n/c),x=Math.min(w/c,h/r*16/9);if(x>bw){bw=x;best=c}}return best}
+function cols(n){const t=+(localStorage.getItem('tiles')||0);if(t>0)return t;const w=innerWidth-16,h=innerHeight-122;let best=1,bw=0;for(let c=1;c<=Math.min(n,8);c++){const r=Math.ceil(n/c),x=Math.min(w/c,h/r*16/9);if(x>bw){bw=x;best=c}}return best}
 function cameraWall(cam,walls){
   dlg.showModal();
   dlg.innerHTML='<h2>Wall for '+esc(cam.name)+'</h2><p>Choose the wall this camera is shown on, or type a new name to make a new wall.</p>'+
@@ -119,8 +119,9 @@ function wall(){
   const wallOf=c=>c.group||'Home', walls=['Home']; state.cameras.forEach(c=>{if(!walls.includes(wallOf(c)))walls.push(wallOf(c))});
   if(!walls.includes(curWall))curWall='Home';
   const cams=state.cameras.filter(c=>wallOf(c)===curWall), n=cams.length, total=state.cameras.length;
-  app.innerHTML='<header><b>Camdwell</b>'+(walls.length>1?'<select id="wallSel" title="Choose which wall to show">'+walls.map(w=>'<option '+(w===curWall?'selected':'')+'>'+esc(w)+'</option>').join('')+'</select>':'')+'<span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><button onclick="addCameras()">+ Add cameras</button><button onclick="eventsList()">Events</button><button onclick="settings()">Settings</button><button onclick="signOut()">Sign out</button></header><div id="banner" style="display:none"></div>'+
+  app.innerHTML='<header><b>Camdwell</b>'+(walls.length>1?'<select id="wallSel" title="Choose which wall to show">'+walls.map(w=>'<option '+(w===curWall?'selected':'')+'>'+esc(w)+'</option>').join('')+'</select>':'')+'<span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><select id="tilesSel" title="How many tiles sit side by side">'+[0,1,2,3,4,5,6,8].map(t=>'<option value="'+t+'" '+(t==+(localStorage.getItem('tiles')||0)?'selected':'')+'>'+(t?t+' across':'Fit all')+'</option>').join('')+'</select><button onclick="addCameras()">+ Add cameras</button><button onclick="eventsList()">Events</button><button onclick="settings()">Settings</button><button onclick="signOut()">Sign out</button></header><div id="banner" style="display:none"></div>'+
     (total?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(Math.max(n,1))+',1fr);padding-bottom:58px"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Camdwell can look for the cameras on your network.</p><button class="primary" onclick="addCameras()">Find my cameras</button></div>');
+  const ts=$('#tilesSel'); if(ts)ts.onchange=()=>{localStorage.setItem('tiles',ts.value);wall()};
   const sel=$('#wallSel'); if(sel)sel.onchange=()=>{curWall=sel.value;localStorage.setItem('wall',curWall);wall()};
   const grid=$('#grid'); if(!grid)return; const shown=[];
   for(const cam of cams){

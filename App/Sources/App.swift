@@ -120,6 +120,8 @@ struct WallView: View {
     @State private var newName = ""
     @State private var moving: SavedCamera?
     @State private var steering: SavedCamera?
+    /// How many tiles sit side by side; 0 fits them all in the window.
+    @AppStorage("tilesAcross") private var across = 0
     @State private var newWall = ""
     @State private var showEvents = false
 
@@ -131,7 +133,7 @@ struct WallView: View {
                     EnlargedView(cam: lib.cameras.first { $0.id == cam.id } ?? cam) { enlarged = nil }
                 } else {
                     GeometryReader { g in
-                        let cols = WallView.columns(lib.visible.count, g.size)
+                        let cols = across > 0 ? across : WallView.columns(lib.visible.count, g.size)
                         ScrollView {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: cols), spacing: 8) {
                                 ForEach(lib.visible) { cam in
@@ -182,6 +184,15 @@ struct WallView: View {
                         Label(lib.wall, systemImage: "rectangle.grid.2x2").labelStyle(.titleAndIcon)
                     }.help("Choose which wall to show")
                 }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Picker("Tiles across", selection: $across) {
+                        Text("Fit All in the Window").tag(0)
+                        ForEach([1, 2, 3, 4, 5, 6, 8], id: \.self) { n in Text("\(n) Across").tag(n) }
+                    }.pickerStyle(.inline)
+                } label: { Label("Tiles", systemImage: "square.grid.3x3").labelStyle(.titleAndIcon) }
+                .help("How many tiles sit side by side")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button { showEvents = true } label: { Label("Events", systemImage: "figure.walk.motion").labelStyle(.titleAndIcon) }

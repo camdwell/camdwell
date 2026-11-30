@@ -35,6 +35,7 @@ struct RootView: View {
     /// Goes up when the enlarged view closes, so tiles take their video layers back.
     @State private var tick = 0
 
+    @AppStorage("tilesAcross") private var across = 0
     var body: some View {
         NavigationStack {
             Group {
@@ -56,6 +57,15 @@ struct RootView: View {
                         }
                         .accessibilityLabel("Wall: \(lib.wall). Choose another wall")
                     } else { Text("Camdwell").font(.headline) }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Tiles across", selection: $across) {
+                            Text("Automatic").tag(0)
+                            ForEach([1, 2, 3, 4, 5, 6], id: \.self) { n in Text(n == 1 ? "1 across" : "\(n) across").tag(n) }
+                        }
+                    } label: { Image(systemName: "square.grid.2x2") }
+                    .accessibilityLabel("How many tiles across")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -118,13 +128,18 @@ struct WallScreen: View {
     @State private var removing: SavedCamera?
     @State private var steering: SavedCamera?
     @State private var text = ""
+    /// How many tiles sit side by side; 0 lets the width of the screen decide.
+    @AppStorage("tilesAcross") private var across = 0
+    private var columns: [GridItem] {
+        across > 0 ? Array(repeating: GridItem(.flexible(), spacing: 8), count: across) : [GridItem(.adaptive(minimum: 165), spacing: 8)]
+    }
 
     var body: some View {
         ScrollView {
             if lib.visible.isEmpty {
                 Text("No cameras on this wall yet.").foregroundStyle(.secondary).padding(.top, 80)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), spacing: 8)], spacing: 8) {
+            LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(lib.visible) { cam in
                     WallTile(cam: cam, tick: tick)
                         .onTapGesture { enlarged = cam }
