@@ -38,6 +38,10 @@ struct SavedCamera: Codable, Identifiable, Equatable {
     var server: String?
     var serverID: String?
     var serverRecords: Bool?
+    /// For a camera this device reaches directly: a Camdwell server that records the same camera, and its name there,
+    /// so that looking back plays the server's recording.
+    var recServer: String?
+    var recID: String?
 }
 
 /// What is kept in the Keychain for one device: its login and its stream addresses (some cameras write the login into those).
@@ -235,6 +239,12 @@ final class Library: ObservableObject {
             c.ptzService = turns ? "server" : nil; c.ptzProfile = turns ? id : nil
             if new { cameras.append(c); added += 1 } else if let i = cameras.firstIndex(where: { $0.id == c.id }) { cameras[i] = c }
         }
+        // A camera this device also reaches directly gets its look-back from the server's recording of it.
+        for i in cameras.indices where cameras[i].server == nil && cameras[i].mainURL == nil {
+            let match = list.first { ($0["ip"] as? String) == cameras[i].ip && !($0["liveOnly"] as? Bool ?? false) }
+            if let id = match?["id"] as? String { cameras[i].recServer = base; cameras[i].recID = id }
+            else if cameras[i].recServer == base { cameras[i].recServer = nil; cameras[i].recID = nil }
+        }
         let gone = cameras.filter { $0.server == base && !seen.contains($0.serverID ?? "") }
         cameras.removeAll { c in gone.contains { $0.id == c.id } }
         save(); settleWall(); startStreams()
@@ -244,6 +254,7 @@ final class Library: ObservableObject {
     /// Takes a server's cameras off the walls and forgets its password.
     func removeServer(_ base: String) {
         cameras.removeAll { $0.server == base }
+        for i in cameras.indices where cameras[i].recServer == base { cameras[i].recServer = nil; cameras[i].recID = nil }
         ServerLink.shared.forget(base)
         save(); settleWall(); startStreams()
     }
@@ -440,11 +451,11 @@ final class Library: ObservableObject {
     func login(_ cam: SavedCamera) -> Credentials? { secret(cam.ip).map { Credentials(user: $0.user, password: $0.password, allowPlain: $0.allowPlain ?? false) } }
 
     /// Whether this camera's recorder can be asked for old footage.
-    func canLookBack(_ cam: SavedCamera) -> Bool { if cam.server != nil { return cam.serverRecords == true }; return cam.nvrHost != nil && cam.nvrTrack != nil && nvrSecret(cam.nvrHost ?? "") != nil }
+    func canLookBack(_ cam: SavedCamera) -> Bool { if cam.server != nil { return cam.serverRecords == true }; if cam.recServer != nil, cam.recID != nil { return true }; return cam.nvrHost != nil && cam.nvrTrack != nil && nvrSecret(cam.nvrHost ?? "") != nil }
 
     /// The recorded-video stream for a time, straight from the camera's recorder. `span` seconds are asked for.
     func lookBack(_ cam: SavedCamera, from: Date, span: TimeInterval = 7200) -> (URL, Credentials)? {
-        if let base = cam.server, let id = cam.serverID {
+        if let base = cam.server ?? cam.recServer, let id = cam.server != nil ? cam.serverID : cam.recID {
             // the server's own recording, from the nearest complete picture at or before that moment
             guard let u = URL(string: "\(base)/play/\(id).mp4?t=\(Int(from.timeIntervalSince1970))") else { return nil }
             return (u, Credentials(user: "", password: ""))

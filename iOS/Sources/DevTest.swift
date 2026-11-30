@@ -122,6 +122,26 @@ enum DevTest {
             let ok = ServerLink.shared.save(ServerAccount(base: ServerLink.tidy(addr), password: "", accessID: m["id"], accessSecret: m["secret"]))
             say("server prefill \(addr): saved \(ok) · file removed \(!FileManager.default.fileExists(atPath: p))")
         }
+        // `--dev-resolve <name>`: says which addresses this device gets for a name, and how a plain request to it fares
+        if let name = arg("--dev-resolve") {
+            DispatchQueue.global().async {
+                var hints = addrinfo(), res: UnsafeMutablePointer<addrinfo>?
+                hints.ai_socktype = SOCK_STREAM
+                var found = [String]()
+                if getaddrinfo(name, "443", &hints, &res) == 0 {
+                    var p = res
+                    while let a = p {
+                        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                        if getnameinfo(a.pointee.ai_addr, a.pointee.ai_addrlen, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 { found.append(String(cString: host)) }
+                        p = a.pointee.ai_next
+                    }
+                    freeaddrinfo(res)
+                }
+                say("resolve \(name): \(found)")
+                let r = ServerLink.shared.call("https://" + name, "/api/state")
+                say("request to \(name): status \(r.status) signedIn \(r.json["signedIn"] ?? "-") version \(r.json["version"] ?? "-")")
+            }
+        }
         // `--dev-ptz-file <file>`: attaches turn and zoom to several relayed cameras from a JSON list of
         // {"stream": relay stream name, "host":.., "user":.., "pass":..}. Each camera is asked once; the file is deleted afterwards.
         if let p = arg("--dev-ptz-file"), let d = try? Data(contentsOf: URL(fileURLWithPath: p)), let list = try? JSONDecoder().decode([[String: String]].self, from: d) {

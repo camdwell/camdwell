@@ -90,6 +90,13 @@ struct RootView: View {
             EnlargedScreen(cam: lib.cameras.first { $0.id == cam.id } ?? cam)
         }
         .onAppear {
+            // the walls are brought into step with each server once at start: new cameras, removed ones, changed names
+            for base in lib.servers {
+                DispatchQueue.global(qos: .utility).async {
+                    let (r, list) = ServerLink.shared.cameras(base)
+                    if r == .ok { DispatchQueue.main.async { lib.syncServer(base, list) } }
+                }
+            }
             #if DEVTOOLS
             DevTest.start(lib: lib, setup: setup, panel: { panel = $0 }, enlarge: { enlarged = $0 })
             #endif
