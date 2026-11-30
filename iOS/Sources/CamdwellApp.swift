@@ -116,6 +116,7 @@ struct WallScreen: View {
     @State private var renaming: SavedCamera?
     @State private var moving: SavedCamera?
     @State private var removing: SavedCamera?
+    @State private var steering: SavedCamera?
     @State private var text = ""
 
     var body: some View {
@@ -130,6 +131,7 @@ struct WallScreen: View {
                         .contextMenu {
                             Button { text = cam.name; renaming = cam } label: { Label("Rename", systemImage: "pencil") }
                             Button { text = lib.group(of: cam); moving = cam } label: { Label("Move to Another Wall", systemImage: "rectangle.grid.2x2") }
+                            if cam.mainURL != nil { Button { steering = cam } label: { Label("Turn and Zoom…", systemImage: "arrow.up.and.down.and.arrow.left.and.right") } }
                             Button(role: .destructive) { removing = cam } label: { Label("Remove from Camdwell", systemImage: "trash") }
                         }
                         .accessibilityLabel(cam.name).accessibilityHint("Opens this camera large").accessibilityAddTraits(.isButton)
@@ -139,6 +141,7 @@ struct WallScreen: View {
             Text(summary).font(.footnote).foregroundStyle(.secondary).padding(.bottom, 14)
         }
         .refreshable { for p in Players.wall.values { p.wake() }; try? await Task.sleep(nanoseconds: 800_000_000) }
+        .sheet(item: $steering) { cam in PTZSetupForm(cam: cam) { steering = nil }.environmentObject(lib) }
         .alert("Rename camera", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $text)
             Button("Rename") { if let c = renaming { lib.rename(c, text) }; renaming = nil }

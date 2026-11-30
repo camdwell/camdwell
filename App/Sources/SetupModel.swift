@@ -28,6 +28,8 @@ final class SetupModel: ObservableObject {
     private var used = [String: Credentials]()        // the login that worked, per device
     /// Addresses already on the wall: listed, but not signed in to again.
     var existing = Set<String>()
+    /// Cameras another device's list named (address, and where each answers ONVIF): asked even when the search misses them.
+    var hinted = [String: String?]()
 
     var connected: Int { rows.filter { if case .ok = $0.state { return true } else { return false } }.count }
     var refused: Int { rows.filter { $0.selected && $0.state == .wrong }.count }
@@ -45,6 +47,15 @@ final class SetupModel: ObservableObject {
                 self.rows = found.map { d in
                     let have = self.existing.contains(d.ip)
                     return Row(device: d, selected: !have && d.kind != .possible && d.brand != "go2rtc", state: have ? .have : .idle)
+                }
+                for (ip, onvif) in self.hinted where !self.existing.contains(ip) {
+                    if let i = self.rows.firstIndex(where: { $0.device.ip == ip }) {
+                        if self.rows[i].device.onvif == nil { self.rows[i].device.onvif = onvif }
+                        self.rows[i].selected = true
+                    } else {
+                        var d = FoundDevice(ip: ip); d.onvif = onvif
+                        self.rows.insert(Row(device: d, selected: true), at: 0)
+                    }
                 }
                 self.phase = .results
                 done?()
@@ -99,9 +110,11 @@ final class SetupModel: ObservableObject {
     /// Puts every connected device on the wall.
     func finish(into lib: Library) -> Int {
         var n = 0, failed = 0
-        for r in rows {
-            guard let det = r.details, let c = used[r.device.ip] else { continue }
-            if lib.add(r.device, det, c) { n += det.channels.count } else { failed += 1 }
+        for i in rows.indices {
+            let r = rows[i]
+            guard case .ok = r.state, let det = r.details, let c = used[r.device.ip] else { continue }
+            // marked as on the wall, so closing the window afterwards does not add it a second time
+            if lib.add(r.device, det, c) { n += det.channels.count; rows[i].state = .have } else { failed += 1 }
         }
         note = failed == 0 ? "" : SetupModel.keychainNote(failed)
         return n

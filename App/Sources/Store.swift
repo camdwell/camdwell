@@ -19,6 +19,9 @@ struct SavedCamera: Codable, Identifiable, Equatable {
     var onvif: String?
     var ptzService: String?
     var ptzProfile: String?
+    /// For a camera shown through a relay or recorder: the camera's own address, where turn-and-zoom commands go.
+    /// Its login is kept in the Keychain apart from everything else.
+    var ptzHost: String?
     /// The wall this camera belongs to. nil or empty = the main "Home" wall.
     var group: String?
     /// A view-only camera (already recorded elsewhere, e.g. on an NVR): it streams only while its wall is shown and is never recorded here.
@@ -127,6 +130,7 @@ final class Library: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = dir.appendingPathComponent("cameras.json")
         if let d = try? Data(contentsOf: file), let c = try? JSONDecoder().decode([SavedCamera].self, from: d) { cameras = c }
+        if let d = try? Data(contentsOf: hintFile), let h = try? JSONDecoder().decode([String: SavedCamera].self, from: d) { hints = h }
         settleWall()
         startStreams()
         watch = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.check() }
@@ -161,15 +165,88 @@ final class Library: ObservableObject {
     /// login is in that other device's Keychain cannot come across this way. Returns how many were added and how many were left out.
     @discardableResult func importList(_ data: Data) -> (added: Int, skipped: Int) {
         guard let list = try? JSONDecoder().decode([SavedCamera].self, from: data) else { return (0, 0) }
-        var added = 0, skipped = 0
+        var added = 0, skipped = 0, renamed = false
         for var c in list {
-            guard let m = c.mainURL, !m.isEmpty else { skipped += 1; continue }
+            guard let m = c.mainURL, !m.isEmpty else {
+                // Its login stays on the other device, but its name, wall and where it answers are remembered, so that
+                // signing in to it here (Find Cameras) gives the same camera under the same name.
+                skipped += 1
+                hints["\(c.ip)#\(c.picture)"] = c
+                if let i = cameras.firstIndex(where: { $0.ip == c.ip && $0.picture == c.picture && $0.mainURL == nil }) {
+                    cameras[i].name = c.name; cameras[i].group = c.group; renamed = true
+                }
+                continue
+            }
             if cameras.contains(where: { $0.mainURL == m }) { continue }
             if cameras.contains(where: { $0.id == c.id }) { c.id = UUID() }
             cameras.append(c); added += 1
         }
-        if added > 0 { save(); settleWall(); startStreams() }
+        saveHints()
+        if added > 0 || renamed { save(); settleWall(); startStreams() }
         return (added, skipped)
+    }
+
+    /// What another device's camera list said about cameras whose login it kept: "address#picture" to its entry there.
+    private var hints = [String: SavedCamera]()
+    private var hintFile: URL { file.deletingLastPathComponent().appendingPathComponent("known-cameras.json") }
+    private func saveHints() { if let d = try? JSONEncoder().encode(hints) { try? d.write(to: hintFile, options: .atomic) } }
+    /// Cameras named in another device's list and not signed in to here yet: their address and where they answer ONVIF.
+    var hinted: [String: String?] {
+        var out = [String: String?]()
+        for h in hints.values where !cameras.contains(where: { $0.ip == h.ip && $0.mainURL == nil }) { out[h.ip] = h.onvif }
+        return out
+    }
+
+    // MARK: turn and zoom for a camera shown through a relay
+
+    /// The login used to turn and zoom: the camera's own, or the one saved for a relayed camera's real address.
+    func ptzLogin(_ cam: SavedCamera) -> Credentials? {
+        guard let h = cam.ptzHost else { return login(cam) }
+        return secret("ptz:" + h).map { Credentials(user: $0.user, password: $0.password, allowPlain: $0.allowPlain ?? false) }
+    }
+
+    enum PTZSetup { case ok, refused, cannotMove(String), unreachable, notSaved }
+
+    /// Asks the camera at `address` (its own address, optionally with ":port") once whether it accepts the login and
+    /// can turn, and if so attaches that to `cam`. Waits on the network: call it off the main thread.
+    func setUpPTZ(_ cam: SavedCamera, address: String, user: String, password: String) -> PTZSetup {
+        let parts = address.trimmingCharacters(in: .whitespaces).split(separator: ":").map(String.init)
+        guard let host = parts.first, ipValue(host) != nil else { return .unreachable }
+        let port = parts.count > 1 ? Int(parts[1]) : nil
+        let cr = Credentials(user: user, password: password)
+        // where ONVIF usually answers, the named port first; each is asked once, and a refused login ends the asking
+        for p in (port.map { [$0] } ?? [80, 8000, 2020, 8899, 8080, 5000]) {
+            let device = "http://\(host):\(p)/onvif/device_service"
+            guard let c = OnvifClient(ip: host, onvif: device, cr) else { continue }
+            switch c.details() {
+            case .wrongPassword: return .refused
+            case .unreachable: continue
+            case .noVideo(let why): return .cannotMove(why)
+            case .ok(let det):
+                guard let service = det.ptzService, let profile = det.channels.compactMap({ $0.ptzProfile }).first else {
+                    return .cannotMove("That camera answered, but says it cannot turn or zoom.")
+                }
+                let sec = DeviceSecret(user: user, password: password, allowPlain: false, streams: [])
+                var ok = false
+                DispatchQueue.main.sync {
+                    guard let d = try? JSONEncoder().encode(sec), Keychain.save("ptz:" + host, d),
+                          let i = self.cameras.firstIndex(where: { $0.id == cam.id }) else { return }
+                    self.secrets["ptz:" + host] = sec
+                    self.cameras[i].ptzHost = host; self.cameras[i].onvif = device
+                    self.cameras[i].ptzService = service; self.cameras[i].ptzProfile = profile
+                    self.save(); ok = true
+                }
+                return ok ? .ok : .notSaved
+            }
+        }
+        return .unreachable
+    }
+
+    func removePTZ(_ cam: SavedCamera) {
+        guard let i = cameras.firstIndex(where: { $0.id == cam.id }), let h = cameras[i].ptzHost else { return }
+        cameras[i].ptzHost = nil; cameras[i].onvif = nil; cameras[i].ptzService = nil; cameras[i].ptzProfile = nil
+        if !cameras.contains(where: { $0.ptzHost == h }) { Keychain.delete("ptz:" + h); secrets["ptz:" + h] = nil }
+        save()
     }
 
     /// Adds one stream by its address (no login in the Keychain; a login may be written into the address itself).
@@ -285,11 +362,13 @@ final class Library: ObservableObject {
         let kept = Dictionary(cameras.filter { $0.ip == d.ip }.map { ($0.picture, $0) }, uniquingKeysWith: { a, _ in a })
         cameras.removeAll { $0.ip == d.ip }
         for (i, ch) in det.channels.enumerated() {
-            let name = kept[i]?.name ?? Library.niceName(d, det, picture: i, of: det.channels.count)
+            let hint = hints["\(d.ip)#\(i)"]
+            let name = kept[i]?.name ?? hint?.name ?? Library.niceName(d, det, picture: i, of: det.channels.count)
             cameras.append(SavedCamera(name: name, ip: d.ip, maker: det.manufacturer ?? d.brand, model: det.model ?? d.model,
                                        picture: i, width: ch.main.width, height: ch.main.height, mac: d.mac,
                                        onvif: d.onvif, ptzService: det.ptzService, ptzProfile: ch.ptzProfile))
             if let k = kept[i] { cameras[cameras.count - 1].id = k.id }          // and their place in the recording
+            cameras[cameras.count - 1].group = kept[i]?.group ?? hint?.group
         }
         save()
         settleWall()
@@ -336,6 +415,7 @@ final class Library: ObservableObject {
         let sec = DeviceSecret(user: user, password: password, allowPlain: true, streams: [])
         guard let d = try? JSONEncoder().encode(sec), Keychain.save("nvr:" + host, d) else { return false }
         secrets["nvr:" + host] = sec
+        objectWillChange.send()            // screens that say whether a login is saved show it at once
         return true
     }
 

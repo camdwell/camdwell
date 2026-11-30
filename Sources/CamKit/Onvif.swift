@@ -231,8 +231,18 @@ public final class OnvifClient {
             return Preset(id: t, name: tag("Name", b.body) ?? "View \(t)")
         }
         // other firmware lists every slot it has (255 of them, "Preset001"...) whether or not a view was saved in it
-        let generic = list.filter { $0.name.range(of: "^Preset ?\\d+$", options: .regularExpression) != nil }.count
-        if list.count > 32, generic == list.count { list = Array(list.prefix(16)) }
+        // (Hikvision lists 300). The ones somebody named are kept, with the first few unnamed ones.
+        func unnamed(_ p: Preset) -> Bool { p.name.range(of: "^Preset ?\\d+$", options: .regularExpression) != nil }
+        if list.count > 32 {
+            let named = list.filter { !unnamed($0) }.count
+            var spare = max(3, 16 - named)
+            list = list.filter { p in
+                if !unnamed(p) { return true }
+                spare -= 1
+                return spare >= 0
+            }
+            if list.count > 40 { list = Array(list.prefix(40)) }
+        }
         return list
     }
 

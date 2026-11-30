@@ -78,7 +78,7 @@ public enum CamDiscovery {
     static let wsdGroup: UInt32 = 239 << 24 | 255 << 16 | 255 << 8 | 250
     /// 554 and 8554 are RTSP; 80, 8080, 8899 and 2020 are where ONVIF usually answers; 8000 (Hikvision), 37777 (Dahua)
     /// and 34567 (Xiongmai) are the makers' own service ports.
-    static let ports: [UInt16] = [554, 8554, 80, 8080, 8899, 2020, 8000, 37777, 34567]
+    static let ports: [UInt16] = [554, 8554, 80, 8080, 8899, 2020, 5000, 8000, 37777, 34567]
 
     private static func probe() -> Data {
         let id = UUID().uuidString.lowercased()
@@ -193,7 +193,7 @@ public enum CamDiscovery {
                 lock.unlock()
             }
             // ONVIF's clock question is answered without a login, which makes it a safe way to confirm ONVIF
-            var onvifPorts = [80, 8080, 8899, 2020].filter { e.open.contains(UInt16($0)) }
+            var onvifPorts = [80, 8080, 8899, 2020, 5000].filter { e.open.contains(UInt16($0)) }
             if let x = e.onvif, let u = URL(string: x), let p = u.port ?? Optional(80), !onvifPorts.contains(p) { onvifPorts.insert(p, at: 0) }
             for port in onvifPorts where !e.onvifConfirmed {
                 let path = e.onvif.flatMap { URL(string: $0) }.flatMap { ($0.port ?? 80) == port ? $0.path : nil } ?? "/onvif/device_service"

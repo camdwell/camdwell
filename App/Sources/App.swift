@@ -119,6 +119,7 @@ struct WallView: View {
     @State private var renaming: SavedCamera?
     @State private var newName = ""
     @State private var moving: SavedCamera?
+    @State private var steering: SavedCamera?
     @State private var newWall = ""
     @State private var showEvents = false
 
@@ -146,6 +147,7 @@ struct WallView: View {
                                                     Button((now == v ? "✓ " : "    ") + title) { Detection.setLevel(id, v) }
                                                 }
                                             }
+                                            if cam.mainURL != nil { Button("Turn and Zoom…") { steering = cam } }
                                             if cam.mainURL == nil {
                                                 Button("Open This Camera's Own Settings Page") { if let u = URL(string: "http://\(cam.ip)") { NSWorkspace.shared.open(u) } }
                                             }
@@ -204,6 +206,7 @@ struct WallView: View {
             }
             #endif
         }
+        .sheet(item: $steering) { cam in PTZSetupForm(cam: cam) { steering = nil }.environmentObject(lib).formStyle(.grouped).frame(width: 460, height: 420) }
         .alert("Which wall should this camera be on?", isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } })) {
             TextField("Wall name", text: $newWall)
             Button("Move") { if let c = moving { lib.move(c, toWall: newWall) }; moving = nil }

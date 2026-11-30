@@ -18,6 +18,10 @@ struct EnlargedScreen: View {
     @State private var askedAt = Date()
     @State private var zoom: CGFloat = 1
     @State private var pinch: CGFloat = 1
+    /// Where a zoomed picture has been dragged to, the drag in progress, and the picture's size on screen.
+    @State private var moved = CGSize.zero
+    @State private var drag = CGSize.zero
+    @State private var shown = CGSize.zero
     /// On a phone held sideways the controls stay out of the picture's way until asked for.
     @State private var panel = false
 
@@ -112,13 +116,25 @@ struct EnlargedScreen: View {
         }
     }
 
+    /// Keeps a dragged picture from leaving its frame: it can move only as far as the zoom has pushed its edges out.
+    private func held(_ o: CGSize) -> CGSize {
+        let z = max(zoom * pinch, 1), mx = shown.width * (z - 1) / 2, my = shown.height * (z - 1) / 2
+        return CGSize(width: min(max(o.width, -mx), mx), height: min(max(o.height, -my), my))
+    }
+
     private var video: some View {
         TileView(cam: cam, player: player, large: true, under: recorded ? nil : Players.wall[cam.id],
                  waiting: recorded ? "Asking the recorder for this time… If nothing appears, it has no footage from then, or cannot be reached." : nil)
             .aspectRatio(16 / 9, contentMode: .fit)
+            .background(GeometryReader { g in Color.clear.onAppear { shown = g.size }.onChange(of: g.size) { _, n in shown = n; moved = held(moved) } })
             .scaleEffect(zoom * pinch)
-            .gesture(MagnifyGesture().onChanged { pinch = $0.magnification }.onEnded { _ in zoom = min(max(zoom * pinch, 1), 6); pinch = 1 })
-            .onTapGesture(count: 2) { if zoom > 1 { withAnimation { zoom = 1 } } else { dismiss() } }
+            .offset(held(CGSize(width: moved.width + drag.width, height: moved.height + drag.height)))
+            .gesture(MagnifyGesture().onChanged { pinch = $0.magnification }.onEnded { _ in zoom = min(max(zoom * pinch, 1), 6); pinch = 1; withAnimation { moved = held(moved) } })
+            // a zoomed picture is dragged about to see its other parts; at full size the drag is left to the screen
+            .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { drag = $0.translation }
+                .onEnded { v in moved = held(CGSize(width: moved.width + v.translation.width, height: moved.height + v.translation.height)); drag = .zero },
+                including: zoom * pinch > 1.01 ? .all : .subviews)
+            .onTapGesture(count: 2) { if zoom > 1 { withAnimation { zoom = 1; moved = .zero } } else { dismiss() } }
             .clipped()
             .frame(maxWidth: .infinity)
             .accessibilityLabel(recorded ? "Recorded picture from \(cam.name)" : "Live picture from \(cam.name)")
@@ -245,7 +261,7 @@ struct PhonePTZPad: View {
             if !ptz.note.isEmpty { Text(ptz.note).font(.caption).foregroundStyle(.orange) }
         }
         .padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 14))
-        .onAppear { ptz.attach(cam, lib.login(cam)) }
+        .onAppear { ptz.attach(cam, lib.ptzLogin(cam)) }
         .onDisappear { ptz.stop() }
     }
 }

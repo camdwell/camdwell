@@ -20,7 +20,7 @@ final class PTZController: ObservableObject {
 
     func attach(_ cam: SavedCamera, _ login: Credentials?) {
         guard let login, let s = cam.ptzService.flatMap({ URL(string: $0) }), let p = cam.ptzProfile else { return }
-        client = OnvifClient(ip: cam.ip, onvif: cam.onvif, login)
+        client = OnvifClient(ip: cam.ptzHost ?? cam.ip, onvif: cam.onvif, login)
         service = s; profile = p
         q.async { [weak self] in
             guard let self, let c = self.client else { return }
@@ -103,8 +103,70 @@ struct PTZPad: View {
         .padding(12)
         .background(.black.opacity(0.55), in: .rect(cornerRadius: 14))
         .foregroundStyle(.white)
-        .onAppear { ptz.attach(cam, lib.login(cam)) }
+        .onAppear { ptz.attach(cam, lib.ptzLogin(cam)) }
         .onDisappear { ptz.stop() }
     }
 }
 #endif
+
+
+/// Attaches turn and zoom to a camera that is shown through a relay or a recorder, by asking the camera itself once.
+struct PTZSetupForm: View {
+    @EnvironmentObject var lib: Library
+    let cam: SavedCamera
+    var done: () -> Void
+    @State private var address = ""
+    @State private var user = "admin"
+    @State private var password = ""
+    @State private var checking = false
+    @State private var outcome = ""
+    @State private var good = false
+
+    private var current: SavedCamera { lib.cameras.first { $0.id == cam.id } ?? cam }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("The camera's own address, e.g. 192.168.1.50", text: $address).autocorrectionDisabled()
+                #if os(iOS)
+                    .textInputAutocapitalization(.never).keyboardType(.numbersAndPunctuation)
+                #endif
+                TextField("User name", text: $user).autocorrectionDisabled()
+                #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                #endif
+                SecureField("Password", text: $password)
+            } header: { Text("Turn and zoom for \(cam.name)") } footer: {
+                Text("This picture comes through a relay or a recorder, which cannot pass on turn-and-zoom commands. Type the camera's own address and login: Camdwell asks the camera once, and keeps the login in the Keychain. This device must be able to reach that address.")
+            }
+            Section {
+                Button { save() } label: { HStack { Text(checking ? "Asking the camera…" : "Check and Save"); if checking { Spacer(); ProgressView().controlSize(.small) } } }
+                    .disabled(checking || password.isEmpty || address.trimmingCharacters(in: .whitespaces).isEmpty || user.trimmingCharacters(in: .whitespaces).isEmpty)
+                if !outcome.isEmpty { Label(outcome, systemImage: good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(good ? .green : .orange) }
+                if current.ptzHost != nil {
+                    Button("Remove Turn and Zoom from This Camera", role: .destructive) { lib.removePTZ(cam); outcome = "Removed."; good = true }
+                }
+                Button(good ? "Done" : "Cancel") { done() }
+            }
+        }
+        .onAppear { if let h = current.ptzHost { address = h } }
+    }
+
+    private func save() {
+        let a = address, u = user.trimmingCharacters(in: .whitespaces), p = password
+        checking = true; outcome = ""
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = lib.setUpPTZ(cam, address: a, user: u, password: p)
+            DispatchQueue.main.async {
+                checking = false; good = false
+                switch r {
+                case .ok: good = true; outcome = "The camera accepted it. Open the camera large to turn and zoom it."
+                case .refused: outcome = "The camera refused that login. Nothing was saved. Check it before trying again: cameras lock after a few wrong passwords."
+                case .cannotMove(let why): outcome = why
+                case .unreachable: outcome = "No camera answered at that address from the network this device is on."
+                case .notSaved: outcome = "The login could not be saved on this device."
+                }
+            }
+        }
+    }
+}

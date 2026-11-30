@@ -89,6 +89,21 @@ enum DevTest {
         if args.contains("--dev-scan") {
             setup.scan { say("scan found \(setup.rows.count): " + setup.rows.map { "\($0.device.ip) \($0.device.brand ?? "?") \($0.device.kind)" }.joined(separator: ", ")) }
         }
+        // `--dev-ptz-setup <camera name> --dev-ptz-address <ip[:port]> --dev-ptz-login <file>`: attaches turn and zoom to a relayed
+        // camera with the login in a JSON file {"user":..,"pass":..}, then says what the camera offers. Nothing is moved.
+        if let name = arg("--dev-ptz-setup"), let addr = arg("--dev-ptz-address"), let p = arg("--dev-ptz-login"), let d = try? Data(contentsOf: URL(fileURLWithPath: p)),
+           let m = try? JSONDecoder().decode([String: String].self, from: d), let cam = lib.cameras.first(where: { $0.name == name }) {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let r = lib.setUpPTZ(cam, address: addr, user: m["user"] ?? "", password: m["pass"] ?? "")
+                DispatchQueue.main.async {
+                    let now = lib.cameras.first { $0.id == cam.id }
+                    if let now, let login = lib.ptzLogin(now), let sv = now.ptzService.flatMap({ URL(string: $0) }), let pr = now.ptzProfile, let c = OnvifClient(ip: now.ptzHost ?? now.ip, onvif: now.onvif, login) {
+                        DispatchQueue.global().async { let n = c.presets(service: sv, profile: pr).map { $0.name }; say("ptz saved views (the way the pad asks): \(n.count) \(n.prefix(4))") }
+                    }
+                    say("ptz setup \(name): \(r) · service \(now?.ptzService ?? "-") profile \(now?.ptzProfile ?? "-") login kept \(now.flatMap { lib.ptzLogin($0) } != nil)")
+                }
+            }
+        }
         // `--dev-setup-relay http://host:1984 --dev-net 192.168.1. --dev-only ip,ip`: signs in to the named cameras with the login a
         // go2rtc relay already holds for each address. Logins are read and used here and never printed.
         if let relay = arg("--dev-setup-relay"), let cfg = URL(string: relay + "/api/config").flatMap({ try? String(contentsOf: $0, encoding: .utf8) }) {
@@ -102,6 +117,7 @@ enum DevTest {
                 logins[host] = Credentials(user: u.removingPercentEncoding ?? u, password: (c.password ?? "").removingPercentEncoding ?? "")
             }
             say("the relay holds logins for \(logins.count) of the named addresses")
+            setup.existing = Set(lib.cameras.map { $0.ip }); setup.hinted = lib.hinted
             setup.scan {
                 let rows = setup.rows.filter { logins[$0.device.ip] != nil }
                 say("scan found \(setup.rows.count) devices, \(rows.count) of them named")

@@ -30,8 +30,11 @@ struct FindScreen: View {
                 }
             }
         }
+        // cameras that signed in go onto the wall however this screen is closed
+        .onDisappear { if model.connected > 0 { _ = model.finish(into: lib) } }
         .onAppear {
             model.existing = Set(lib.cameras.map { $0.ip })
+            model.hinted = lib.hinted
             if model.phase == .welcome || model.rows.isEmpty { model.scan() }
         }
     }
