@@ -271,9 +271,7 @@ struct MatrixTests {
         }
         #expect(ok, "login through chunked answers failed")
         // "Transfer-Encoding: chunked" is ordinary HTTP/1.1; which cameras use it for ONVIF could not be sourced
-        withKnownIssue("OnvifClient.call does not undo chunked transfer coding (Sources/CamKit/Onvif.swift:121): each answer looks cut off, is asked for three times with 2 s of waiting, and the chunk sizes stay in the XML") {
-            #expect(seconds < 6, "took \(Int(seconds)) s")
-        }
+        #expect(seconds < 6, "took \(Int(seconds)) s")
     }
 
     @Test("an ONVIF device that leaves the connection open after answering is still read")
@@ -290,9 +288,7 @@ struct MatrixTests {
         }
         #expect(ok)
         // That some cameras ignore "Connection: close" is this suite's assumption; no capture was found.
-        withKnownIssue("OnvifClient reads until the camera closes the connection and ignores Content-Length (Sources/CamKit/Net.swift:200): with a device that keeps the connection open every call waits out its 4 s timeout") {
-            #expect(seconds < Double(calls) * 1.0, "\(calls) calls took \(Int(seconds)) s")
-        }
+        #expect(seconds < Double(calls) * 1.0, "\(calls) calls took \(Int(seconds)) s")
     }
 
     @Test("a camera whose clock is days out still accepts the login, because its own time is used")

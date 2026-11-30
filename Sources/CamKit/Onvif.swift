@@ -160,7 +160,11 @@ public final class OnvifClient {
             guard text.hasPrefix("HTTP/") else { silent += 1; if silent > 2 { return (0, "") }; usleep(silent == 1 ? 500_000 : 1_500_000); continue }
             let status = Int(text.split(separator: " ").dropFirst().first ?? "") ?? 0
             let parts = text.components(separatedBy: "\r\n\r\n")
-            let xml = parts.dropFirst().joined(separator: "\r\n\r\n")
+            var xml = parts.dropFirst().joined(separator: "\r\n\r\n")
+            // "Transfer-Encoding: chunked": the chunk sizes are not part of the XML
+            if headerValues("Transfer-Encoding", parts[0]).contains(where: { $0.lowercased().contains("chunked") }), let sep = raw.range(of: Data("\r\n\r\n".utf8)) {
+                xml = String(decoding: unchunk(raw[sep.upperBound...]).data, as: UTF8.self)
+            }
             // some cameras want the web-style login as well as (or instead of) the ONVIF one
             if status == 401, attempt == 0, auth, let ch = AuthChallenge(headerValues("WWW-Authenticate", parts[0]), allowPlain: creds.allowPlain) { httpAuth = ch; attempt += 1; continue }
             // an answer cut off part-way (the same older cameras do this under load) is asked for once more

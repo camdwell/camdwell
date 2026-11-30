@@ -230,6 +230,32 @@ struct HostileTests {
         }
     }
 
+    @Test("chunked HTTP bodies are put back together, and a cut-off or odd one does no harm")
+    func unchunking() {
+        func d(_ s: String) -> Data { Data(s.utf8) }
+        let whole = unchunk(d("5\r\nhello\r\n7;ext=1\r\n wörld\r\n0\r\n\r\n"))
+        #expect(String(decoding: whole.data, as: UTF8.self) == "hello wörld" && whole.complete)         // sizes count bytes, not characters
+        let upper = unchunk(d("A\r\n0123456789\r\n0\r\nX-Trailer: 1\r\n\r\n"))
+        #expect(upper.data.count == 10 && upper.complete)
+        let cut = unchunk(d("5\r\nhello\r\n6\r\nwor"))
+        #expect(String(decoding: cut.data, as: UTF8.self) == "hellowor" && !cut.complete)
+        #expect(!unchunk(d("5\r\nhello\r\n0\r\n")).complete)                                           // no closing blank line yet
+        #expect(!unchunk(d("zz\r\nhello")).complete)                                                    // not a size
+        #expect(!unchunk(d("-5\r\nhello")).complete)
+        #expect(!unchunk(d("ffffffffffffffffffff\r\nhello")).complete)                                  // more than any Int
+        #expect(!unchunk(d("7fffffffffffffff\r\nhello")).complete)                                      // a size far past the data
+        #expect(unchunk(Data()).data.isEmpty)
+        #expect(httpAnswerComplete(d("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")))
+        #expect(!httpAnswerComplete(d("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhell")))
+        #expect(httpAnswerComplete(d("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")))
+        #expect(!httpAnswerComplete(d("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n")))                    // headers not over
+        #expect(!httpAnswerComplete(d("HTTP/1.1 200 OK\r\n\r\nhello")))                                // says no length: only the close ends it
+        #expect(!httpAnswerComplete(d("HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\nhello")))
+        #expect(httpAnswerComplete(d("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")))
+        #expect(!httpAnswerComplete(d("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n")))
+        #expect(!httpAnswerComplete(d("not http at all")))
+    }
+
     @Test("the linear tag scan gives what the regular expression gave, on well-formed and on broken text")
     func blocksAgreeWithRegex() {
         var g = Lcg(s: 99)
