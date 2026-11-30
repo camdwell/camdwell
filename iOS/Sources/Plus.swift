@@ -1,0 +1,120 @@
+import SwiftUI
+import StoreKit
+
+/// Camdwell Plus: one purchase, made once, that lifts the limit of four cameras. Bought and restored through the
+/// App Store; nothing about it is kept anywhere else.
+@MainActor final class Plus: ObservableObject {
+    static let shared = Plus()
+    static let productID = "com.stephentemkin.camdwell.plus"
+    static let freeCameras = 4
+
+    /// True once the App Store confirms the purchase on this Apple account.
+    @Published private(set) var unlocked = false
+    /// What the App Store offers; nil until it has answered (or when the purchase is not on sale yet).
+    @Published private(set) var product: Product?
+    @Published var note = ""
+    @Published private(set) var busy = false
+    /// The limit applies only on a device where the purchase has actually been offered: a copy of the app that the
+    /// App Store has never shown the product to (a test build before the product exists) is not held to it.
+    @AppStorage("plusOffered") private var offered = false
+    private var updates: Task<Void, Never>?
+
+    #if DEVTOOLS
+    /// Set by the tests: "locked", "unlocked", or nil for the real state.
+    nonisolated(unsafe) static var pretend: String?
+    #endif
+
+    /// Whether cameras beyond the free four are shown.
+    var open: Bool {
+        #if DEVTOOLS
+        if let p = Plus.pretend { return p == "unlocked" }
+        #endif
+        return unlocked || !offered
+    }
+
+    func start() {
+        guard updates == nil else { return }
+        updates = Task { for await t in Transaction.updates { if case .verified(let v) = t { await v.finish() }; await self.refresh() } }
+        Task { await self.load(); await self.refresh() }
+    }
+
+    private func load() async {
+        if let p = try? await Product.products(for: [Plus.productID]).first { product = p; offered = true }
+    }
+
+    private func refresh() async {
+        var has = false
+        for await e in Transaction.currentEntitlements {
+            if case .verified(let t) = e, t.productID == Plus.productID, t.revocationDate == nil { has = true }
+        }
+        unlocked = has
+    }
+
+    func buy() {
+        guard let product, !busy else { return }
+        busy = true; note = ""
+        Task {
+            defer { busy = false }
+            do {
+                switch try await product.purchase() {
+                case .success(let v):
+                    if case .verified(let t) = v { await t.finish(); await refresh(); note = unlocked ? "Thank you. Every camera is unlocked." : "" }
+                    else { note = "The App Store could not confirm the purchase." }
+                case .pending: note = "The purchase is waiting for approval. The cameras unlock when it goes through."
+                case .userCancelled: break
+                @unknown default: break
+                }
+            } catch { note = "The purchase did not go through: \(error.localizedDescription)" }
+        }
+    }
+
+    func restore() {
+        guard !busy else { return }
+        busy = true; note = ""
+        Task {
+            defer { busy = false }
+            do { try await AppStore.sync(); await refresh(); note = unlocked ? "Restored. Every camera is unlocked." : "No earlier purchase was found on this Apple account." }
+            catch { note = "The App Store could not be reached: \(error.localizedDescription)" }
+        }
+    }
+}
+
+/// What Camdwell Plus is, its price, and the buttons to buy or restore it.
+struct PlusScreen: View {
+    @ObservedObject private var plus = Plus.shared
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 18) {
+                    Image(systemName: "rectangle.grid.3x2.fill").font(.system(size: 46)).foregroundStyle(.tint).padding(.top, 24)
+                    Text("Camdwell Plus").font(.title.weight(.semibold))
+                    Text("Camdwell is free for up to \(Plus.freeCameras) cameras, with everything working on them. Camdwell Plus lifts that limit.")
+                        .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("As many cameras and walls as you have", systemImage: "infinity")
+                        Label("Paid once. No subscription, no account", systemImage: "checkmark.seal")
+                        Label("Shared with your family through Family Sharing", systemImage: "person.2")
+                        Label("Your video still goes nowhere but your own devices", systemImage: "lock")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(16).background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 14))
+                    if plus.unlocked {
+                        Label("Camdwell Plus is unlocked on this Apple account.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else if let p = plus.product {
+                        Button { plus.buy() } label: { HStack { Text(plus.busy ? "Talking to the App Store…" : "Unlock for \(p.displayPrice)"); if plus.busy { ProgressView() } }.frame(maxWidth: .infinity) }
+                            .buttonStyle(.borderedProminent).controlSize(.large).disabled(plus.busy)
+                    } else {
+                        Text("The App Store has not answered with the price yet. Check the connection and open this screen again.").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                    Button("Restore an Earlier Purchase") { plus.restore() }.disabled(plus.busy)
+                    if !plus.note.isEmpty { Text(plus.note).font(.callout).multilineTextAlignment(.center).foregroundStyle(.secondary) }
+                }
+                .padding(.horizontal, 22).frame(maxWidth: 520)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        }
+        .onAppear { plus.start() }
+    }
+}

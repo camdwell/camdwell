@@ -197,6 +197,10 @@ enum DevTest {
                 say("server check done")
             }
         }
+        // `--dev-plus locked|unlocked`: pretends the purchase is on sale and not bought, or bought. `--dev-demo`: adds the
+        // demonstration cameras. `--dev-panel plus` is not needed: a locked tile opens the purchase screen.
+        if let p = arg("--dev-plus") { Plus.pretend = p; Plus.shared.objectWillChange.send() }
+        if args.contains("--dev-demo") { lib.addDemo(); say("demo: \(lib.cameras.filter { Library.isDemo($0) }.count) cameras on wall \(lib.wall)") }
         // `--dev-ptz-file <file>`: attaches turn and zoom to several relayed cameras from a JSON list of
         // {"stream": relay stream name, "host":.., "user":.., "pass":..}. Each camera is asked once; the file is deleted afterwards.
         if let p = arg("--dev-ptz-file"), let d = try? Data(contentsOf: URL(fileURLWithPath: p)), let list = try? JSONDecoder().decode([[String: String]].self, from: d) {

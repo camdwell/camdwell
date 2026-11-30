@@ -37,6 +37,7 @@ final class LivePlayer: ObservableObject {
     /// The same camera reached through a Camdwell server's web address, when that is how it is watched.
     private var server: ServerStream?
     private var serverAudio: ServerSound?
+    private var demo: DemoStream?
     private var format: CMVideoFormatDescription?
     private var waitKey = true
     private var gen = 0
@@ -71,6 +72,7 @@ final class LivePlayer: ObservableObject {
             self.gen += 1
             self.client?.stop(); self.client = nil; self.url = nil
             self.server?.stop(); self.server = nil
+            self.demo?.stop(); self.demo = nil
             self.serverAudio?.stop(); self.serverAudio = nil
             if self.clip != nil { self.endClip(nil) }
             self.gop = []; self.gopFormat = nil
@@ -98,11 +100,13 @@ final class LivePlayer: ObservableObject {
         client?.stop(); client = nil
         server?.stop(); server = nil
         serverAudio?.stop(); serverAudio = nil
+        demo?.stop(); demo = nil
         format = nil; waitKey = true; lastKeyAt = 0
         lock.lock(); drawnCount = 0; lock.unlock()
         guard let url else { return }
         say("Connecting…", live: false)
         if url.scheme?.hasPrefix("http") == true { connectServer(url, g); return }
+        if url.scheme == "demo" { connectDemo(url, g); return }
         let c = RTSPClient(url: url, credentials: creds, queue: q)
         c.onParams = { [weak self] codec, sets in
             guard let self, g == self.gen else { return }
@@ -147,6 +151,34 @@ final class LivePlayer: ObservableObject {
             self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
         }
         client = c
+        c.start()
+    }
+
+    /// A demonstration camera: a clip inside the app.
+    private func connectDemo(_ url: URL, _ g: Int) {
+        let c = DemoStream(url: url, queue: q)
+        c.onParams = { [weak self] codec, sets in
+            guard let self, g == self.gen else { return }
+            self.format = LivePlayer.describe(codec, sets)
+            self.waitKey = true
+        }
+        c.onAU = { [weak self] nals, key in
+            guard let self, g == self.gen, let fmt = self.format else { return }
+            if self.waitKey { if !key { return }; self.waitKey = false }
+            guard let sb = LivePlayer.sample(nals, key: key, fmt) else { return }
+            let r = self.layer.sampleBufferRenderer
+            if r.status == .failed { r.flush(); self.waitKey = true; return }
+            r.enqueue(sb)
+            self.keep(nals, key, fmt)
+            self.lock.lock(); self.drawnCount += 1; let first = self.drawnCount == 1; self.lock.unlock()
+            if first { self.say("Live", live: true) }
+        }
+        c.onClose = { [weak self] why in
+            guard let self, g == self.gen else { return }
+            self.say("No picture: \(why).", live: false)
+        }
+        demo = c
+        DispatchQueue.main.async { if self.hasSound { self.hasSound = false } }
         c.start()
     }
 

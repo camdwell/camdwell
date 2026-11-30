@@ -146,6 +146,8 @@ struct SettingsScreen: View {
     @State private var note = ""
     @State private var confirmRemove = false
     @State private var openRecorder: String?
+    @State private var buying = false
+    @ObservedObject private var plus = Plus.shared
     @AppStorage("keepAwake") private var keepAwake = true
 
     var body: some View {
@@ -163,6 +165,16 @@ struct SettingsScreen: View {
                         }
                     } header: { Text("Recorders") } footer: { Text("A recorder's login lets you look back through its footage from a camera's large view. It is kept in this device's Keychain.") }
                 }
+                Section {
+                    Button { buying = true } label: {
+                        HStack { Label("Camdwell Plus", systemImage: "rectangle.grid.3x2.fill"); Spacer()
+                            Text(plus.unlocked ? "Unlocked" : (plus.product?.displayPrice ?? "")).foregroundStyle(.secondary).font(.callout) }
+                    }
+                } footer: { Text("Camdwell is free for up to \(Plus.freeCameras) cameras. Camdwell Plus, bought once, shows as many as you have.") }
+                Section {
+                    if lib.hasDemo { Button(role: .destructive) { lib.removeDemo() } label: { Label("Remove the Demonstration Cameras", systemImage: "trash") } }
+                    else { Button { lib.addDemo(); dismiss() } label: { Label("Add Demonstration Cameras", systemImage: "play.rectangle") } }
+                } footer: { Text("Six sample pictures that ship inside the app, for trying Camdwell without a camera. They do not count towards the free four.") }
                 Section {
                     NavigationLink { ServerScreen() } label: {
                         HStack { Label("Camdwell Server", systemImage: "globe"); Spacer(); Text(lib.servers.isEmpty ? "Not set up" : "Connected").foregroundStyle(.secondary).font(.callout) }
@@ -188,6 +200,7 @@ struct SettingsScreen: View {
                 } footer: { Text("Camdwell talks to your cameras and recorders and nothing else. No account, nothing sent anywhere. Nothing is recorded on this device.") }
             }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $buying) { PlusScreen() }
             .navigationDestination(for: String.self) { RecorderLoginScreen(host: $0) }
             .navigationDestination(item: $openRecorder) { RecorderLoginScreen(host: $0) }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

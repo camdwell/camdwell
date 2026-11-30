@@ -12,26 +12,42 @@
 		198D3BBCA6A3F99D563C7B6E /* ServerLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3074BD21A657CC269570FDC2 /* ServerLink.swift */; };
 		42676AD41ECFF2B7979F7EC3 /* PhonePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8F09C556E91BB0E5B93CE1E /* PhonePlayer.swift */; };
 		4B12A7E1BD912741C67E2143 /* SetupModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC34E3A6F995BBE559F261A7 /* SetupModel.swift */; };
+		4F427A71EF9820997BFD1D65 /* demo5.h264 in Resources */ = {isa = PBXBuildFile; fileRef = 97037D79B6460F47E5848C33 /* demo5.h264 */; };
+		5B0C53E798B7E513B703417C /* demo6.h264 in Resources */ = {isa = PBXBuildFile; fileRef = 8CAD1EC14CA53099997F0F52 /* demo6.h264 */; };
 		5EE040E319FF7838ECCC7754 /* CamdwellApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C412FAFED73523FC51384B25 /* CamdwellApp.swift */; };
+		6072C65EDCF2B7290AB4D881 /* DemoStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89578FA49DE4501643516C9A /* DemoStream.swift */; };
+		71254BF903DAA1FEA655E3C3 /* demo4.h264 in Resources */ = {isa = PBXBuildFile; fileRef = 3E9493946CF0019D32BFE468 /* demo4.h264 */; };
 		84628F0C77F164E8498B500A /* DevTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2BCFC91C4E2FD64E2EE6068 /* DevTest.swift */; };
 		881930C897A2E26678FFB608 /* Sound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F20D7C1B4F296B93C2ECD1A /* Sound.swift */; };
 		9437CFF2F00F974D9A057F4E /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 301251F728BBE6A2BCFE7561 /* Store.swift */; };
 		9591AACE412EFF2516D44A5E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 446D7024B983A883065E1C1C /* Assets.xcassets */; };
+		A200186C5D98ADE0A5A66580 /* demo2.h264 in Resources */ = {isa = PBXBuildFile; fileRef = 9ADDF756035F0430BE8774A3 /* demo2.h264 */; };
 		B7EC94675F986817BD64DA43 /* PTZ.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB5E046C1A5691B5086DC45D /* PTZ.swift */; };
+		BCB6420F093C4ACDA235CEDE /* demo1.h264 in Resources */ = {isa = PBXBuildFile; fileRef = 1CCCE0E0D1D7C6C3407382C8 /* demo1.h264 */; };
 		BD9B58A4FDB563CB1E680A1B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 0D74BD87603FA9EFAD307944 /* PrivacyInfo.xcprivacy */; };
 		BF29DE74B60EA2C217288CF6 /* Capture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 628CFDAD3337B6ED95A31D3A /* Capture.swift */; };
+		D7544B753DA7434AED121D09 /* Plus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00C944BDA6065A2D46D5748D /* Plus.swift */; };
+		E544878DC77DF63F90B99E23 /* demo3.h264 in Resources */ = {isa = PBXBuildFile; fileRef = 73B848366FA4A3D6B7E9B153 /* demo3.h264 */; };
 		E91B655E62CC1187E36F0355 /* CamKit in Frameworks */ = {isa = PBXBuildFile; productRef = C2FCAEF30FF43FD5DE714DEE /* CamKit */; };
 		FCD3611026B0B8FE4FFE95C2 /* ServerStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71794F6459C1F1DC99C2B66 /* ServerStream.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		00C944BDA6065A2D46D5748D /* Plus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plus.swift; sourceTree = "<group>"; };
 		0D74BD87603FA9EFAD307944 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		1CCCE0E0D1D7C6C3407382C8 /* demo1.h264 */ = {isa = PBXFileReference; path = demo1.h264; sourceTree = "<group>"; };
 		1F20D7C1B4F296B93C2ECD1A /* Sound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Sound.swift; path = ../App/Sources/Sound.swift; sourceTree = "<group>"; };
 		301251F728BBE6A2BCFE7561 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Store.swift; path = ../App/Sources/Store.swift; sourceTree = "<group>"; };
 		3074BD21A657CC269570FDC2 /* ServerLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ServerLink.swift; path = ../App/Sources/ServerLink.swift; sourceTree = "<group>"; };
+		3E9493946CF0019D32BFE468 /* demo4.h264 */ = {isa = PBXFileReference; path = demo4.h264; sourceTree = "<group>"; };
 		446D7024B983A883065E1C1C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		628CFDAD3337B6ED95A31D3A /* Capture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Capture.swift; sourceTree = "<group>"; };
 		6FA61909BFAC3104B89D1295 /* Camdwell.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Camdwell.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		73B848366FA4A3D6B7E9B153 /* demo3.h264 */ = {isa = PBXFileReference; path = demo3.h264; sourceTree = "<group>"; };
+		89578FA49DE4501643516C9A /* DemoStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoStream.swift; sourceTree = "<group>"; };
+		8CAD1EC14CA53099997F0F52 /* demo6.h264 */ = {isa = PBXFileReference; path = demo6.h264; sourceTree = "<group>"; };
+		97037D79B6460F47E5848C33 /* demo5.h264 */ = {isa = PBXFileReference; path = demo5.h264; sourceTree = "<group>"; };
+		9ADDF756035F0430BE8774A3 /* demo2.h264 */ = {isa = PBXFileReference; path = demo2.h264; sourceTree = "<group>"; };
 		B7166D8537AB09637852A1B3 /* Enlarged.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Enlarged.swift; sourceTree = "<group>"; };
 		B8F09C556E91BB0E5B93CE1E /* PhonePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePlayer.swift; sourceTree = "<group>"; };
 		C412FAFED73523FC51384B25 /* CamdwellApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CamdwellApp.swift; sourceTree = "<group>"; };
@@ -55,14 +71,29 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		571B962A837566A74042C9C2 /* Demo */ = {
+			isa = PBXGroup;
+			children = (
+				1CCCE0E0D1D7C6C3407382C8 /* demo1.h264 */,
+				9ADDF756035F0430BE8774A3 /* demo2.h264 */,
+				73B848366FA4A3D6B7E9B153 /* demo3.h264 */,
+				3E9493946CF0019D32BFE468 /* demo4.h264 */,
+				97037D79B6460F47E5848C33 /* demo5.h264 */,
+				8CAD1EC14CA53099997F0F52 /* demo6.h264 */,
+			);
+			path = Demo;
+			sourceTree = "<group>";
+		};
 		A049D5D004CE2E4C188523FE /* Sources */ = {
 			isa = PBXGroup;
 			children = (
 				C412FAFED73523FC51384B25 /* CamdwellApp.swift */,
 				628CFDAD3337B6ED95A31D3A /* Capture.swift */,
+				89578FA49DE4501643516C9A /* DemoStream.swift */,
 				E2BCFC91C4E2FD64E2EE6068 /* DevTest.swift */,
 				B7166D8537AB09637852A1B3 /* Enlarged.swift */,
 				B8F09C556E91BB0E5B93CE1E /* PhonePlayer.swift */,
+				00C944BDA6065A2D46D5748D /* Plus.swift */,
 				FD1CED690627E1675E3E5205 /* Screens.swift */,
 				C71794F6459C1F1DC99C2B66 /* ServerStream.swift */,
 			);
@@ -82,6 +113,7 @@
 			children = (
 				446D7024B983A883065E1C1C /* Assets.xcassets */,
 				0D74BD87603FA9EFAD307944 /* PrivacyInfo.xcprivacy */,
+				571B962A837566A74042C9C2 /* Demo */,
 				A649BFA326103EC81E559DBC /* Packages */,
 				E7627B088DA6D99892A0DFED /* Shared */,
 				A049D5D004CE2E4C188523FE /* Sources */,
@@ -176,6 +208,12 @@
 			files = (
 				9591AACE412EFF2516D44A5E /* Assets.xcassets in Resources */,
 				BD9B58A4FDB563CB1E680A1B /* PrivacyInfo.xcprivacy in Resources */,
+				BCB6420F093C4ACDA235CEDE /* demo1.h264 in Resources */,
+				A200186C5D98ADE0A5A66580 /* demo2.h264 in Resources */,
+				E544878DC77DF63F90B99E23 /* demo3.h264 in Resources */,
+				71254BF903DAA1FEA655E3C3 /* demo4.h264 in Resources */,
+				4F427A71EF9820997BFD1D65 /* demo5.h264 in Resources */,
+				5B0C53E798B7E513B703417C /* demo6.h264 in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -188,10 +226,12 @@
 			files = (
 				5EE040E319FF7838ECCC7754 /* CamdwellApp.swift in Sources */,
 				BF29DE74B60EA2C217288CF6 /* Capture.swift in Sources */,
+				6072C65EDCF2B7290AB4D881 /* DemoStream.swift in Sources */,
 				84628F0C77F164E8498B500A /* DevTest.swift in Sources */,
 				08DDD653D9CFF2BABDE367B3 /* Enlarged.swift in Sources */,
 				B7EC94675F986817BD64DA43 /* PTZ.swift in Sources */,
 				42676AD41ECFF2B7979F7EC3 /* PhonePlayer.swift in Sources */,
+				D7544B753DA7434AED121D09 /* Plus.swift in Sources */,
 				0BA95F9367692A0F5C8F3564 /* Screens.swift in Sources */,
 				198D3BBCA6A3F99D563C7B6E /* ServerLink.swift in Sources */,
 				FCD3611026B0B8FE4FFE95C2 /* ServerStream.swift in Sources */,

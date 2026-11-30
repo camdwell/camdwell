@@ -206,6 +206,35 @@ final class Library: ObservableObject {
         return out
     }
 
+    // MARK: demonstration cameras and the free limit
+
+    static func isDemo(_ c: SavedCamera) -> Bool { c.mainURL?.hasPrefix("demo://") == true }
+    var hasDemo: Bool { cameras.contains { Library.isDemo($0) } }
+
+    /// Puts the demonstration cameras that ship inside the app on a wall called Demo.
+    func addDemo() {
+        guard !hasDemo else { show(wall: "Demo"); return }
+        for i in 1...6 {
+            var c = SavedCamera(name: "Demo Camera \(i)", ip: "demo", picture: 0, width: 640, height: 360)
+            c.group = "Demo"; c.liveOnly = true; c.mainURL = "demo://demo\(i)"; c.subURL = c.mainURL
+            cameras.append(c)
+        }
+        save(); show(wall: "Demo"); startStreams()
+    }
+
+    func removeDemo() {
+        cameras.removeAll { Library.isDemo($0) }
+        save(); settleWall(); startStreams()
+    }
+
+    /// The cameras that count towards the free limit, in the order they were added: demonstration cameras do not.
+    func beyondFree(_ cam: SavedCamera, free: Int) -> Bool {
+        guard !Library.isDemo(cam) else { return false }
+        let real = cameras.filter { !Library.isDemo($0) }
+        guard let i = real.firstIndex(where: { $0.id == cam.id }) else { return false }
+        return i >= free
+    }
+
     // MARK: cameras watched through a Camdwell server
 
     /// The servers whose cameras are on the walls.

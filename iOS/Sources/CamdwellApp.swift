@@ -90,6 +90,7 @@ struct RootView: View {
             EnlargedScreen(cam: lib.cameras.first { $0.id == cam.id } ?? cam)
         }
         .onAppear {
+            Plus.shared.start()
             // the walls are brought into step with each server once at start: new cameras, removed ones, changed names
             for base in lib.servers {
                 DispatchQueue.global(qos: .utility).async {
@@ -105,6 +106,7 @@ struct RootView: View {
 }
 
 struct WelcomeView: View {
+    @EnvironmentObject var lib: Library
     @Binding var panel: Panel?
     var body: some View {
         VStack(spacing: 16) {
@@ -115,6 +117,7 @@ struct WelcomeView: View {
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 420)
             Button { panel = .find } label: { Text("Find my cameras").frame(maxWidth: 260) }.buttonStyle(.borderedProminent).controlSize(.large)
             Button("Add a stream by its address") { panel = .stream }
+            Button("Try it with demonstration cameras") { lib.addDemo() }
             Text("Your device will ask to let Camdwell find devices on your local network. Choose Allow, or it cannot see your cameras.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
             Spacer()
@@ -134,6 +137,8 @@ struct WallScreen: View {
     @State private var moving: SavedCamera?
     @State private var removing: SavedCamera?
     @State private var steering: SavedCamera?
+    @State private var buying = false
+    @ObservedObject private var plus = Plus.shared
     @State private var text = ""
     /// How many tiles sit side by side; 0 lets the width of the screen decide.
     @AppStorage("tilesAcross") private var across = 0
@@ -149,7 +154,7 @@ struct WallScreen: View {
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(lib.visible) { cam in
                     WallTile(cam: cam, tick: tick)
-                        .onTapGesture { enlarged = cam }
+                        .onTapGesture { if !plus.open, lib.beyondFree(cam, free: Plus.freeCameras) { buying = true } else { enlarged = cam } }
                         .contextMenu {
                             Button { text = cam.name; renaming = cam } label: { Label("Rename", systemImage: "pencil") }
                             Button { text = lib.group(of: cam); moving = cam } label: { Label("Move to Another Wall", systemImage: "rectangle.grid.2x2") }
@@ -164,6 +169,7 @@ struct WallScreen: View {
         }
         .refreshable { for p in Players.wall.values { p.wake() }; try? await Task.sleep(nanoseconds: 800_000_000) }
         .sheet(item: $steering) { cam in PTZSetupForm(cam: cam) { steering = nil }.environmentObject(lib) }
+        .sheet(isPresented: $buying) { PlusScreen() }
         .alert("Rename camera", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $text)
             Button("Rename") { if let c = renaming { lib.rename(c, text) }; renaming = nil }
@@ -193,10 +199,23 @@ struct WallTile: View {
     let cam: SavedCamera
     let tick: Int
     @State private var on = false
+    @ObservedObject private var plus = Plus.shared
 
     var body: some View {
         Group {
-            if on { TileView(cam: cam, player: lib.player(cam), large: false, tick: tick) }
+            if !plus.open, lib.beyondFree(cam, free: Plus.freeCameras) {
+                // past the free four: the tile says so, and a tap opens the purchase
+                ZStack {
+                    Color.black
+                    VStack(spacing: 6) {
+                        Image(systemName: "lock.fill").font(.title3)
+                        Text(cam.name).font(.caption.weight(.semibold)).lineLimit(1)
+                        Text("Camdwell Plus shows more than \(Plus.freeCameras) cameras").font(.caption2).multilineTextAlignment(.center)
+                    }.foregroundStyle(.secondary).padding(8)
+                }
+                .clipShape(.rect(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.15), lineWidth: 1))
+            }
+            else if on { TileView(cam: cam, player: lib.player(cam), large: false, tick: tick) }
             else {
                 ZStack(alignment: .bottomLeading) {
                     Color.black
