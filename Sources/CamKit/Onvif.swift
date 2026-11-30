@@ -60,12 +60,48 @@ private func tag(_ name: String, _ xml: String) -> String? {
     return v.isEmpty ? nil : v
 }
 
-private func blocks(_ name: String, _ xml: String) -> [(attrs: String, body: String)] {
-    guard let re = try? NSRegularExpression(pattern: "<(?:\\w+:)?" + name + "\\b([^>]*)>(.*?)</(?:\\w+:)?" + name + ">", options: [.dotMatchesLineSeparators]) else { return [] }
-    return re.matches(in: xml, range: NSRange(xml.startIndex..., in: xml)).compactMap { m in
-        guard let a = Range(m.range(at: 1), in: xml), let b = Range(m.range(at: 2), in: xml) else { return nil }
-        return (String(xml[a]), String(xml[b]))
+/// The longest ONVIF answer that is searched. A real one, even a recorder's list of a hundred cameras, is a fraction of this.
+let maxOnvifAnswer = 1_000_000
+
+/// Every `<name ...>body</name>` in `xml` (with or without a namespace prefix), left to right: each opening tag is paired
+/// with the first closing tag after it, and the search goes on after that closing tag. One pass over the text: the
+/// pairing used to be a lazy regular expression, which on an answer with many unclosed tags rescanned the rest of the
+/// text from every one of them.
+func blocks(_ name: String, _ xml: String) -> [(attrs: String, body: String)] {
+    guard xml.utf8.count <= maxOnvifAnswer else { return [] }
+    let b = Array(xml.utf8), n = Array(name.utf8), count = b.count
+    func isWord(_ c: UInt8) -> Bool { (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c >= 128 }
+    /// Where the element name ends when one starts at `i`, after an optional `prefix:`; nil when it is not `name`.
+    func nameEnd(_ i: Int) -> Int? {
+        func plain(_ j: Int) -> Int? {
+            guard j + n.count <= count, b[j..<(j + n.count)].elementsEqual(n) else { return nil }
+            return j + n.count
+        }
+        var j = i
+        while j < count, isWord(b[j]) { j += 1 }
+        if j > i, j < count, b[j] == 58, let e = plain(j + 1) { return e }       // "prefix:name"
+        return plain(i)
     }
+    var out = [(attrs: String, body: String)]()
+    var pos = 0
+    while pos < count {
+        // an opening tag: "<", name, a word boundary, attributes up to ">"
+        guard let lt = b[pos...].firstIndex(of: 60) else { break }
+        pos = lt + 1
+        guard let e = nameEnd(lt + 1), e >= count || !isWord(b[e]) else { continue }
+        guard let gt = b[e...].firstIndex(of: 62) else { break }                // no ">" left anywhere
+        // its closing tag: the first "</", name, ">" after it. With none, no later opening tag has one either.
+        var close = gt + 1
+        var found: (start: Int, end: Int)?
+        while let c = b[close...].firstIndex(of: 60) {
+            if c + 1 < count, b[c + 1] == 47, let ce = nameEnd(c + 2), ce < count, b[ce] == 62 { found = (c, ce + 1); break }
+            close = c + 1
+        }
+        guard let f = found else { break }
+        out.append((String(decoding: b[e..<gt], as: UTF8.self), String(decoding: b[(gt + 1)..<f.start], as: UTF8.self)))
+        pos = f.end
+    }
+    return out
 }
 
 private func attr(_ name: String, _ attrs: String) -> String? {

@@ -224,7 +224,31 @@ struct HostileTests {
         }
     }
 
-    @Test("ONVIF answers that are cut off, empty, enormous or not XML", .timeLimit(.minutes(3)), arguments: ["cut", "empty", "huge", "html", "absurd-clock"])
+    /// The pairing of opening and closing tags that `blocks` replaced, kept here as the reference to compare with.
+    static func regexBlocks(_ name: String, _ xml: String) -> [(attrs: String, body: String)] {
+        let re = try! NSRegularExpression(pattern: "<(?:\\w+:)?" + name + "\\b([^>]*)>(.*?)</(?:\\w+:)?" + name + ">", options: [.dotMatchesLineSeparators])
+        return re.matches(in: xml, range: NSRange(xml.startIndex..., in: xml)).compactMap { m in
+            guard let a = Range(m.range(at: 1), in: xml), let b = Range(m.range(at: 2), in: xml) else { return nil }
+            return (String(xml[a]), String(xml[b]))
+        }
+    }
+
+    @Test("the linear tag scan gives what the regular expression gave, on well-formed and on broken text")
+    func blocksAgreeWithRegex() {
+        var g = Lcg(s: 99)
+        // pieces that make up ONVIF-like text: prefixed and bare tags, look-alike names, unclosed and stray tags, attributes, text
+        let pieces = ["<Profiles token=\"a\">", "</Profiles>", "<trt:Profiles token=\"b\" fixed=\"true\">", "</trt:Profiles>", "<tt:Name>x</tt:Name>", "<ProfilesExtra>", "</ProfilesExtra>",
+                      "<Profiles/>", "<Profile>", "</Profile>", "<s:Profiles>", "</s:Profiles >", "<Profiles", ">", "<", "</", "text ", "\n", "é", "<a:b:Profiles>", "</a:b:Profiles>",
+                      "<Profiles:Profiles>", "</Profiles:Profiles>", "<Profiles token=\"c\" >", "<Profiles>"]
+        for round in 0..<3000 {
+            var s = ""
+            for _ in 0..<Int(g.next()) % 40 { s += pieces[Int(g.next()) % pieces.count] }
+            let a = HostileTests.regexBlocks("Profiles", s), b = blocks("Profiles", s)
+            #expect(a.count == b.count && zip(a, b).allSatisfy { $0.attrs == $1.attrs && $0.body == $1.body }, "round \(round): \(s)")
+        }
+    }
+
+    @Test("ONVIF answers that are cut off, empty, enormous or not XML", .timeLimit(.minutes(3)), arguments: ["cut", "empty", "huge", "huge-closed", "oversize", "html", "absurd-clock"])
     func onvifJunk(_ kind: String) async {
         let (text, seconds) = await offThread { () -> (String, Double) in
             let l = FakeListener { c in
@@ -235,6 +259,10 @@ struct HostileTests {
                 case "cut": body = String(whole.prefix(150))
                 case "empty": body = ""
                 case "huge": body = "<s:Envelope><s:Body>" + String(repeating: "<Profiles token=\"a\"><Name>x</Name>", count: 300)
+                // the same, 20,000 of them (700 KB) in an answer that ends properly, so that nothing is waiting for more of it
+                case "huge-closed": body = "<s:Envelope><s:Body>" + String(repeating: "<Profiles token=\"a\"><Name>x</Name>", count: 20_000) + "</s:Body></s:Envelope>"
+                // over the 1 MB that is searched at all
+                case "oversize": body = "<s:Envelope><s:Body>" + String(repeating: "<Profiles token=\"a\"></Profiles>", count: 40_000) + "</s:Body></s:Envelope>"
                 case "html": body = "<html><body><h1>It works!</h1></body></html>"
                 default: body = whole
                 }
@@ -250,12 +278,15 @@ struct HostileTests {
         }
         #expect(text != "ok" && text != "wrongPassword", "\(kind): \(text)")
         if kind == "huge" {
-            // Measured while writing this suite: 4,000 unclosed <Profiles> elements (140 KB) kept the login busy for 115 s.
-            // Also measured: 35 KB (1,000 elements) took 51 s; this test sends 10 KB (300) and still takes about 48 s. The cause (a lazy regex retried
-            // from every unclosed tag) is read from the code, not profiled.
-            withKnownIssue("Onvif.swift:63 blocks(): the regex `<Profiles ...>(.*?)</Profiles>` is tried from every unclosed opening tag and each try scans to the end of the answer, so the work grows much faster than the answer; a broken or hostile device can keep the login busy for minutes. Suggested fix: cap the answer size handed to the regex (e.g. 1 MB is already far above any real answer) and/or split on the closing tag instead of using a lazy regex.") {
-                #expect(seconds < 3, "\(kind) took \(Int(seconds)) s")
-            }
+            // 300 unclosed <Profiles> elements in an answer that stops short of its end: the four ONVIF calls are each asked three
+            // times with 2 s of waiting, as for any cut-off answer (Onvif.swift, `call`), which is about 8 s and not the regex's doing.
+            // This took 48 s as the suite was first written; about 39 s of that was the guesses at the stream address, each waiting 3 s
+            // for a port that the test's helper did not actually refuse (see `RefusingPort`).
+            #expect(seconds < 15, "\(kind) took \(Int(seconds)) s")
+        } else if kind == "huge-closed" || kind == "oversize" {
+            // (each of the four calls still waits out its 4 s read timeout here: the fake does not close the connection, and
+            // Content-Length is not yet honoured; the limit is tightened with that fix)
+            #expect(seconds < 20, "\(kind) took \(Int(seconds)) s")
         } else {
             #expect(seconds < 60, "\(kind) took \(Int(seconds)) s")
         }

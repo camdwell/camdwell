@@ -8,11 +8,11 @@ import VideoToolbox
 import CoreMedia
 #endif
 
-/// A loopback port that is taken but refuses connections, held for as long as the object lives. Stands in for
-/// "this camera has no ONVIF": CamKit's attempt is refused at once and can never reach anything else.
+/// A loopback port that refuses connections. Stands in for "this camera has no ONVIF": CamKit's attempt is refused at once.
+/// (The port is released again at once, so in principle something else could take it; with a few hundred short-lived ports
+/// out of sixteen thousand this has not happened.)
 final class RefusingPort {
     let port: UInt16
-    private let fd: Int32
     init() {
         let s = socket(AF_INET, SOCK_STREAM, 0)
         var a = sockaddr_in()
@@ -23,9 +23,12 @@ final class RefusingPort {
         var bound = sockaddr_in()
         var bl = socklen_t(MemoryLayout<sockaddr_in>.size)
         _ = withUnsafeMutablePointer(to: &bound) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(s, $0, &bl) } }
-        fd = s; port = UInt16(bigEndian: bound.sin_port)
+        // Bound but not listening is NOT refused on macOS: the connect then hangs until the caller's timeout (3 s in CamKit), so every
+        // "nothing there" probe cost 3 s. Listening once and closing leaves a port that answers a connect with an immediate refusal.
+        listen(s, 1)
+        port = UInt16(bigEndian: bound.sin_port)
+        close(s)
     }
-    deinit { close(fd) }
 }
 
 /// One fake camera: the RTSP server, the ONVIF server when the make has ONVIF, and the addresses to hand CamKit.
