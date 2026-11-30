@@ -334,10 +334,8 @@ struct MatrixTests {
         #expect(names.contains("Front door"))
         // The list is a Hikvision dome's: 255 slots, most of them empty elements without a name
         // (https://raw.githubusercontent.com/hawkeye64/onvif-nvt/master/test/data/xml/hikvision/ptz/GetPresets.Response.xml)
-        withKnownIssue("OnvifClient.presets names every unnamed slot \"View N\", which its own filter for unused slots (\"Preset N\") does not match, then keeps the first 40 (Sources/CamKit/Onvif.swift:231-244): the list is 40 mostly empty slots and a view saved in slot 50 is missing") {
-            #expect(names.contains("Gate"), "\(names.count) views: \(names.prefix(8))...")
-            #expect(!names.contains("View 7"), "empty slots are listed")
-        }
+        #expect(names.contains("Gate"), "\(names.count) views: \(names.prefix(8))...")
+        #expect(!names.contains("View 7"), "empty slots are listed")
     }
 
     @Test("a camera that calls its maker \"NONE\" is shown under the maker the scan found")

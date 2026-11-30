@@ -261,24 +261,29 @@ public final class OnvifClient {
             let body = r.xml.range(of: "GetPresetsResponse").map { String(r.xml[$0.lowerBound...].prefix(700)) } ?? String(r.xml.prefix(300))
             FileHandle.standardError.write(Data(("presets xml: " + body + "\n").utf8))
         }
-        var list: [Preset] = blocks("Preset", r.xml).compactMap { b in
+        // (preset, whether the camera gave it a name)
+        var slots: [(preset: Preset, named: Bool)] = blocks("Preset", r.xml).compactMap { b in
             // some firmware lists its views with no identifier at all: those cannot be asked for
             guard let t = attr("token", b.attrs), !t.isEmpty else { return nil }
-            return Preset(id: t, name: tag("Name", b.body) ?? "View \(t)")
+            let name = tag("Name", b.body)
+            return (Preset(id: t, name: name ?? "View \(t)"), name != nil)
         }
         // other firmware lists every slot it has (255 of them, "Preset001"...) whether or not a view was saved in it
-        // (Hikvision lists 300). The ones somebody named are kept, with the first few unnamed ones.
+        // (Hikvision lists 300, most of them as empty elements with no name at all). The ones somebody named are kept,
+        // with the first few "Preset N" ones; slots with no name are unused and are left out before the list is cut.
         func unnamed(_ p: Preset) -> Bool { p.name.range(of: "^Preset ?\\d+$", options: .regularExpression) != nil }
-        if list.count > 32 {
-            let named = list.filter { !unnamed($0) }.count
+        if slots.count > 32 {
+            slots = slots.filter { $0.named }
+            let named = slots.filter { !unnamed($0.preset) }.count
             var spare = max(3, 16 - named)
-            list = list.filter { p in
-                if !unnamed(p) { return true }
+            slots = slots.filter { s in
+                if !unnamed(s.preset) { return true }
                 spare -= 1
                 return spare >= 0
             }
-            if list.count > 40 { list = Array(list.prefix(40)) }
+            if slots.count > 40 { slots = Array(slots.prefix(40)) }
         }
+        let list = slots.map { $0.preset }
         return list
     }
 
