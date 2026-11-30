@@ -104,6 +104,20 @@ enum DevTest {
                 }
             }
         }
+        // `--dev-ptz-file <file>`: attaches turn and zoom to several relayed cameras from a JSON list of
+        // {"stream": relay stream name, "host":.., "user":.., "pass":..}. Each camera is asked once; the file is deleted afterwards.
+        if let p = arg("--dev-ptz-file"), let d = try? Data(contentsOf: URL(fileURLWithPath: p)), let list = try? JSONDecoder().decode([[String: String]].self, from: d) {
+            try? FileManager.default.removeItem(atPath: p)
+            DispatchQueue.global(qos: .userInitiated).async {
+                for e in list {
+                    guard let key = e["stream"], let host = e["host"],
+                          let cam = DispatchQueue.main.sync(execute: { lib.cameras.first { $0.mainURL?.hasSuffix("/" + key) == true } }) else { continue }
+                    let r = lib.setUpPTZ(cam, address: host, user: e["user"] ?? "", password: e["pass"] ?? "")
+                    say("ptz \(cam.name) at \(host): \(r)")
+                }
+                say("ptz done · file removed \(!FileManager.default.fileExists(atPath: p))")
+            }
+        }
         // `--dev-setup-relay http://host:1984 --dev-net 192.168.1. --dev-only ip,ip`: signs in to the named cameras with the login a
         // go2rtc relay already holds for each address. Logins are read and used here and never printed.
         if let relay = arg("--dev-setup-relay"), let cfg = URL(string: relay + "/api/config").flatMap({ try? String(contentsOf: $0, encoding: .utf8) }) {
