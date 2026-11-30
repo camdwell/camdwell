@@ -90,20 +90,10 @@ struct CaptureRow: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Button { snap(share: false) } label: { Label("Snapshot", systemImage: "camera").lineLimit(1).frame(maxWidth: .infinity) }
-                    .accessibilityHint("Saves the picture on screen to Photos")
-                if let t = player.clipSeconds {
-                    Button { stop() } label: { Label(String(format: "Stop %d:%02d", Int(t) / 60, Int(t) % 60), systemImage: "stop.circle.fill").lineLimit(1).frame(maxWidth: .infinity) }
-                        .tint(.red).accessibilityLabel("Stop and save the video to Photos")
-                } else {
-                    Button { note = "Saving video… Press Stop when you have what you want."; player.startClip() } label: { Label("Video", systemImage: "record.circle").lineLimit(1).frame(maxWidth: .infinity) }
-                        .accessibilityLabel("Start saving a video of this camera")
-                }
-                Menu {
-                    Button { snap(share: true) } label: { Label("Share a Snapshot", systemImage: "camera") }
-                    if let u = lastClip { Button { sharing = Shared(items: [u]) } label: { Label("Share the Last Video", systemImage: "film") } }
-                } label: { Label("Share", systemImage: "square.and.arrow.up").lineLimit(1).frame(maxWidth: .infinity) }
+            // with very large text the words give way to the pictures alone, and are still read out
+            ViewThatFits(in: .horizontal) {
+                row(words: true)
+                row(words: false)
             }
             .buttonStyle(.bordered).font(.footnote).disabled(busy || !(player.live || Players.wall[cam.id]?.live == true))
             if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
@@ -119,6 +109,29 @@ struct CaptureRow: View {
             }
         }
         .onDisappear { LivePlayer.interrupted = nil }
+    }
+
+    @ViewBuilder private func mark(_ title: String, _ icon: String, _ words: Bool) -> some View {
+        if words { Label(title, systemImage: icon).lineLimit(1).fixedSize().frame(maxWidth: .infinity) }
+        else { Image(systemName: icon).font(.body).frame(maxWidth: .infinity).accessibilityLabel(title) }
+    }
+
+    private func row(words: Bool) -> some View {
+        HStack(spacing: 8) {
+            Button { snap(share: false) } label: { mark("Snapshot", "camera", words) }
+                .accessibilityHint("Saves the picture on screen to Photos")
+            if let t = player.clipSeconds {
+                Button { stop() } label: { mark(String(format: "Stop %d:%02d", Int(t) / 60, Int(t) % 60), "stop.circle.fill", words) }
+                    .tint(.red).accessibilityLabel("Stop and save the video to Photos")
+            } else {
+                Button { note = "Saving video… Press Stop when you have what you want."; player.startClip() } label: { mark("Video", "record.circle", words) }
+                    .accessibilityLabel("Start saving a video of this camera")
+            }
+            Menu {
+                Button { snap(share: true) } label: { Label("Share a Snapshot", systemImage: "camera") }
+                if let u = lastClip { Button { sharing = Shared(items: [u]) } label: { Label("Share the Last Video", systemImage: "film") } }
+            } label: { mark("Share", "square.and.arrow.up", words) }
+        }
     }
 
     private func snap(share: Bool) {
