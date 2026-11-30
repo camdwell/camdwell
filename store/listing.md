@@ -88,5 +88,5 @@ The Local Network permission is used to find cameras on the user's network. The 
 ## What to test (TestFlight)
 Add your own cameras (Find Cameras), or try the demonstration cameras. Please tell us the make and model of any camera that is not found, refuses its login, or shows no picture.
 
-## Screenshots
-In `store/screenshots/`: iPhone 6.9" (1320×2868) and iPad 13" (2064×2752), taken from the Simulator with the demonstration cameras only, so that nobody's real cameras appear.
+## Screenshots and preview videos
+In `store/screenshots/` and `store/previews/`: taken from the Simulator on a wall of twelve shop cameras (no cash office, server room or office cameras). Apple asks for iPhone 6.3" screenshots (1206×2622; the 6.9" Simulator pictures are resized to that) and iPad 13" (2064×2752). Previews are 886×1920 (iPhone) and 1200×1600 (iPad), about 24 seconds: live wall, large view with turn and zoom, look-back.
