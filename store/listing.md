@@ -1,0 +1,92 @@
+# App Store listing for Camdwell (iPhone and iPad)
+
+Draft text for App Store Connect. Character limits are Apple's; counts are given where they matter.
+
+## Name (30)
+Camdwell
+
+## Subtitle (30)
+Your cameras, on your network        (28)
+
+## Promotional text (170, can change without review)
+Every camera on one screen, straight from the camera. No account, no cloud, no subscription. Free for four cameras; one purchase shows them all.
+
+## Description
+Camdwell shows the cameras you already own, all on one screen, straight from the cameras themselves. There is no account to make, no cloud in the middle and no subscription. Your video goes from your cameras to your device and nowhere else.
+
+FIND AND WATCH
+• Finds the cameras on your network and signs in with the login you already use for them
+• Works with cameras and recorders that speak the common standards (RTSP and ONVIF), including Hikvision, Uniview, Dahua, Reolink, Tapo, Aqara and many more
+• Every camera live on one wall; choose how many sit side by side
+• Tap a camera to see it large, in full quality, with sound
+• Pinch to zoom and drag to look around; turn the phone for a full-screen picture
+
+WALLS
+• Group cameras on named walls (Home, Shop, Yard) and switch between them
+• A wall connects only to the cameras on screen, so a long wall costs no more than a short one
+
+TURN, ZOOM AND LOOK BACK
+• Turn and zoom cameras that can move, and jump to the views saved in the camera
+• Look back through the footage on your Hikvision or Uniview recorder: pick a time, then skip a minute or ten at a time
+
+SAVE AND SHARE
+• Save a snapshot or a video, with sound, to Photos, exactly as the camera sent it
+• Share either one anywhere your device can send it
+
+AWAY FROM HOME
+• Works over your own private network or VPN as it does at home
+• Or run the free Camdwell server at home and watch through your own web address, with live video, sound, look-back and turn and zoom
+
+PRIVATE BY DESIGN
+• No account, no analytics, no advertising
+• Camera logins are kept in the Keychain on your device
+• Nothing is collected. Nothing is sent to us or to anyone else
+• Open source: you can read every line
+
+CAMDWELL PLUS
+Camdwell is free for up to four cameras, with everything working on them, so you can be sure your cameras work before you pay anything. Camdwell Plus is one purchase, made once, that shows as many cameras as you have. Family Sharing is included. There is no subscription.
+
+No cameras to hand? Try the demonstration cameras that come with the app.
+
+Camdwell also runs on Mac and on Linux as a recorder. See camdwell.com.
+
+## Keywords (100, comma separated, no spaces needed)
+ip camera,cctv,nvr,rtsp,onvif,security camera,hikvision,ptz,viewer,surveillance,reolink,dahua,tapo        (97)
+
+## URLs
+Support URL: https://camdwell.com/support.html
+Marketing URL: https://camdwell.com
+Privacy Policy URL: https://camdwell.com/privacy.html
+
+## Category
+Primary: Utilities. Secondary: Photo & Video.
+
+## Age rating
+4+ (no objectionable content; the app shows the user's own cameras).
+
+## App Privacy answers
+Data collection: "No, we do not collect data from this app."
+
+## Copyright
+© 2026 Stephen Temkin
+
+## In-app purchase
+Reference name: Camdwell Plus
+Product ID: com.stephentemkin.camdwell.plus
+Type: Non-consumable. Family Sharing: on. Price: USD 14.99 (launch price USD 9.99 if wanted).
+Display name: Camdwell Plus
+Description (45): Watch as many cameras as you have. Paid once.
+
+## Notes for App Review
+Camdwell shows video from IP cameras on the user's own network, which a reviewer will not have. To see the app working:
+1. On the welcome screen tap "Try it with demonstration cameras". Six sample pictures that ship inside the app appear on a wall called Demo.
+2. Tap any tile to open it large. Snapshot, Video and Share are under the picture. Pinch to zoom, drag to move, turn the device for a full-screen picture.
+3. The grid button at the top right chooses how many tiles sit side by side.
+4. Camdwell Plus is under Settings (the gear), Camdwell Plus. Demonstration cameras do not count towards the free limit of four.
+The Local Network permission is used to find cameras on the user's network. The Photos permission is add-only and is asked for when a snapshot or video is first saved. The app collects no data and has no account.
+
+## What to test (TestFlight)
+Add your own cameras (Find Cameras), or try the demonstration cameras. Please tell us the make and model of any camera that is not found, refuses its login, or shows no picture.
+
+## Screenshots
+In `store/screenshots/`: iPhone 6.9" (1320×2868) and iPad 13" (2064×2752), taken from the Simulator with the demonstration cameras only, so that nobody's real cameras appear.

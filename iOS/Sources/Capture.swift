@@ -13,8 +13,11 @@ final class ClipWriter {
     private var last = -1.0
     private(set) var seconds = 0.0
     static let longest = 600.0
+    private var audio: AVAssetWriterInput?
+    private var audioAt: Double?
 
-    init?(format: CMVideoFormatDescription) {
+    /// `sound` adds a sound track, which is filled by `addAudio` and encoded as AAC whatever the camera sends.
+    init?(format: CMVideoFormatDescription, sound: Bool = false) {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH.mm.ss"
         url = FileManager.default.temporaryDirectory.appendingPathComponent("Camdwell \(f.string(from: Date())).mp4")
         try? FileManager.default.removeItem(at: url)
@@ -23,6 +26,11 @@ final class ClipWriter {
         i.expectsMediaDataInRealTime = true
         guard w.canAdd(i) else { return nil }
         w.add(i)
+        if sound {
+            let a = AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64_000])
+            a.expectsMediaDataInRealTime = true
+            if w.canAdd(a) { w.add(a); audio = a }
+        }
         guard w.startWriting() else { return nil }
         writer = w; input = i; self.format = format
     }
@@ -44,9 +52,26 @@ final class ClipWriter {
         return input.append(sb)
     }
 
+    /// One piece of decoded sound. It joins the file where the video now is, and later pieces follow it without gaps.
+    func addAudio(_ buf: AVAudioPCMBuffer) {
+        guard let a = audio, let began, a.isReadyForMoreMediaData, buf.frameLength > 0 else { return }
+        let rate = buf.format.sampleRate
+        let at = audioAt ?? max(CACurrentMediaTime() - began, 0)
+        var fmt: CMAudioFormatDescription?
+        guard CMAudioFormatDescriptionCreate(allocator: nil, asbd: buf.format.streamDescription, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil,
+                                             extensions: nil, formatDescriptionOut: &fmt) == noErr, let fmt else { return }
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: CMTimeScale(rate)), presentationTimeStamp: CMTime(seconds: at, preferredTimescale: 90_000), decodeTimeStamp: .invalid)
+        var sb: CMSampleBuffer?
+        guard CMSampleBufferCreate(allocator: nil, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil, formatDescription: fmt,
+                                   sampleCount: CMItemCount(buf.frameLength), sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil,
+                                   sampleBufferOut: &sb) == noErr, let sb else { return }
+        guard CMSampleBufferSetDataBufferFromAudioBufferList(sb, blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, bufferList: buf.audioBufferList) == noErr else { return }
+        if a.append(sb) { audioAt = at + Double(buf.frameLength) / rate }
+    }
+
     func finish(_ done: @escaping (URL?) -> Void) {
         guard began != nil, last > 0.2 else { writer.cancelWriting(); try? FileManager.default.removeItem(at: url); done(nil); return }
-        input.markAsFinished()
+        input.markAsFinished(); audio?.markAsFinished()
         writer.finishWriting { done(self.writer.status == .completed ? self.url : nil) }
     }
 }

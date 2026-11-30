@@ -17,16 +17,22 @@ final class SoundPlayer {
     /// Set by the tests: everything is decoded and played as usual, at no volume.
     static var silent = false
     private let lock = NSLock()
+    /// Handed every piece of sound once it is decoded, whether or not it is played (for saving it into a video).
+    var tap: ((AVAudioPCMBuffer) -> Void)?
+    /// False while the sound is wanted for saving only: it is decoded and handed on, and the speakers stay silent.
+    var audible = true
 
     /// One packet of sound as the camera sent it.
     func feed(_ f: AudioFormat, _ d: Data) {
         q.async { [self] in
             if f != format || engine == nil { guard start(f) else { return } }
             guard let node, let pcm else { return }
+            guard let buf = f.kind == .aac ? decodeAAC(d) : decodeG711(f, d, pcm), buf.frameLength > 0 else { return }
+            tap?(buf)
+            guard audible else { return }
             lock.lock(); let waiting = pending; lock.unlock()
             // sound that has fallen more than a second behind is dropped rather than played late
             if waiting > f.rate { return }
-            guard let buf = f.kind == .aac ? decodeAAC(d) : decodeG711(f, d, pcm), buf.frameLength > 0 else { return }
             let n = Int(buf.frameLength)
             lock.lock(); pending += n; lock.unlock()
             node.scheduleBuffer(buf) { [weak self] in
@@ -43,8 +49,6 @@ final class SoundPlayer {
         q.async { [self] in
             if f != format || engine == nil { guard start(f) else { return } }
             guard let node, let pcm else { return }
-            lock.lock(); let waiting = pending; lock.unlock()
-            if waiting > rate { return }
             let n = d.count / 2
             guard n > 0, let buf = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(n)), let ch = buf.floatChannelData else { return }
             buf.frameLength = AVAudioFrameCount(n)
@@ -54,6 +58,10 @@ final class SoundPlayer {
                     for c in 0..<Int(pcm.channelCount) { ch[c][i] = v }
                 }
             }
+            tap?(buf)
+            guard audible else { return }
+            lock.lock(); let waiting = pending; lock.unlock()
+            if waiting > rate { return }
             lock.lock(); pending += n; lock.unlock()
             node.scheduleBuffer(buf) { [weak self] in
                 guard let self else { return }

@@ -22,7 +22,7 @@ final class LivePlayer: ObservableObject {
     private var serverSoundRate = 8000
     let layer = AVSampleBufferDisplayLayer()
     /// Switched on by the enlarged view's speaker button (main thread); read on the player's queue.
-    var soundOn = false { didSet { if soundOn { LivePlayer.speakers() } else { sound.stop() }; q.async { self.serverSound() } } }
+    var soundOn = false { didSet { if soundOn { LivePlayer.speakers() }; q.async { self.sound.audible = self.soundOn || self.clip == nil; if !self.soundOn, self.clip == nil { self.sound.stop() }; self.serverSound() } } }
     /// Present so the shared camera list can set it; nothing is recorded on a phone.
     var recordAs: String?
     /// When the picture was lost, if it is lost now (main thread only).
@@ -119,7 +119,7 @@ final class LivePlayer: ObservableObject {
             DispatchQueue.main.async { if !self.hasSound { self.hasSound = true } }
         }
         c.onAudio = { [weak self] d, _ in
-            guard let self, g == self.gen, let f = self.audioFormat, self.soundOn else { return }
+            guard let self, g == self.gen, let f = self.audioFormat, self.soundOn || self.clip != nil else { return }
             self.sound.feed(f, d)
         }
         c.onAU = { [weak self] nals, key in
@@ -240,7 +240,7 @@ final class LivePlayer: ObservableObject {
     /// Starts or stops the server's sound for this camera, to match the speaker button. On the player's queue.
     private func serverSound() {
         guard let url, server != nil, url.path.hasPrefix("/live/") else { return }
-        if soundOn, !serverSoundKind.isEmpty, drawn > 0 {
+        if soundOn || clip != nil, !serverSoundKind.isEmpty, drawn > 0 {
             if serverAudio == nil, let a = ServerSound(live: url, kind: serverSoundKind, rate: serverSoundRate, into: sound) {
                 a.onNote = { [weak self] note in DispatchQueue.main.async { self?.soundNote = note } }
                 serverAudio = a; a.start()
@@ -297,8 +297,15 @@ final class LivePlayer: ObservableObject {
     /// Starts saving what is shown, from the next complete picture, exactly as the camera sent it (no re-encoding).
     func startClip() {
         q.async {
-            guard self.clip == nil, let fmt = self.gopFormat ?? self.format, let c = ClipWriter(format: fmt) else { return }
+            // a camera with sound is saved with it, whether or not the speaker is on
+            let has = self.audioFormat != nil || !self.serverSoundKind.isEmpty
+            guard self.clip == nil, let fmt = self.gopFormat ?? self.format, let c = ClipWriter(format: fmt, sound: has) else { return }
             self.clip = c; self.clipSaid = 0
+            if has {
+                self.sound.audible = self.soundOn
+                self.sound.tap = { [weak self] buf in self?.q.async { self?.clip?.addAudio(buf) } }
+                self.serverSound()
+            }
             DispatchQueue.main.async { self.clipSeconds = 0 }
         }
     }
@@ -308,6 +315,9 @@ final class LivePlayer: ObservableObject {
 
     private func endClip(_ done: ((URL?) -> Void)?) {
         let c = clip; clip = nil
+        sound.tap = nil; sound.audible = true
+        if !soundOn { sound.stop() }
+        serverSound()
         DispatchQueue.main.async { self.clipSeconds = nil }
         guard let c else { DispatchQueue.main.async { done?(nil) }; return }
         c.finish { url in DispatchQueue.main.async { if let done { done(url) } else { LivePlayer.interrupted?(url) } } }
