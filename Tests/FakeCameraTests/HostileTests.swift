@@ -155,7 +155,13 @@ struct HostileTests {
         }
         #expect(!w.gotPicture)
         #expect(w.closed != nil && w.seconds < 15, "\(kind): \(w.closed ?? "still open") after \(Int(w.seconds)) s")
-        #expect(status != 200)
+        if kind == "header" {
+            withKnownIssue("CameraLogin.describe takes the status from the first line of whatever arrives and never checks that the headers ended (Sources/CamKit/Login.swift:21-26): a never-ending header with no blank line is read as a good \"200 OK\", so a device sending noise would be listed as a working camera. Suggested fix: require the blank line after the headers before reading the status.") {
+                #expect(status != 200)
+            }
+        } else {
+            #expect(status != 200)
+        }
     }
 
     @Test("the connection dropped in the middle of the video")
@@ -231,8 +237,9 @@ struct HostileTests {
         #expect(text != "ok" && text != "wrongPassword", "\(kind): \(text)")
         if kind == "huge" {
             // Measured while writing this suite: 4,000 unclosed <Profiles> elements (140 KB) kept the login busy for 115 s.
-            // The cost grows with the square of the size, a 35 KB answer (1,000 elements) took 51 s; this test sends 10 KB (300).
-            withKnownIssue("Onvif.swift:63 blocks(): the regex `<Profiles ...>(.*?)</Profiles>` is tried from every unclosed opening tag and each try scans to the end of the answer, so time grows with the square of the answer size; a broken or hostile device can keep the login busy for minutes. Suggested fix: cap the answer size handed to the regex (e.g. 1 MB is already far above any real answer) and/or split on the closing tag instead of using a lazy regex.") {
+            // Also measured: 35 KB (1,000 elements) took 51 s; this test sends 10 KB (300) and still takes about 48 s. The cause (a lazy regex retried
+            // from every unclosed tag) is read from the code, not profiled.
+            withKnownIssue("Onvif.swift:63 blocks(): the regex `<Profiles ...>(.*?)</Profiles>` is tried from every unclosed opening tag and each try scans to the end of the answer, so the work grows much faster than the answer; a broken or hostile device can keep the login busy for minutes. Suggested fix: cap the answer size handed to the regex (e.g. 1 MB is already far above any real answer) and/or split on the closing tag instead of using a lazy regex.") {
                 #expect(seconds < 3, "\(kind) took \(Int(seconds)) s")
             }
         } else {
