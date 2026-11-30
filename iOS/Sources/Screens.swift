@@ -217,6 +217,8 @@ struct SettingsScreen: View {
             } message: { Text("The cameras themselves are not changed. Saved camera logins are removed from this device.") }
             #if DEVTOOLS
             .onAppear { if let h = DevTest.arg("--dev-recorder") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { openRecorder = h } } }
+            // `--dev-buy`: opens the Camdwell Plus screen, for the App Store review screenshot
+            .onAppear { if DevTest.args.contains("--dev-buy") { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { buying = true } } }
             #endif
         }
     }
