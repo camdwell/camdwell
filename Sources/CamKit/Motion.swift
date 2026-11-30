@@ -137,7 +137,9 @@ public final class MotionDetector {
         guard rgb.count >= pixels * 3 else { return out }
         for i in 0..<pixels {
             let p = i * 3
-            out[i] = UInt8((Int(rgb[p]) * 77 + Int(rgb[p + 1]) * 150 + Int(rgb[p + 2]) * 29) >> 8)
+            // split in three so that the Swift 6.3 command-line compiler can type-check it; the arithmetic is unchanged
+            let r = Int(rgb[p]) * 77, g = Int(rgb[p + 1]) * 150, b = Int(rgb[p + 2]) * 29
+            out[i] = UInt8((r + g + b) >> 8)
         }
         return out
     }

@@ -14,5 +14,7 @@ let package = Package(
         .executableTarget(name: "camdwell-scan", dependencies: ["CamKit"]),
         .executableTarget(name: "camdwell", dependencies: ["CamKit"]),
         .testTarget(name: "CamKitTests", dependencies: ["CamKit"]),
+        // fake cameras on 127.0.0.1 (swift-testing); the fixtures are read from the source tree, not bundled
+        .testTarget(name: "FakeCameraTests", dependencies: ["CamKit"], exclude: ["Fixtures"]),
     ]
 )
