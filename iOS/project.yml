@@ -35,7 +35,7 @@ targets:
         CFBundleDisplayName: Camdwell
         CFBundleName: Camdwell
         CFBundleShortVersionString: "0.4.2"
-        CFBundleVersion: "1"
+        CFBundleVersion: "2"
         UILaunchScreen: {}
         UIRequiresFullScreen: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]

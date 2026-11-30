@@ -38,6 +38,10 @@ struct Camera: Codable {
     var ptzHost: String?
     var ptzUser: String?
     var ptzPassword: String?
+    /// The sound this camera was last heard to send ("aac" or "pcm", and its rate), remembered so that a camera
+    /// that is only connected while someone watches can still be offered with its speaker button.
+    var audioKind: String?
+    var audioRate: Int?
 }
 
 struct Settings: Codable {
@@ -403,9 +407,18 @@ final class Server {
     private func cameraJSON(_ c: Camera) -> [String: Any] {
         let i = feed(c.id)?.info
         let viaRecorder = c.nvrHost != nil && c.nvrTrack != nil && store.current().recorders?[c.nvrHost ?? ""] != nil
-        return ["lookBack": c.liveOnly == true ? viaRecorder : rec != nil, "recorder": c.nvrHost ?? "", "group": c.group ?? "", "liveOnly": c.liveOnly ?? false, "id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
+        // what the camera sends now, or what it was last heard to send
+        var kind = c.audioKind ?? "", rate = c.audioRate ?? 0
+        if let a = i?.audio {
+            kind = a.kind == .aac ? "aac" : "pcm"; rate = a.rate
+            if kind != c.audioKind || rate != c.audioRate {
+                store.update { cs in if let k = cs.firstIndex(where: { $0.id == c.id }) { cs[k].audioKind = kind; cs[k].audioRate = rate } }
+            }
+        }
+        return ["lookBack": c.liveOnly == true ? viaRecorder : rec != nil, "recorder": c.nvrHost ?? "", "group": c.group ?? "", "liveOnly": c.liveOnly ?? false,
+                "id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
                 "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": c.ptzProfile != nil && c.ptzService != nil,
-                "trouble": i?.trouble ?? "", "detect": c.detect ?? "", "audio": i?.audio.map { $0.kind == .aac ? "aac" : "pcm" } ?? "", "audioRate": i?.audio?.rate ?? 0]
+                "trouble": i?.trouble ?? "", "detect": c.detect ?? "", "audio": kind, "audioRate": rate]
     }
 
     func handle(_ r: Request) {
@@ -415,7 +428,7 @@ final class Server {
         case ("GET", "/"): send(r, type: "text/html; charset=utf-8", Data(Web.page.utf8)); return
         case ("GET", "/api/state"):
             let ok = !needsSetup && signedIn(r)
-            json(r, ["needsSetup": needsSetup, "signedIn": ok, "cameras": ok ? store.all().map(cameraJSON) : [], "version": "0.4.2"]); return
+            json(r, ["needsSetup": needsSetup, "signedIn": ok, "cameras": ok ? store.all().map(cameraJSON) : [], "version": "0.4.3"]); return
         case ("POST", "/api/setup"):
             // the very first visitor chooses the password; after that this door is shut
             guard needsSetup else { fail(r, "409 Conflict", "A password has already been chosen."); return }

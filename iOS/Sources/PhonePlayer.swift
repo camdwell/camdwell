@@ -15,6 +15,11 @@ final class LivePlayer: ObservableObject {
     @Published var trouble = ""
     /// True once the camera has sent sound in a form that can be played.
     @Published var hasSound = false
+    /// What to tell the user when a server's sound is not arriving; empty when all is well.
+    @Published var soundNote = ""
+    /// What a server said about this camera's sound, from its address or asked once the picture is up.
+    private var serverSoundKind = ""
+    private var serverSoundRate = 8000
     let layer = AVSampleBufferDisplayLayer()
     /// Switched on by the enlarged view's speaker button (main thread); read on the player's queue.
     var soundOn = false { didSet { if soundOn { LivePlayer.speakers() } else { sound.stop() }; q.async { self.serverSound() } } }
@@ -176,19 +181,42 @@ final class LivePlayer: ObservableObject {
         }
         server = c
         // the address says whether the camera sends sound (see Library.syncServer)
-        let has = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "a" && !($0.value ?? "").isEmpty } == true
-        DispatchQueue.main.async { if self.hasSound != has { self.hasSound = has } }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        serverSoundKind = items.first { $0.name == "a" }?.value ?? ""
+        serverSoundRate = Int(items.first { $0.name == "r" }?.value ?? "") ?? 8000
+        let has = !serverSoundKind.isEmpty
+        DispatchQueue.main.async { if self.hasSound != has { self.hasSound = has }; self.soundNote = "" }
+        // A camera the server connects only while someone watches may not have been heard yet when the walls were
+        // brought in: once its picture is up, the server is asked again what sound it sends.
+        if !has, url.path.hasPrefix("/live/") {
+            let base = ServerLink.base(of: url), id = url.deletingPathExtension().lastPathComponent
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 6) { [weak self] in
+                let (r, list) = ServerLink.shared.cameras(base)
+                guard r == .ok, let e = list.first(where: { ($0["id"] as? String) == id }), let kind = e["audio"] as? String, !kind.isEmpty else { return }
+                let rate = e["audioRate"] as? Int ?? 8000
+                self?.q.async {
+                    guard let self, g == self.gen else { return }
+                    self.serverSoundKind = kind; self.serverSoundRate = rate
+                    DispatchQueue.main.async { self.hasSound = true }
+                    self.serverSound()
+                }
+            }
+        }
         c.start()
     }
 
     /// Starts or stops the server's sound for this camera, to match the speaker button. On the player's queue.
     private func serverSound() {
         guard let url, server != nil, url.path.hasPrefix("/live/") else { return }
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let kind = items.first { $0.name == "a" }?.value ?? "", rate = Int(items.first { $0.name == "r" }?.value ?? "") ?? 8000
-        if soundOn, !kind.isEmpty, drawn > 0 {
-            if serverAudio == nil, let a = ServerSound(live: url, kind: kind, rate: rate, into: sound) { serverAudio = a; a.start() }
-        } else { serverAudio?.stop(); serverAudio = nil }
+        if soundOn, !serverSoundKind.isEmpty, drawn > 0 {
+            if serverAudio == nil, let a = ServerSound(live: url, kind: serverSoundKind, rate: serverSoundRate, into: sound) {
+                a.onNote = { [weak self] note in DispatchQueue.main.async { self?.soundNote = note } }
+                serverAudio = a; a.start()
+            }
+        } else {
+            serverAudio?.stop(); serverAudio = nil
+            DispatchQueue.main.async { if !self.soundNote.isEmpty { self.soundNote = "" } }
+        }
     }
 
     // MARK: snapshots and video clips

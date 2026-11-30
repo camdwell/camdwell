@@ -146,6 +146,9 @@ struct EnlargedScreen: View {
             if lighter {
                 Label("Showing the lighter picture: the full-quality one is not arriving fast enough.", systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(.yellow)
             }
+            if !player.soundNote.isEmpty {
+                Label(player.soundNote, systemImage: "speaker.slash").font(.footnote).foregroundStyle(.yellow)
+            }
             CaptureRow(cam: cam, player: player)
             if lib.canLookBack(cam) { lookBack }
             else if cam.nvrHost != nil {

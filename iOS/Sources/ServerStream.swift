@@ -196,6 +196,9 @@ final class ServerSound: NSObject, URLSessionDataDelegate {
     private var odd = Data()
     private var status = 0
     private var channels = 1
+    private var bytes = 0
+    /// Told, on any thread, what the user should know when sound is not arriving ("" when it is).
+    var onNote: ((String) -> Void)?
 
     /// `kind` is what the server said the camera sends: "aac" or "pcm".
     init?(live: URL, kind: String, rate: Int, into player: SoundPlayer) {
@@ -210,6 +213,11 @@ final class ServerSound: NSObject, URLSessionDataDelegate {
         let s = URLSession(configuration: c, delegate: self, delegateQueue: nil)
         session = s
         s.dataTask(with: ServerLink.shared.request(url)).resume()
+        // sound that has not started after a while is said so, with what the server answered
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, self.session === s, self.bytes == 0 else { return }
+            self.onNote?(self.status == 0 ? "No sound yet: the server has not answered the request for it." : "No sound yet: the server accepted the request but has sent nothing.")
+        }
     }
 
     func stop() { session?.invalidateAndCancel(); session = nil }
@@ -218,11 +226,20 @@ final class ServerSound: NSObject, URLSessionDataDelegate {
         let h = response as? HTTPURLResponse
         status = h?.statusCode ?? 0
         channels = Int(h?.value(forHTTPHeaderField: "X-Channels") ?? "") ?? 1
+        if ServerLink.isAccess(response.url) { onNote?("No sound: Cloudflare Access turned the request away.") }
+        else if status != 200 { onNote?("No sound: the server answered \(status) for this camera's sound.") }
         completionHandler(status == 200 ? .allow : .cancel)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard session === self.session else { return }
+        if status == 200 || status == 0 { onNote?("The sound stopped: \(error?.localizedDescription ?? "the server ended it").") }
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard status == 200, session === self.session else { return }
+        if bytes == 0 { onNote?("") }
+        bytes += data.count
         if aac {
             let f = AudioFormat(kind: .aac, rate: rate, channels: channels)
             _ = boxes.take(data) { type, body in if type == "mdat", !body.isEmpty { self.player.feed(f, Data(body)) } }
