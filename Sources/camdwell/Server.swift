@@ -29,6 +29,11 @@ struct Camera: Codable {
     var group: String?
     /// A view-only camera (recorded elsewhere, e.g. on an NVR): connected only while someone is watching it, never recorded or analysed here.
     var liveOnly: Bool?
+    /// The recorder (NVR/DVR) that keeps a view-only camera's footage, for looking back: its address, this camera's
+    /// track on it, and its make ("hik" or "uniview"). The recorder's login is kept with the settings.
+    var nvrHost: String?
+    var nvrTrack: String?
+    var nvrVendor: String?
 }
 
 struct Settings: Codable {
@@ -42,6 +47,7 @@ struct Settings: Codable {
     var detect: Bool? = nil             // nil = on (it only does anything where FFmpeg is installed)
     var sensitivity: String? = nil      // low, medium (nil) or high
     var detector: String? = nil         // address of an object-detection service; nil = movement only
+    var recorders: [String: [String: String]]? = nil    // logins of recorders whose footage can be looked back through: address -> user, pass
 }
 
 /// Cameras and settings, each in a small JSON file written atomically with owner-only permissions.
@@ -392,7 +398,8 @@ final class Server {
 
     private func cameraJSON(_ c: Camera) -> [String: Any] {
         let i = feed(c.id)?.info
-        return ["group": c.group ?? "", "liveOnly": c.liveOnly ?? false, "id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
+        let viaRecorder = c.nvrHost != nil && c.nvrTrack != nil && store.current().recorders?[c.nvrHost ?? ""] != nil
+        return ["lookBack": c.liveOnly == true ? viaRecorder : rec != nil, "recorder": c.nvrHost ?? "", "group": c.group ?? "", "liveOnly": c.liveOnly ?? false, "id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
                 "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": c.ptzProfile != nil && c.ptzService != nil,
                 "trouble": i?.trouble ?? "", "detect": c.detect ?? "", "audio": i?.audio.map { $0.kind == .aac ? "aac" : "pcm" } ?? "", "audioRate": i?.audio?.rate ?? 0]
     }
@@ -404,7 +411,7 @@ final class Server {
         case ("GET", "/"): send(r, type: "text/html; charset=utf-8", Data(Web.page.utf8)); return
         case ("GET", "/api/state"):
             let ok = !needsSetup && signedIn(r)
-            json(r, ["needsSetup": needsSetup, "signedIn": ok, "cameras": ok ? store.all().map(cameraJSON) : [], "version": "0.4.0"]); return
+            json(r, ["needsSetup": needsSetup, "signedIn": ok, "cameras": ok ? store.all().map(cameraJSON) : [], "version": "0.4.1"]); return
         case ("POST", "/api/setup"):
             // the very first visitor chooses the password; after that this door is shut
             guard needsSetup else { fail(r, "409 Conflict", "A password has already been chosen."); return }
@@ -488,6 +495,36 @@ final class Server {
             live(r, String(r.path.dropFirst(6).dropLast(4)))
         case ("GET", _) where r.path.hasPrefix("/play/") && r.path.hasSuffix(".mp4"):
             playBack(r, String(r.path.dropFirst(6).dropLast(4)))
+        case ("POST", "/api/import-list"):
+            // a camera list saved by the Mac or iPhone app: the cameras in it that need no login (those given by a
+            // stream address, such as a relay's) are added with their names, walls and recorders
+            guard let list = (try? JSONSerialization.jsonObject(with: r.body)) as? [[String: Any]] else { fail(r, "400 Bad Request", "That is not a Camdwell camera list."); return }
+            var added = 0, skipped = 0
+            store.update { cs in
+                for e in list {
+                    guard let main = e["mainURL"] as? String, main.lowercased().hasPrefix("rtsp://"), let host = URL(string: main)?.host else { skipped += 1; continue }
+                    if cs.contains(where: { $0.mainURL == main }) { continue }
+                    var c = Camera(id: UUID().uuidString, name: String((e["name"] as? String ?? "Camera").prefix(60)), ip: host, maker: e["maker"] as? String, model: e["model"] as? String, mac: nil,
+                                   picture: 0, mainURL: main, subURL: (e["subURL"] as? String) ?? main, user: "", password: "", onvif: nil, ptzService: nil, ptzProfile: nil)
+                    let wall = (e["group"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+                    c.group = wall.isEmpty || wall == "Home" ? nil : String(wall.prefix(40))
+                    c.liveOnly = (e["liveOnly"] as? Bool ?? true) ? true : nil
+                    c.nvrHost = e["nvrHost"] as? String; c.nvrTrack = e["nvrTrack"] as? String; c.nvrVendor = e["nvrVendor"] as? String
+                    cs.append(c); added += 1
+                }
+            }
+            sync()
+            json(r, ["ok": true, "added": added, "skipped": skipped])
+        case ("POST", "/api/recorder-login"):
+            let b = body(r)
+            guard let host = (b["host"] as? String)?.trimmingCharacters(in: .whitespaces), ipValue(host) != nil || host.contains(".") else { fail(r, "400 Bad Request", "Which recorder?"); return }
+            let user = (b["user"] as? String ?? "").trimmingCharacters(in: .whitespaces), pass = b["password"] as? String ?? ""
+            store.updateSettings { s in
+                var all = s.recorders ?? [:]
+                if user.isEmpty { all[host] = nil } else { all[host] = ["user": user, "pass": pass] }
+                s.recorders = all.isEmpty ? nil : all
+            }
+            json(r, ["ok": true])
         case ("GET", "/mux"):
             mux(r)
         case ("GET", "/api/recording"):
@@ -669,7 +706,8 @@ final class Server {
     /// leaves or the recording runs out. Pictures are sent a little ahead of when they are due, never in a flood.
     private func playBack(_ r: Request, _ id: String) {
         // only a camera that is really here: the name goes into a folder path, and must not be able to point elsewhere
-        guard store.all().contains(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
+        guard let cam = store.all().first(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
+        if cam.liveOnly == true, cam.nvrHost != nil, let t = Double(r.query["t"] ?? "") { recorderPlay(r, cam, t); return }
         guard let rec, let t = Double(r.query["t"] ?? "") else { fail(r, "404 Not Found", "There is no recording."); return }
         let rate = min(max(Double(r.query["rate"] ?? "1") ?? 1, 0.25), 16)
         guard let k = rec.keyframe(id, atOrBefore: t), t - k.t <= 15, let p = rec.paramSet(id, k.pv), let track = FMP4.track(p.0, p.1) else {
@@ -691,6 +729,60 @@ final class Server {
             // no more than a second ahead of the viewer
             while (f.t - k.t) / rate - (Date().timeIntervalSince1970 - began) > 1.0 { usleep(40_000) }
         }
+    }
+
+    /// Footage from the recorder that keeps a view-only camera, passed on as it arrives. The recorder is asked directly;
+    /// when it sits on a network this machine cannot reach, the relay that carries the camera's live picture is asked
+    /// to fetch it instead. `tz` in the request is the viewer's offset from GMT in seconds: some recorders take the
+    /// moment in their own local time.
+    private func recorderPlay(_ r: Request, _ cam: Camera, _ t: Double) {
+        guard let host = cam.nvrHost, let track = cam.nvrTrack, let login = store.current().recorders?[host], let user = login["user"], let pass = login["pass"] else {
+            fail(r, "404 Not Found", "No login is saved for this camera's recorder."); return
+        }
+        let zone = Int(r.query["tz"] ?? "").flatMap { TimeZone(secondsFromGMT: $0) } ?? .current
+        guard let direct = RecorderPlayback.url(host: host, vendor: cam.nvrVendor, track: track, from: Date(timeIntervalSince1970: t), span: 7200, zone: zone) else {
+            fail(r, "404 Not Found", "That camera's recorder is not described well enough to ask it."); return
+        }
+        var url = direct
+        var creds: Credentials? = Credentials(user: user, password: pass, allowPlain: true)
+        var borrowed: (host: String, name: String)?
+        if !StreamRelay.answers(host: host) {
+            guard let live = URL(string: cam.subURL), let relay = live.host, StreamRelay.isRelay(relay), var c = URLComponents(url: direct, resolvingAgainstBaseURL: false) else {
+                fail(r, "502 Bad Gateway", "The recorder cannot be reached from this server."); return
+            }
+            c.user = user; c.password = pass
+            let name = "camdwell_pb_" + randomHex(6)
+            guard let src = c.string, StreamRelay.add(host: relay, name: name, source: src), let u = URL(string: "rtsp://\(relay):\(live.port ?? 8554)/\(name)") else {
+                fail(r, "502 Bad Gateway", "The relay would not fetch the recorder's footage."); return
+            }
+            url = u; creds = nil; borrowed = (relay, name)
+        }
+        defer { if let b = borrowed { StreamRelay.remove(host: b.host, name: b.name) } }
+        let q = DispatchQueue(label: "recorder.play")
+        let over = DispatchSemaphore(value: 0)
+        var sentHead = false, started = false, alive = true
+        var seq: UInt32 = 0, time: UInt64 = 0, lastRTP: UInt32?
+        let c = RTSPClient(url: url, credentials: creds, queue: q)
+        c.onParams = { codec, sets in
+            guard alive, !sentHead, let tr = FMP4.track(codec, sets) else { return }
+            sentHead = true
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(t)\r\nX-Mime: \(tr.mime)\r\n\r\n"
+            if !tcpWrite(r.fd, Data(head.utf8) + FMP4.initSegment(tr)) { alive = false; over.signal() }
+        }
+        c.onFrame = { nals, key, rtp in
+            guard alive, sentHead else { return }
+            if !started { if !key { return }; started = true }
+            var dur: UInt32 = 3600
+            if let last = lastRTP { let d = rtp &- last; if d > 0 && d < 90_000 { dur = d } }
+            lastRTP = rtp
+            if !tcpWrite(r.fd, FMP4.fragment(sequence: seq, time: time, duration: dur, nals: nals, key: key)) { alive = false; over.signal(); return }
+            seq &+= 1; time += UInt64(dur)
+        }
+        c.onClose = { _ in alive = false; over.signal() }
+        c.start()
+        _ = over.wait(timeout: .now() + 7300)
+        q.sync { alive = false; c.stop() }
+        if !sentHead { fail(r, "404 Not Found", "The recorder sent nothing for that time.") }
     }
 
     /// Every camera on the wall down one connection. A browser opens at most six connections to a site, so a wall of

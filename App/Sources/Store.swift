@@ -230,11 +230,11 @@ final class Library: ObservableObject {
             c.name = name; c.ip = host
             c.maker = (e["maker"] as? String).flatMap { $0.isEmpty ? nil : $0 }; c.model = (e["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             c.width = e["width"] as? Int ?? c.width; c.height = e["height"] as? Int ?? c.height
-            c.group = wall.isEmpty ? "Remote" : wall
+            c.group = wall.isEmpty ? "Remote" : "Remote · " + wall
             c.liveOnly = true
             c.mainURL = live; c.subURL = live
             c.server = base; c.serverID = id
-            c.serverRecords = !(e["liveOnly"] as? Bool ?? false)
+            c.serverRecords = e["lookBack"] as? Bool ?? !(e["liveOnly"] as? Bool ?? false)
             let turns = e["ptz"] as? Bool ?? false
             c.ptzService = turns ? "server" : nil; c.ptzProfile = turns ? id : nil
             if new { cameras.append(c); added += 1 } else if let i = cameras.firstIndex(where: { $0.id == c.id }) { cameras[i] = c }
@@ -457,7 +457,7 @@ final class Library: ObservableObject {
     func lookBack(_ cam: SavedCamera, from: Date, span: TimeInterval = 7200) -> (URL, Credentials)? {
         if let base = cam.server ?? cam.recServer, let id = cam.server != nil ? cam.serverID : cam.recID {
             // the server's own recording, from the nearest complete picture at or before that moment
-            guard let u = URL(string: "\(base)/play/\(id).mp4?t=\(Int(from.timeIntervalSince1970))") else { return nil }
+            guard let u = URL(string: "\(base)/play/\(id).mp4?t=\(Int(from.timeIntervalSince1970))&tz=\(TimeZone.current.secondsFromGMT(for: from))") else { return nil }
             return (u, Credentials(user: "", password: ""))
         }
         guard let host = cam.nvrHost, let track = cam.nvrTrack, let s = nvrSecret(host) else { return nil }
