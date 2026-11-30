@@ -8,7 +8,10 @@ enum DevTest {
     static let args = ProcessInfo.processInfo.arguments
     private static var started = false
 
-    static func arg(_ n: String) -> String? { args.firstIndex(of: n).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
+    /// A value starting with "~/" is a path inside the app's own folder (on a real device its full path is not known beforehand).
+    static func arg(_ n: String) -> String? {
+        args.firstIndex(of: n).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }.map { $0.hasPrefix("~/") ? NSHomeDirectory() + $0.dropFirst(1) : $0 }
+    }
 
     static func say(_ s: String) {
         print("dev: " + s); fflush(stdout)
