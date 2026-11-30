@@ -156,9 +156,7 @@ struct HostileTests {
         #expect(!w.gotPicture)
         #expect(w.closed != nil && w.seconds < 15, "\(kind): \(w.closed ?? "still open") after \(Int(w.seconds)) s")
         if kind == "header" {
-            withKnownIssue("CameraLogin.describe takes the status from the first line of whatever arrives and never checks that the headers ended (Sources/CamKit/Login.swift:21-26): a never-ending header with no blank line is read as a good \"200 OK\", so a device sending noise would be listed as a working camera. Suggested fix: require the blank line after the headers before reading the status.") {
-                #expect(status != 200)
-            }
+            #expect(status != 200)
         } else {
             #expect(status != 200)
         }

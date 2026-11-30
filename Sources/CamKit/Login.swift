@@ -27,7 +27,8 @@ public enum CameraLogin {
             text = conn.ask(Data((req + "\r\n").utf8))
             // some recorders hang up after asking for a login: the answer then goes over a fresh connection
             if seq == 2, !text.hasPrefix("RTSP/"), let again = TCPConn(ip, UInt16(u.port ?? 554)) { conn = again; fresh = true; text = conn.ask(Data((req + "\r\n").utf8)) }
-            guard text.hasPrefix("RTSP/") else { return (0, nil) }
+            // a reply is trusted only once its headers have ended (the blank line): noise that merely starts with "RTSP/" is not one
+            guard text.hasPrefix("RTSP/"), text.contains("\r\n\r\n") else { return (0, nil) }
             let status = Int(text.split(separator: " ").dropFirst().first ?? "") ?? 0
             // a login is sent once; once more only where the fresh connection handed out a new challenge to answer
             if status == 401, seq == 1 || (seq == 2 && fresh), let c {
