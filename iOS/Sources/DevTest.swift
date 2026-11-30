@@ -165,6 +165,38 @@ enum DevTest {
                 }
             }
         }
+        // `--dev-server-check`: for each server, asks for six seconds of one camera's sound and for a turning camera's saved
+        // views, and says what came back. Nothing is moved and nothing is played.
+        if args.contains("--dev-server-check") {
+            DispatchQueue.global().async {
+                for c in DispatchQueue.main.sync(execute: { lib.cameras.filter { $0.server != nil } }) {
+                    guard let base = c.server, let id = c.serverID, let live = c.mainURL, live.contains("a=") else { continue }
+                    let kind = live.contains("a=aac") ? "m4a" : "pcm"
+                    guard let u = URL(string: "\(base)/audio/\(id).\(kind)") else { continue }
+                    final class Count: NSObject, URLSessionDataDelegate {
+                        var bytes = 0, status = 0, type = "", first = 0.0
+                        let began = Date().timeIntervalSince1970
+                        func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive r: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+                            status = (r as? HTTPURLResponse)?.statusCode ?? 0; type = (r as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? ""; completionHandler(.allow)
+                        }
+                        func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive d: Data) { if bytes == 0 { first = Date().timeIntervalSince1970 - began }; bytes += d.count }
+                    }
+                    let k = Count()
+                    let s = URLSession(configuration: .default, delegate: k, delegateQueue: nil)
+                    s.dataTask(with: ServerLink.shared.request(u)).resume()
+                    Thread.sleep(forTimeInterval: 6)
+                    s.invalidateAndCancel()
+                    say("sound \(c.name) .\(kind): status \(k.status) type \(k.type) bytes \(k.bytes) first after \(String(format: "%.1f", k.first)) s")
+                    if kind == "m4a" { break }
+                }
+                for c in DispatchQueue.main.sync(execute: { lib.cameras.filter { $0.ptzService == "server" } }) {
+                    guard let base = c.server, let id = c.serverID else { continue }
+                    let r = ServerLink.shared.call(base, "/api/ptz?id=\(id)")
+                    say("turn and zoom \(c.name): status \(r.status) saved views \((r.json["presets"] as? [Any])?.count ?? -1) \(r.json["error"] ?? "")")
+                }
+                say("server check done")
+            }
+        }
         // `--dev-ptz-file <file>`: attaches turn and zoom to several relayed cameras from a JSON list of
         // {"stream": relay stream name, "host":.., "user":.., "pass":..}. Each camera is asked once; the file is deleted afterwards.
         if let p = arg("--dev-ptz-file"), let d = try? Data(contentsOf: URL(fileURLWithPath: p)), let list = try? JSONDecoder().decode([[String: String]].self, from: d) {

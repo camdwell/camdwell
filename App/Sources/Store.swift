@@ -272,36 +272,24 @@ final class Library: ObservableObject {
     /// Asks the camera at `address` (its own address, optionally with ":port") once whether it accepts the login and
     /// can turn, and if so attaches that to `cam`. Waits on the network: call it off the main thread.
     func setUpPTZ(_ cam: SavedCamera, address: String, user: String, password: String) -> PTZSetup {
-        let parts = address.trimmingCharacters(in: .whitespaces).split(separator: ":").map(String.init)
-        guard let host = parts.first, ipValue(host) != nil else { return .unreachable }
-        let port = parts.count > 1 ? Int(parts[1]) : nil
-        let cr = Credentials(user: user, password: password)
-        // where ONVIF usually answers, the named port first; each is asked once, and a refused login ends the asking
-        for p in (port.map { [$0] } ?? [80, 8000, 2020, 8899, 8080, 5000]) {
-            let device = "http://\(host):\(p)/onvif/device_service"
-            guard let c = OnvifClient(ip: host, onvif: device, cr) else { continue }
-            switch c.details() {
-            case .wrongPassword: return .refused
-            case .unreachable: continue
-            case .noVideo(let why): return .cannotMove(why)
-            case .ok(let det):
-                guard let service = det.ptzService, let profile = det.channels.compactMap({ $0.ptzProfile }).first else {
-                    return .cannotMove("That camera answered, but says it cannot turn or zoom.")
-                }
-                let sec = DeviceSecret(user: user, password: password, allowPlain: false, streams: [])
-                var ok = false
-                DispatchQueue.main.sync {
-                    guard let d = try? JSONEncoder().encode(sec), Keychain.save("ptz:" + host, d),
-                          let i = self.cameras.firstIndex(where: { $0.id == cam.id }) else { return }
-                    self.secrets["ptz:" + host] = sec
-                    self.cameras[i].ptzHost = host; self.cameras[i].onvif = device
-                    self.cameras[i].ptzService = service; self.cameras[i].ptzProfile = profile
-                    self.save(); ok = true
-                }
-                return ok ? .ok : .notSaved
+        let host = address.trimmingCharacters(in: .whitespaces).split(separator: ":").first.map(String.init) ?? ""
+        switch PTZProbe.ask(address: address, user: user, password: password) {
+        case .refused: return .refused
+        case .cannotMove(let why): return .cannotMove(why)
+        case .unreachable: return .unreachable
+        case .found(let device, let service, let profile):
+            let sec = DeviceSecret(user: user, password: password, allowPlain: false, streams: [])
+            var ok = false
+            DispatchQueue.main.sync {
+                guard let d = try? JSONEncoder().encode(sec), Keychain.save("ptz:" + host, d),
+                      let i = self.cameras.firstIndex(where: { $0.id == cam.id }) else { return }
+                self.secrets["ptz:" + host] = sec
+                self.cameras[i].ptzHost = host; self.cameras[i].onvif = device
+                self.cameras[i].ptzService = service; self.cameras[i].ptzProfile = profile
+                self.save(); ok = true
             }
+            return ok ? .ok : .notSaved
         }
-        return .unreachable
     }
 
     func removePTZ(_ cam: SavedCamera) {

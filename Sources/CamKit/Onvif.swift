@@ -284,3 +284,36 @@ public final class OnvifClient {
         }
     }
 }
+
+
+/// What asking a camera about turn and zoom came to.
+public enum PTZProbe {
+    case found(device: String, service: String, profile: String)
+    case refused
+    case cannotMove(String)
+    case unreachable
+
+    /// Asks the camera at `address` (optionally with ":port") once per likely ONVIF port whether it accepts the login
+    /// and can turn. A refused login ends the asking at once: cameras lock an account after a few wrong passwords.
+    public static func ask(address: String, user: String, password: String) -> PTZProbe {
+        let parts = address.trimmingCharacters(in: .whitespaces).split(separator: ":").map(String.init)
+        guard let host = parts.first, ipValue(host) != nil else { return .unreachable }
+        let port = parts.count > 1 ? Int(parts[1]) : nil
+        let cr = Credentials(user: user, password: password)
+        for p in (port.map { [$0] } ?? [80, 8000, 2020, 8899, 8080, 5000]) {
+            let device = "http://\(host):\(p)/onvif/device_service"
+            guard let c = OnvifClient(ip: host, onvif: device, cr) else { continue }
+            switch c.details() {
+            case .wrongPassword: return .refused
+            case .unreachable: continue
+            case .noVideo(let why): return .cannotMove(why)
+            case .ok(let det):
+                guard let service = det.ptzService, let profile = det.channels.compactMap({ $0.ptzProfile }).first else {
+                    return .cannotMove("That camera answered, but says it cannot turn or zoom.")
+                }
+                return .found(device: device, service: service, profile: profile)
+            }
+        }
+        return .unreachable
+    }
+}

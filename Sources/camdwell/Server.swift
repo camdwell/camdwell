@@ -34,6 +34,10 @@ struct Camera: Codable {
     var nvrHost: String?
     var nvrTrack: String?
     var nvrVendor: String?
+    /// For a camera shown through a relay: the camera's own address and login, where turn-and-zoom commands go.
+    var ptzHost: String?
+    var ptzUser: String?
+    var ptzPassword: String?
 }
 
 struct Settings: Codable {
@@ -515,6 +519,28 @@ final class Server {
             }
             sync()
             json(r, ["ok": true, "added": added, "skipped": skipped])
+        case ("POST", "/api/ptz-setup"):
+            // turn and zoom for a camera shown through a relay: its own address and login, asked of the camera once
+            let b = body(r)
+            guard let id = b["id"] as? String, store.all().contains(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
+            let address = b["address"] as? String ?? "", user = (b["user"] as? String ?? "").trimmingCharacters(in: .whitespaces), pass = b["password"] as? String ?? ""
+            if address.isEmpty {
+                store.update { cs in if let i = cs.firstIndex(where: { $0.id == id }), cs[i].ptzHost != nil { cs[i].ptzHost = nil; cs[i].ptzUser = nil; cs[i].ptzPassword = nil; cs[i].onvif = nil; cs[i].ptzService = nil; cs[i].ptzProfile = nil } }
+                lock.lock(); ptz[id] = nil; lock.unlock()
+                json(r, ["ok": true]); return
+            }
+            switch PTZProbe.ask(address: address, user: user, password: pass) {
+            case .found(let device, let service, let profile):
+                let host = address.split(separator: ":").first.map(String.init) ?? address
+                store.update { cs in if let i = cs.firstIndex(where: { $0.id == id }) {
+                    cs[i].ptzHost = host; cs[i].ptzUser = user; cs[i].ptzPassword = pass; cs[i].onvif = device; cs[i].ptzService = service; cs[i].ptzProfile = profile
+                } }
+                lock.lock(); ptz[id] = nil; lock.unlock()
+                json(r, ["ok": true])
+            case .refused: fail(r, "401 Unauthorized", "The camera refused that login. Nothing was saved.")
+            case .cannotMove(let why): fail(r, "400 Bad Request", why)
+            case .unreachable: fail(r, "502 Bad Gateway", "No camera answered at that address from this server's network.")
+            }
         case ("POST", "/api/recorder-login"):
             let b = body(r)
             guard let host = (b["host"] as? String)?.trimmingCharacters(in: .whitespaces), ipValue(host) != nil || host.contains(".") else { fail(r, "400 Bad Request", "Which recorder?"); return }
@@ -611,7 +637,7 @@ final class Server {
         guard let cam = store.all().first(where: { $0.id == id }), let svc = cam.ptzService.flatMap({ URL(string: $0) }), let profile = cam.ptzProfile else { return nil }
         lock.lock(); defer { lock.unlock() }
         if let c = ptz[id] { return (c, cam, svc, profile) }
-        guard let c = OnvifClient(ip: cam.ip, onvif: cam.onvif, Credentials(user: cam.user, password: cam.password)) else { return nil }
+        guard let c = OnvifClient(ip: cam.ptzHost ?? cam.ip, onvif: cam.onvif, Credentials(user: cam.ptzUser ?? cam.user, password: cam.ptzPassword ?? cam.password)) else { return nil }
         ptz[id] = c
         return (c, cam, svc, profile)
     }
