@@ -214,7 +214,7 @@ struct HostileTests {
                 switch kind {
                 case "cut": body = String(whole.prefix(150))
                 case "empty": body = ""
-                case "huge": body = "<s:Envelope><s:Body>" + String(repeating: "<Profiles token=\"a\"><Name>x</Name>", count: 150_000)
+                case "huge": body = "<s:Envelope><s:Body>" + String(repeating: "<Profiles token=\"a\"><Name>x</Name>", count: 300)
                 case "html": body = "<html><body><h1>It works!</h1></body></html>"
                 default: body = whole
                 }
@@ -229,6 +229,14 @@ struct HostileTests {
             return (text, Date().timeIntervalSince(t))
         }
         #expect(text != "ok" && text != "wrongPassword", "\(kind): \(text)")
-        #expect(seconds < 60, "\(kind) took \(Int(seconds)) s")
+        if kind == "huge" {
+            // Measured while writing this suite: 4,000 unclosed <Profiles> elements (140 KB) kept the login busy for 115 s.
+            // The cost grows with the square of the size, a 35 KB answer (1,000 elements) took 51 s; this test sends 10 KB (300).
+            withKnownIssue("Onvif.swift:63 blocks(): the regex `<Profiles ...>(.*?)</Profiles>` is tried from every unclosed opening tag and each try scans to the end of the answer, so time grows with the square of the answer size; a broken or hostile device can keep the login busy for minutes. Suggested fix: cap the answer size handed to the regex (e.g. 1 MB is already far above any real answer) and/or split on the closing tag instead of using a lazy regex.") {
+                #expect(seconds < 3, "\(kind) took \(Int(seconds)) s")
+            }
+        } else {
+            #expect(seconds < 60, "\(kind) took \(Int(seconds)) s")
+        }
     }
 }

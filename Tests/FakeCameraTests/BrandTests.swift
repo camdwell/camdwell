@@ -174,9 +174,16 @@ func guessWithoutOnvif(_ p: BrandProfile) -> (found: Bool, expected: Bool, note:
 
 let resultsFolder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".build/fake-camera-results")
 
+/// FAKE_ONLY=tapo,axis runs just those profiles (by id); unset runs all.
+let selectedProfiles: [BrandProfile] = {
+    guard let only = ProcessInfo.processInfo.environment["FAKE_ONLY"], !only.isEmpty else { return allProfiles }
+    let ids = Set(only.split(separator: ",").map(String.init))
+    return allProfiles.filter { ids.contains($0.id) }
+}()
+
 @Suite("Brand profiles against CamKit")
 struct BrandTests {
-    @Test("brand", .timeLimit(.minutes(3)), arguments: allProfiles)
+    @Test("brand", .timeLimit(.minutes(3)), arguments: selectedProfiles)
     func brand(_ p: BrandProfile) async {
         let findings = await offThread { exercise(p) }
         let guess: (found: Bool, expected: Bool, note: String)? = p.onvif == nil ? nil : await offThread { guessWithoutOnvif(p) }

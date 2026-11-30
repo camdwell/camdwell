@@ -74,7 +74,7 @@ final class FakeOnvifServer {
     /// The WS-Security UsernameToken of a request: nil when there is none, else whether it is right.
     private func tokenVerdict(_ xml: String) -> AuthVerdict {
         guard xml.contains("UsernameToken") else { return .none }
-        guard let u = firstGroup("<(?:\\w+:)?Username[^>]*>([^<]*)<", xml), let digest = firstGroup("<(?:\\w+:)?Password[^>]*>([^<]*)<", xml),
+        guard let u = firstGroup("<(?:\\w+:)?Username\\b[^>]*>([^<]*)<", xml), let digest = firstGroup("<(?:\\w+:)?Password[^>]*>([^<]*)<", xml),
               let nonce64 = firstGroup("<(?:\\w+:)?Nonce[^>]*>([^<]*)<", xml), let created = firstGroup("<(?:\\w+:)?Created[^>]*>([^<]*)<", xml),
               let nonce = Data(base64Encoded: nonce64) else { return .wrong }
         var d = nonce; d.append(Data(created.utf8)); d.append(Data(password.utf8))
