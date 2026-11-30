@@ -56,5 +56,7 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         DEVELOPMENT_TEAM: 264RG4C7C6
         CODE_SIGN_STYLE: Automatic
-        # test hooks (--dev-...); a release build is made without this
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEVTOOLS
+      configs:
+        Debug:
+          # test hooks (--dev-...); a release build has none
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEVTOOLS DEBUG
