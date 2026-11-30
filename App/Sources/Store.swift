@@ -261,6 +261,13 @@ final class Library: ObservableObject {
 
     // MARK: turn and zoom for a camera shown through a relay
 
+    /// The same camera as a connected Camdwell server offers it, when the server can turn it: used when this device
+    /// cannot reach the camera itself.
+    func serverTwin(of cam: SavedCamera) -> SavedCamera? {
+        guard cam.server == nil else { return nil }
+        return cameras.first { $0.server != nil && $0.ptzService == "server" && $0.name == cam.name && ($0.group == "Remote · " + group(of: cam) || (group(of: cam) == "Home" && $0.group == "Remote")) }
+    }
+
     /// The login used to turn and zoom: the camera's own, or the one saved for a relayed camera's real address.
     func ptzLogin(_ cam: SavedCamera) -> Credentials? {
         guard let h = cam.ptzHost else { return login(cam) }

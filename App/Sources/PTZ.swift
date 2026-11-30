@@ -21,7 +21,17 @@ final class PTZController: ObservableObject {
     /// Set for a camera watched through a Camdwell server: the commands go to the server, which passes them on.
     private var remote: (base: String, id: String)?
 
-    func attach(_ cam: SavedCamera, _ login: Credentials?) {
+    /// `twin` is the same camera as a connected Camdwell server offers it. When the camera's own address cannot be
+    /// reached from where this device is (away from its network), commands go through the server instead.
+    func attach(_ cam: SavedCamera, _ login: Credentials?, twin: SavedCamera? = nil) {
+        if cam.server == nil, let twin, twin.ptzService == "server", let u = cam.ptzService.flatMap({ URL(string: $0) }), let host = u.host {
+            let port = UInt16(u.port ?? 80)
+            q.async { [weak self] in
+                let direct = StreamRelay.webAnswers(host: host, port: port)
+                DispatchQueue.main.async { self?.attach(direct ? cam : twin, direct ? login : nil) }
+            }
+            return
+        }
         if let base = cam.server, let id = cam.serverID {
             guard cam.ptzService == "server" else { return }
             remote = (base, id)
@@ -134,7 +144,7 @@ struct PTZPad: View {
         .padding(12)
         .background(.black.opacity(0.55), in: .rect(cornerRadius: 14))
         .foregroundStyle(.white)
-        .onAppear { ptz.attach(cam, lib.ptzLogin(cam)) }
+        .onAppear { ptz.attach(cam, lib.ptzLogin(cam), twin: lib.serverTwin(of: cam)) }
         .onDisappear { ptz.stop() }
     }
 }

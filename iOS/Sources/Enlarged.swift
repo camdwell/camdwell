@@ -262,7 +262,7 @@ struct PhonePTZPad: View {
             if !ptz.note.isEmpty { Text(ptz.note).font(.caption).foregroundStyle(.orange) }
         }
         .padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 14))
-        .onAppear { ptz.attach(cam, lib.ptzLogin(cam)) }
+        .onAppear { ptz.attach(cam, lib.ptzLogin(cam), twin: lib.serverTwin(of: cam)) }
         .onDisappear { ptz.stop() }
     }
 }

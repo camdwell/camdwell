@@ -24,6 +24,12 @@ public enum StreamRelay {
         return !(exchange(ip, port, [Data(ask.utf8)], timeout: wait).first ?? Data()).isEmpty
     }
 
+    /// True when a web server answers at that address within the wait (cameras answer ONVIF over the web).
+    public static func webAnswers(host: String, port: UInt16 = 80, wait: Double = 2) -> Bool {
+        guard let ip = resolveIPv4(host) else { return false }
+        return !(exchange(ip, port, [Data("GET / HTTP/1.0\r\nHost: \(host)\r\n\r\n".utf8)], timeout: wait).first ?? Data()).isEmpty
+    }
+
     /// True when a go2rtc relay's interface answers at that host.
     public static func isRelay(_ host: String, port: UInt16 = 1984) -> Bool {
         let r = call(host, port, "GET", "/api", wait: 3)
