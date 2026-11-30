@@ -84,6 +84,17 @@ List). It is not in the App Store or TestFlight yet. To try it, open `iOS/Camdwe
 `xcodegen generate` in that folder) and run it on your own device or in the Simulator. So far it has been tested in the
 Simulator only.
 
+**Away from home.** If you run the Linux server and have given it a web address (your own domain, a Cloudflare
+tunnel), the app can watch through it: Settings, Camdwell Server, the address and the server's password. The server's
+cameras appear on walls named Remote, with live video, sound, look-back and turn and zoom, from anywhere the address
+can be reached. If Cloudflare Access stands in front of the address, make a service token for the app and paste it on
+the same screen.
+
+**Recorders through the server.** The server can take a camera list from the apps (`POST /api/import-list`) and a
+recorder's login (`POST /api/recorder-login` with `host`, `user`, `password`). A view-only camera that names its
+recorder can then be looked back through from the app, wherever you are. When the recorder is on a network the server
+cannot reach but a go2rtc relay that carries its cameras can, the server asks the relay to fetch the footage.
+
 ## Building from source
 
     swift build -c release            # the server (camdwell) and the test tool (camdwell-scan)
