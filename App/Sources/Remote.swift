@@ -80,6 +80,10 @@ final class RemoteAccess: ObservableObject {
 
     private func launch() {
         let g = gen
+        // A connector left running by a copy of Camdwell that was stopped abruptly would keep an old link alive: end it first.
+        let sweep = Process()
+        sweep.executableURL = URL(fileURLWithPath: "/usr/bin/pkill"); sweep.arguments = ["-f", connector.path + " tunnel"]
+        try? sweep.run(); sweep.waitUntilExit()
         let p = Process()
         p.executableURL = connector
         var env = ProcessInfo.processInfo.environment
