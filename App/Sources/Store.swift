@@ -227,12 +227,20 @@ final class Library: ObservableObject {
         save(); settleWall(); startStreams()
     }
 
-    /// The cameras that count towards the free limit, in the order they were added: demonstration cameras do not.
+    /// The free cameras, once chosen, stay the same ones.
+    private var freeKept: [UUID] = (UserDefaults.standard.stringArray(forKey: "freeCameras") ?? []).compactMap { UUID(uuidString: $0) }
+
+    /// Whether a camera is past the free limit. The free ones are chosen the first time the limit applies, starting
+    /// with the wall on screen, so the wall being looked at is never all locks; a place freed by a removed camera
+    /// is filled the same way. Demonstration cameras do not count.
     func beyondFree(_ cam: SavedCamera, free: Int) -> Bool {
         guard !Library.isDemo(cam) else { return false }
         let real = cameras.filter { !Library.isDemo($0) }
-        guard let i = real.firstIndex(where: { $0.id == cam.id }) else { return false }
-        return i >= free
+        guard !real.isEmpty else { return false }
+        var kept = Array(freeKept.filter { id in real.contains { $0.id == id } }.prefix(free))
+        for c in visible + real where kept.count < free && !Library.isDemo(c) && !kept.contains(c.id) { kept.append(c.id) }
+        if kept != freeKept { freeKept = kept; UserDefaults.standard.set(kept.map { $0.uuidString }, forKey: "freeCameras") }
+        return !kept.contains(cam.id)
     }
 
     // MARK: cameras watched through a Camdwell server

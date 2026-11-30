@@ -64,6 +64,8 @@ import StoreKit
                 case .userCancelled: break
                 @unknown default: break
                 }
+            } catch StoreKitError.userCancelled {
+            } catch let e as SKError where e.code == .paymentCancelled {
             } catch { note = "The purchase did not go through: \(error.localizedDescription)" }
         }
     }
@@ -74,6 +76,8 @@ import StoreKit
         Task {
             defer { busy = false }
             do { try await AppStore.sync(); await refresh(); note = unlocked ? "Restored. Every camera is unlocked." : "No earlier purchase was found on this Apple account." }
+            catch StoreKitError.userCancelled {}   // closing the sign-in is not an error
+            catch let e as SKError where e.code == .paymentCancelled {}
             catch { note = "The App Store could not be reached: \(error.localizedDescription)" }
         }
     }

@@ -210,7 +210,7 @@ struct WallTile: View {
                     VStack(spacing: 6) {
                         Image(systemName: "lock.fill").font(.title3)
                         Text(cam.name).font(.caption.weight(.semibold)).lineLimit(1)
-                        Text("Camdwell Plus shows more than \(Plus.freeCameras) cameras").font(.caption2).multilineTextAlignment(.center)
+                        Text("Tap to unlock").font(.caption2)
                     }.foregroundStyle(.secondary).padding(8)
                 }
                 .clipShape(.rect(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.15), lineWidth: 1))
