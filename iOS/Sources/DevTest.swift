@@ -142,6 +142,29 @@ enum DevTest {
                 say("request to \(name): status \(r.status) signedIn \(r.json["signedIn"] ?? "-") version \(r.json["version"] ?? "-")")
             }
         }
+        // `--dev-capture <folder>`: 12 s after launch takes a snapshot of the enlarged camera and saves 8 s of video,
+        // writing both into the folder, and says how each went. Nothing goes to Photos.
+        if let dir = arg("--dev-capture") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+                guard let p = Players.enlarged?() else { say("capture: no enlarged view"); return }
+                p.snapshot { img in
+                    let d = img?.jpegData(compressionQuality: 0.9)
+                    try? d?.write(to: URL(fileURLWithPath: dir + "/snap.jpg"))
+                    say("capture: snapshot \(img.map { "\(Int($0.size.width))x\(Int($0.size.height))" } ?? "none") \(d?.count ?? 0) bytes")
+                }
+                p.startClip()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                    say("capture: clip running \(p.clipSeconds.map { String(format: "%.1f", $0) } ?? "nil") s")
+                    p.stopClip { url in
+                        guard let url else { say("capture: no clip"); return }
+                        try? FileManager.default.removeItem(atPath: dir + "/clip.mp4")
+                        try? FileManager.default.copyItem(at: url, to: URL(fileURLWithPath: dir + "/clip.mp4"))
+                        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+                        say("capture: clip saved \(size ?? 0) bytes")
+                    }
+                }
+            }
+        }
         // `--dev-ptz-file <file>`: attaches turn and zoom to several relayed cameras from a JSON list of
         // {"stream": relay stream name, "host":.., "user":.., "pass":..}. Each camera is asked once; the file is deleted afterwards.
         if let p = arg("--dev-ptz-file"), let d = try? Data(contentsOf: URL(fileURLWithPath: p)), let list = try? JSONDecoder().decode([[String: String]].self, from: d) {

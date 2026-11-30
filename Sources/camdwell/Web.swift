@@ -36,7 +36,7 @@ select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--
   #bar{gap:6px;padding:8px}#bar #b10{display:none}#big .bar{flex-wrap:wrap;gap:8px}#bigInfo{display:none}dialog{padding:14px}.field>span:first-child{width:100%}.ev img,.ev .noimg{width:96px;height:54px}}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--dim);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}@keyframes s{to{transform:rotate(360deg)}}
 </style></head><body><div id="app"></div>
-<div id="big"><div class="bar"><button onclick="closeBig()">‹ All cameras</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><button id="bigSound" style="display:none"></button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
+<div id="big"><div class="bar"><button onclick="closeBig()">‹ All cameras</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><button onclick="snap()" title="Share or save the picture as it is now">Snapshot</button><button id="bigSound" style="display:none"></button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
 <dialog id="dlg"></dialog>
 <script>
 const $=s=>document.querySelector(s), app=$('#app'), dlg=$('#dlg');
@@ -102,6 +102,7 @@ function attach(tile,cam){
 }
 
 // ---- screens
+function snap(){const v=$('#bigVideo');if(!v.videoWidth)return;const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);c.toBlob(async b=>{if(!b)return;const name=($('#bigName').textContent||'camera').split('/').join('-')+' '+new Date().toISOString().slice(0,19).split(':').join('-').replace('T',' ')+'.jpg';const f=new File([b],name,{type:'image/jpeg'});if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:name});return}catch(e){if(e.name==='AbortError')return}}const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)},'image/jpeg',0.92)}
 function cols(n){const t=+(localStorage.getItem('tiles')||0);if(t>0)return t;const w=innerWidth-16,h=innerHeight-122;let best=1,bw=0;for(let c=1;c<=Math.min(n,8);c++){const r=Math.ceil(n/c),x=Math.min(w/c,h/r*16/9);if(x>bw){bw=x;best=c}}return best}
 function cameraWall(cam,walls){
   dlg.showModal();

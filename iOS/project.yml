@@ -43,6 +43,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        NSPhotoLibraryAddUsageDescription: Camdwell saves the snapshots and videos you take of your cameras to Photos. It never reads your library.
         NSLocalNetworkUsageDescription: Camdwell looks for cameras on your network and shows their video. Nothing leaves your network.
         NSBonjourServices: ["_rtsp._tcp", "_onvif._tcp", "_axis-video._tcp", "_psia._tcp", "_camera._tcp"]
     settings:

@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 import CoreMedia
 import QuartzCore
+import VideoToolbox
 import CamKit
 
 /// Plays one camera stream straight from the camera into a video layer. Reconnects by itself.
@@ -66,6 +67,8 @@ final class LivePlayer: ObservableObject {
             self.client?.stop(); self.client = nil; self.url = nil
             self.server?.stop(); self.server = nil
             self.serverAudio?.stop(); self.serverAudio = nil
+            if self.clip != nil { self.endClip(nil) }
+            self.gop = []; self.gopFormat = nil
             self.sound.stop()
             DispatchQueue.main.async { self.live = false }
         }
@@ -125,6 +128,7 @@ final class LivePlayer: ObservableObject {
             let r = self.layer.sampleBufferRenderer
             if r.status == .failed { r.flush(); self.waitKey = true; return }
             r.enqueue(sb)
+            self.keep(nals, key, fmt)
             self.lock.lock(); self.drawnCount += 1; let first = self.drawnCount == 1; self.lock.unlock()
             if first { self.failures = 0; self.say("Live", live: true) }
         }
@@ -156,6 +160,7 @@ final class LivePlayer: ObservableObject {
             let r = self.layer.sampleBufferRenderer
             if r.status == .failed { r.flush(); self.waitKey = true; return }
             r.enqueue(sb)
+            self.keep(nals, key, fmt)
             self.lock.lock(); self.drawnCount += 1; let first = self.drawnCount == 1; self.lock.unlock()
             if first { self.failures = 0; self.say("Live", live: true); self.serverSound() }
         }
@@ -186,6 +191,70 @@ final class LivePlayer: ObservableObject {
         } else { serverAudio?.stop(); serverAudio = nil }
     }
 
+    // MARK: snapshots and video clips
+
+    /// Every picture since the last complete one, as the camera sent them: enough to rebuild what is on screen now.
+    private var gop = [([Data], Bool)]()
+    private var gopFormat: CMVideoFormatDescription?
+    private var clip: ClipWriter?
+    private var clipSaid = 0.0
+    /// How long the video now being saved is, in seconds; nil when none is being saved.
+    @Published var clipSeconds: Double?
+
+    /// Called on the player's queue for every picture put on screen.
+    private func keep(_ nals: [Data], _ key: Bool, _ fmt: CMVideoFormatDescription) {
+        if key || gopFormat !== fmt { gop.removeAll(keepingCapacity: true); gopFormat = fmt }
+        if (key || !gop.isEmpty), gop.count < 900 { gop.append((nals, key)) }
+        guard let c = clip else { return }
+        if !c.add(nals, key, fmt) { endClip(nil); return }
+        if c.seconds - clipSaid >= 0.5 { clipSaid = c.seconds; let t = c.seconds; DispatchQueue.main.async { if self.clipSeconds != nil { self.clipSeconds = t } } }
+    }
+
+    /// The picture on screen now, as an image. Answers on the main thread; nil when there is no picture.
+    func snapshot(_ done: @escaping (UIImage?) -> Void) {
+        q.async {
+            let frames = self.gop
+            guard let fmt = self.gopFormat, !frames.isEmpty else { DispatchQueue.main.async { done(nil) }; return }
+            var session: VTDecompressionSession?
+            let attrs: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA]
+            guard VTDecompressionSessionCreate(allocator: nil, formatDescription: fmt, decoderSpecification: nil, imageBufferAttributes: attrs as CFDictionary,
+                                               outputCallback: nil, decompressionSessionOut: &session) == noErr, let s = session else { DispatchQueue.main.async { done(nil) }; return }
+            var last: CVPixelBuffer?
+            // every picture from the last complete one is decoded in turn: the newest depends on those before it
+            for (nals, key) in frames {
+                guard let sb = LivePlayer.sample(nals, key: key, fmt, at: .zero) else { continue }
+                VTDecompressionSessionDecodeFrame(s, sampleBuffer: sb, flags: [], infoFlagsOut: nil) { status, _, buf, _, _ in if status == noErr, let buf { last = buf } }
+            }
+            VTDecompressionSessionWaitForAsynchronousFrames(s)
+            VTDecompressionSessionInvalidate(s)
+            var cg: CGImage?
+            if let last { VTCreateCGImageFromCVPixelBuffer(last, options: nil, imageOut: &cg) }
+            let image = cg.map { UIImage(cgImage: $0) }
+            DispatchQueue.main.async { done(image) }
+        }
+    }
+
+    /// Starts saving what is shown, from the next complete picture, exactly as the camera sent it (no re-encoding).
+    func startClip() {
+        q.async {
+            guard self.clip == nil, let fmt = self.gopFormat ?? self.format, let c = ClipWriter(format: fmt) else { return }
+            self.clip = c; self.clipSaid = 0
+            DispatchQueue.main.async { self.clipSeconds = 0 }
+        }
+    }
+
+    /// Stops and hands over the finished file (nil when nothing was saved). Answers on the main thread.
+    func stopClip(_ done: @escaping (URL?) -> Void) { q.async { self.endClip(done) } }
+
+    private func endClip(_ done: ((URL?) -> Void)?) {
+        let c = clip; clip = nil
+        DispatchQueue.main.async { self.clipSeconds = nil }
+        guard let c else { DispatchQueue.main.async { done?(nil) }; return }
+        c.finish { url in DispatchQueue.main.async { if let done { done(url) } else { LivePlayer.interrupted?(url) } } }
+    }
+    /// Told when a video being saved ended by itself (the picture's format changed, the ten-minute limit, the view closed).
+    static var interrupted: ((URL?) -> Void)?
+
     static func describe(_ codec: RTSPClient.Codec, _ sets: [Data]) -> CMVideoFormatDescription? {
         let ptrs: [UnsafeMutablePointer<UInt8>] = sets.map { d in
             let p = UnsafeMutablePointer<UInt8>.allocate(capacity: d.count)
@@ -207,7 +276,8 @@ final class LivePlayer: ObservableObject {
     }
 
     /// One compressed frame wrapped for the video layer, marked to be shown as soon as it is decoded.
-    static func sample(_ nals: [Data], key: Bool, _ fmt: CMVideoFormatDescription) -> CMSampleBuffer? {
+    /// With `at`, the frame carries that moment (for writing a video file) and is not marked to be shown at once.
+    static func sample(_ nals: [Data], key: Bool, _ fmt: CMVideoFormatDescription, at pts: CMTime? = nil) -> CMSampleBuffer? {
         var total = 0
         for n in nals { total += 4 + n.count }
         var bb: CMBlockBuffer?
@@ -222,12 +292,12 @@ final class LivePlayer: ObservableObject {
         }
         var sb: CMSampleBuffer?
         var size = total
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pts ?? CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
         guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: bb, formatDescription: fmt, sampleCount: 1, sampleTimingEntryCount: 1,
                                         sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sb) == noErr, let sb else { return nil }
         if let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true), CFArrayGetCount(arr) > 0 {
             let d = unsafeBitCast(CFArrayGetValueAtIndex(arr, 0), to: CFMutableDictionary.self)
-            CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+            if pts == nil { CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()) }
             if !key { CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_NotSync).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()) }
         }
         return sb

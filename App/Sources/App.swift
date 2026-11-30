@@ -310,6 +310,26 @@ struct TileView: View {
 }
 
 /// One camera filling the window in full quality, with its controls underneath. The wall keeps running (and recording) behind it.
+extension EnlargedView {
+    /// The camera's newest complete picture as a JPEG file, saved where the user chooses or handed to the share menu.
+    static func snapshot(_ cam: SavedCamera, _ player: LivePlayer, share: Bool) {
+        guard let d = Snapshotter.shared.jpeg(cam.id, player, width: 8000) else { NSSound.beep(); return }
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let name = "\(cam.name.replacingOccurrences(of: "/", with: "-")) \(f.string(from: Date())).jpg"
+        if share {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+            guard (try? d.write(to: url)) != nil, let w = NSApp.keyWindow, let v = w.contentView else { return }
+            let at = v.convert(w.mouseLocationOutsideOfEventStream, from: nil)
+            NSSharingServicePicker(items: [url]).show(relativeTo: NSRect(x: at.x, y: at.y, width: 1, height: 1), of: v, preferredEdge: .minY)
+        } else {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = name
+            panel.allowedContentTypes = [.jpeg]
+            if panel.runModal() == .OK, let url = panel.url { try? d.write(to: url, options: .atomic) }
+        }
+    }
+}
+
 struct EnlargedView: View {
     @EnvironmentObject var lib: Library
     @EnvironmentObject var pb: Playback
@@ -334,6 +354,11 @@ struct EnlargedView: View {
                         .toggleStyle(.button).keyboardShortcut("m", modifiers: [])
                         .help(pb.live || pb.rate == 1 ? "Hear this camera (M)" : "Sound plays at normal speed only")
                 }
+                Menu {
+                    Button("Save a Snapshot…") { EnlargedView.snapshot(cam, player, share: false) }
+                    Button("Share a Snapshot…") { EnlargedView.snapshot(cam, player, share: true) }
+                } label: { Label("Snapshot", systemImage: "camera") }
+                .fixedSize().disabled(!pb.live || !player.live).help("Save or share the live picture as it is now")
                 if lighter {
                     Label("Showing the lighter picture", systemImage: "wifi.exclamationmark").font(.callout).foregroundStyle(.yellow)
                         .help("This camera's full-quality picture is not arriving fast enough to play, usually because its Wi-Fi or network link is slow or several programs are watching it at once. Camdwell is showing its lighter picture instead.")

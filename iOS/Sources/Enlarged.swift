@@ -146,6 +146,7 @@ struct EnlargedScreen: View {
             if lighter {
                 Label("Showing the lighter picture: the full-quality one is not arriving fast enough.", systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(.yellow)
             }
+            CaptureRow(cam: cam, player: player)
             if lib.canLookBack(cam) { lookBack }
             else if cam.nvrHost != nil {
                 Label("To look back through this camera's recorder, save the recorder's login under Settings.", systemImage: "clock.arrow.circlepath").font(.footnote).foregroundStyle(.secondary)
