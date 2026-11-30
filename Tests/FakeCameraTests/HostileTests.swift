@@ -281,8 +281,8 @@ struct HostileTests {
             // for a port that the test's helper did not actually refuse (see `RefusingPort`).
             #expect(seconds < 15, "\(kind) took \(Int(seconds)) s")
         } else if kind == "huge-closed" || kind == "oversize" {
-            // (each of the four calls still waits out its 4 s read timeout here: the fake does not close the connection, and
-            // Content-Length is not yet honoured; the limit is tightened with that fix)
+            // 0.7 to 1.2 MB, and each of the four ONVIF calls reads and splits it again, which in a debug build is a few seconds
+            // in all; with the lazy pattern this did not end for minutes
             #expect(seconds < 20, "\(kind) took \(Int(seconds)) s")
         } else {
             #expect(seconds < 60, "\(kind) took \(Int(seconds)) s")

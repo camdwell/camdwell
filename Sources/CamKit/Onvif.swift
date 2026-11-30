@@ -69,37 +69,47 @@ let maxOnvifAnswer = 1_000_000
 /// text from every one of them.
 func blocks(_ name: String, _ xml: String) -> [(attrs: String, body: String)] {
     guard xml.utf8.count <= maxOnvifAnswer else { return [] }
-    let b = Array(xml.utf8), n = Array(name.utf8), count = b.count
-    func isWord(_ c: UInt8) -> Bool { (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c >= 128 }
-    /// Where the element name ends when one starts at `i`, after an optional `prefix:`; nil when it is not `name`.
-    func nameEnd(_ i: Int) -> Int? {
-        func plain(_ j: Int) -> Int? {
-            guard j + n.count <= count, b[j..<(j + n.count)].elementsEqual(n) else { return nil }
-            return j + n.count
-        }
-        var j = i
-        while j < count, isWord(b[j]) { j += 1 }
-        if j > i, j < count, b[j] == 58, let e = plain(j + 1) { return e }       // "prefix:name"
-        return plain(i)
-    }
+    let n = Array(name.utf8)
+    var text = xml
     var out = [(attrs: String, body: String)]()
-    var pos = 0
-    while pos < count {
-        // an opening tag: "<", name, a word boundary, attributes up to ">"
-        guard let lt = b[pos...].firstIndex(of: 60) else { break }
-        pos = lt + 1
-        guard let e = nameEnd(lt + 1), e >= count || !isWord(b[e]) else { continue }
-        guard let gt = b[e...].firstIndex(of: 62) else { break }                // no ">" left anywhere
-        // its closing tag: the first "</", name, ">" after it. With none, no later opening tag has one either.
-        var close = gt + 1
-        var found: (start: Int, end: Int)?
-        while let c = b[close...].firstIndex(of: 60) {
-            if c + 1 < count, b[c + 1] == 47, let ce = nameEnd(c + 2), ce < count, b[ce] == 62 { found = (c, ce + 1); break }
-            close = c + 1
+    text.withUTF8 { b in
+        let count = b.count
+        guard count > 0, let base = b.baseAddress else { return }
+        func isWord(_ c: UInt8) -> Bool { (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c >= 128 }
+        /// The next `byte` at or after `from`, or nil.
+        func find(_ byte: Int32, from: Int) -> Int? {
+            guard from < count, let p = memchr(base + from, byte, count - from) else { return nil }
+            return base.distance(to: p.assumingMemoryBound(to: UInt8.self))
         }
-        guard let f = found else { break }
-        out.append((String(decoding: b[e..<gt], as: UTF8.self), String(decoding: b[(gt + 1)..<f.start], as: UTF8.self)))
-        pos = f.end
+        /// Where the element name ends when one starts at `i`, after an optional `prefix:`; nil when it is not `name`.
+        func nameEnd(_ i: Int) -> Int? {
+            func plain(_ j: Int) -> Int? {
+                guard j + n.count <= count, memcmp(base + j, n, n.count) == 0 else { return nil }
+                return j + n.count
+            }
+            var j = i
+            while j < count, isWord(base[j]) { j += 1 }
+            if j > i, j < count, base[j] == 58, let e = plain(j + 1) { return e }       // "prefix:name"
+            return plain(i)
+        }
+        var pos = 0
+        while let lt = find(60, from: pos) {
+            // an opening tag: "<", name, a word boundary, attributes up to ">"
+            pos = lt + 1
+            guard let e = nameEnd(lt + 1), e >= count || !isWord(base[e]) else { continue }
+            guard let gt = find(62, from: e) else { break }                       // no ">" left anywhere
+            // its closing tag: the first "</", name, ">" after it. With none, no later opening tag has one either.
+            var close = gt + 1
+            var found: (start: Int, end: Int)?
+            while let c = find(60, from: close) {
+                if c + 1 < count, base[c + 1] == 47, let ce = nameEnd(c + 2), ce < count, base[ce] == 62 { found = (c, ce + 1); break }
+                close = c + 1
+            }
+            guard let f = found else { break }
+            out.append((String(decoding: UnsafeBufferPointer(start: base + e, count: gt - e), as: UTF8.self),
+                        String(decoding: UnsafeBufferPointer(start: base + gt + 1, count: f.start - gt - 1), as: UTF8.self)))
+            pos = f.end
+        }
     }
     return out
 }
