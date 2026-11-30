@@ -55,6 +55,7 @@ ip camera,cctv,nvr,rtsp,onvif,security camera,hikvision,ptz,viewer,surveillance,
 
 ## URLs
 Support URL: https://camdwell.com/support.html
+Support email (support page, TestFlight feedback): support@camdwell.com
 Marketing URL: https://camdwell.com
 Privacy Policy URL: https://camdwell.com/privacy.html
 
