@@ -18,15 +18,45 @@ struct EnlargedScreen: View {
     @State private var askedAt = Date()
     @State private var zoom: CGFloat = 1
     @State private var pinch: CGFloat = 1
+    /// On a phone held sideways the controls stay out of the picture's way until asked for.
+    @State private var panel = false
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if vertical == .compact {
-                // a phone on its side: the picture takes the height, the controls sit beside it
-                HStack(spacing: 0) {
-                    video
-                    ScrollView { VStack(spacing: 12) { header; controls }.padding(10) }.frame(width: 250)
+                // a phone on its side: the picture fills the screen; the controls slide in over it when asked for
+                video.ignoresSafeArea()
+                VStack {
+                    HStack(alignment: .top) {
+                        Button { dismiss() } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)).frame(width: 44, height: 44).background(.black.opacity(0.45), in: .circle) }
+                            .accessibilityLabel("Back to all cameras")
+                        Spacer()
+                        if !panel {
+                            Button { withAnimation { panel = true } } label: { Image(systemName: "slider.horizontal.3").font(.title3).frame(width: 44, height: 44).background(.black.opacity(0.45), in: .circle) }
+                                .accessibilityLabel("Show the controls")
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 6).padding(.top, 8)
+                if panel {
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        ScrollView {
+                            VStack(spacing: 12) {
+                                HStack {
+                                    Spacer()
+                                    Button { withAnimation { panel = false } } label: { Image(systemName: "xmark").font(.headline).frame(width: 36, height: 36).background(.white.opacity(0.12), in: .circle) }
+                                        .accessibilityLabel("Hide the controls")
+                                }
+                                header; controls
+                            }.padding(10)
+                        }
+                        .frame(width: 290)
+                        .background(.black.opacity(0.72))
+                    }
+                    .transition(.move(edge: .trailing))
                 }
             } else {
                 VStack(spacing: 10) {

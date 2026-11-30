@@ -250,7 +250,7 @@ struct RecorderLoginScreen: View {
                 switch r {
                 case .refused: good = false; outcome = "The recorder refused that login. Nothing was saved."
                 case .ok: good = lib.saveNVRLogin(host: host, user: u, password: p); outcome = good ? "The recorder accepted it. Saved in the Keychain." : "It could not be saved on this device."
-                case .unknown: good = lib.saveNVRLogin(host: host, user: u, password: p); outcome = good ? "Saved, but the recorder could not be reached to check it." : "It could not be saved on this device."
+                case .unknown: good = lib.saveNVRLogin(host: host, user: u, password: p); outcome = good ? "Saved, but not checked: \(host) cannot be reached from the network this device is on." : "It could not be saved on this device."
                 }
                 #if DEVTOOLS
                 DevTest.say("recorder \(host): \(outcome)")
