@@ -169,6 +169,43 @@ func sweep(hosts: [UInt32], ports: [UInt16], timeout: Double, progress: ((Int, I
     return open
 }
 
+/// Whether an HTTP answer read so far is whole by its own account: as many body bytes as `Content-Length` says, or a chunked
+/// body up to its last chunk. An answer that says neither is whole only when the far end closes the connection.
+func httpAnswerComplete(_ d: Data) -> Bool {
+    guard d.starts(with: Data("HTTP/".utf8)), let sep = d.range(of: Data("\r\n\r\n".utf8)) else { return false }
+    let head = String(decoding: d[d.startIndex..<sep.lowerBound], as: UTF8.self)
+    if headerValues("Transfer-Encoding", head).contains(where: { $0.lowercased().contains("chunked") }) {
+        return unchunk(d[sep.upperBound...]).complete
+    }
+    if let v = headerValues("Content-Length", head).first, let n = Int(v), n >= 0 { return d.endIndex - sep.upperBound >= n }
+    return false
+}
+
+/// The body of a chunked HTTP answer with the chunk sizes taken out. `complete` is false when the last chunk (size 0) and
+/// the blank line after it have not arrived; the text decoded so far is returned all the same.
+func unchunk(_ body: Data) -> (data: Data, complete: Bool) {
+    var out = Data()
+    var i = body.startIndex
+    let crlf = Data("\r\n".utf8)
+    while true {
+        guard let eol = body.range(of: crlf, in: i..<body.endIndex) else { return (out, false) }
+        // "1a3f" or "1a3f;name=value"
+        let line = String(decoding: body[i..<eol.lowerBound], as: UTF8.self)
+        guard let size = Int(line.split(separator: ";", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? "", radix: 16), size >= 0 else { return (out, false) }
+        i = eol.upperBound
+        if size == 0 {
+            // optional trailer lines, then a blank line
+            let rest = body[i...]
+            return (out, rest.starts(with: crlf) || rest.range(of: Data("\r\n\r\n".utf8)) != nil)
+        }
+        let end = size > body.endIndex - i ? body.endIndex : i + size
+        out.append(body[i..<end])
+        if end - i < size { return (out, false) }
+        i = end
+        if body[i...].starts(with: crlf) { i += 2 } else if body.endIndex - i < 2 { return (out, false) }
+    }
+}
+
 /// One short conversation over TCP: each request is sent in turn and whatever comes back is collected.
 /// `whole` keeps reading until the far end stops (HTTP bodies); otherwise reading stops at the end of the headers.
 func exchange(_ ip: UInt32, _ port: UInt16, _ requests: [Data], timeout: Double = 1.5, whole: Bool = false) -> [Data] {
@@ -206,6 +243,8 @@ func exchange(_ ip: UInt32, _ port: UInt16, _ requests: [Data], timeout: Double 
             if n <= 0 { break }
             got.append(contentsOf: buf[0..<n])
             if !whole, got.range(of: sep) != nil { break }
+            // an answer that says how long it is is not waited on past that, whether or not the camera closes the connection
+            if whole, httpAnswerComplete(got) { break }
         }
         out.append(got)
         if got.isEmpty { break }

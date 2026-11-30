@@ -21,10 +21,23 @@ public final class RTSPClient {
     /// The last failure was the camera refusing the login.
     public private(set) var loginRefused = false
 
+    /// The longest body accepted on an RTSP reply.
+    static let maxReplyBody = 1_000_000
+
     private let creds: Credentials?
     private var challenge: AuthChallenge?
+    /// Every `WWW-Authenticate` value of the reply being handled: a camera may offer MD5 and SHA-256 on two lines.
+    private var loginOffers = [String]()
     private var lastRequest: (String, String, [String])?
     private var retriedAuth = false
+    private var retriedStale = false
+    /// Counts connections, so that what a connection that has been given up on says is ignored.
+    private var generation = 0
+    private var reconnected = false
+    /// How long DESCRIBE, SETUP and PLAY together may take, from `start()`.
+    static let handshakeLimit = 30.0
+    /// `timeout=` of the camera's `Session:` header, in seconds, when it states one.
+    private var sessionTimeout: Double?
 
     private let host: String
     private let port: UInt16
@@ -66,16 +79,27 @@ public final class RTSPClient {
     }
 
     public func start() {
+        // a camera that answers a byte at a time, or never finishes, is given up on: the read timeout alone only limits the gaps
+        q.asyncAfter(deadline: .now() + RTSPClient.handshakeLimit) { [weak self] in
+            guard let self, !self.closed, self.step != .playing else { return }
+            self.fail("the camera did not get the stream started within \(Int(RTSPClient.handshakeLimit)) seconds")
+        }
+        connect()
+    }
+
+    private func connect() {
+        generation += 1
+        let gen = generation
         let host = self.host, port = self.port
         // connecting and reading wait on the network, so they have a thread of their own; everything else happens on `q`
         Thread.detachNewThread { [weak self] in
-            guard let ip = resolveIPv4(host) else { self?.q.async { self?.fail("the camera's address could not be found") }; return }
+            guard let ip = resolveIPv4(host) else { self?.q.async { if self?.generation == gen { self?.fail("the camera's address could not be found") } }; return }
             let fd = connectTCP(ip, port, timeout: 6)
-            guard fd >= 0 else { self?.q.async { self?.fail("the camera did not answer") }; return }
+            guard fd >= 0 else { self?.q.async { if self?.generation == gen { self?.fail("the camera did not answer") } }; return }
             setReadTimeout(fd, seconds: 15)
             guard let me = self else { shutClose(fd); return }
             me.q.async {
-                if me.closed { shutClose(fd); return }
+                if me.closed || me.generation != gen { shutClose(fd); return }
                 me.fd = fd
                 me.send("DESCRIBE", me.url, ["Accept: application/sdp"])
             }
@@ -83,20 +107,40 @@ public final class RTSPClient {
             while true {
                 let n = recv(fd, &chunk, chunk.count, 0)
                 if n <= 0 {
+                    let hungUp = n == 0 || errno == ECONNRESET || errno == EPIPE
                     let why = n == 0 ? "the camera closed the connection" : "the camera stopped sending"
-                    // Some cameras (Tapo) accept the sign-in and then hang up at the last step when as many are watching as they allow.
-                    me.q.async { me.fail(n == 0 && me.step == .play ? "the camera hung up as the picture was about to start; it may already have as many viewers as it allows" : why) }
+                    me.q.async {
+                        guard me.generation == gen else { return }
+                        // Some recorders hang up after asking for a login: the answer goes over a fresh connection, once.
+                        if hungUp, me.canReconnect() { me.reconnect(); return }
+                        // Some cameras (Tapo) accept the sign-in and then hang up at the last step when as many are watching as they allow.
+                        me.fail(n == 0 && me.step == .play ? "the camera hung up as the picture was about to start; it may already have as many viewers as it allows" : why)
+                    }
                     return
                 }
                 let got = Array(chunk[0..<n])
                 me.q.async {
-                    guard !me.closed else { return }
+                    guard !me.closed, me.generation == gen else { return }
                     me.onBytes?(got.count)
                     me.buf.append(contentsOf: got)
                     me.parse()
                 }
             }
         }
+    }
+
+    /// The camera hung up on the way to its first answer after a login was asked for, and there is a login to answer it with.
+    private func canReconnect() -> Bool {
+        !closed && !reconnected && step == .describe && creds != nil && challenge != nil
+    }
+
+    private func reconnect() {
+        reconnected = true
+        retriedAuth = false             // the fresh connection may hand out a new challenge, which is answered once
+        retriedStale = false
+        buf.removeAll()
+        if fd >= 0 { shutClose(fd); fd = -1 }
+        connect()
     }
 
     public func stop() {
@@ -122,7 +166,11 @@ public final class RTSPClient {
         if !session.isEmpty { s += "Session: \(session)\r\n" }
         for h in headers { s += h + "\r\n" }
         s += "\r\n"
-        if fd >= 0, !tcpSend(fd, Data(s.utf8)) { fail("the connection to the camera was lost") }
+        if fd >= 0, !tcpSend(fd, Data(s.utf8)) {
+            // a recorder that hung up after its 401 is dealt with where the hang-up is read (see `canReconnect`)
+            if canReconnect() { return }
+            fail("the connection to the camera was lost")
+        }
     }
 
     // MARK: stream parsing
@@ -143,21 +191,30 @@ public final class RTSPClient {
                 }
                 let head = String(decoding: buf[off..<end], as: UTF8.self)
                 var hdr: [String: String] = [:]
+                var logins = [String]()
                 let lines = head.components(separatedBy: "\r\n")
                 for l in lines.dropFirst() {
                     if let i = l.firstIndex(of: ":") {
                         let k = l[..<i].lowercased(), v = l[l.index(after: i)...].trimmingCharacters(in: .whitespaces)
                         // a camera may offer two logins on two lines: keep the Digest one
+                        if k == "www-authenticate" { logins.append(v) }
                         if k == "www-authenticate", let old = hdr[k], old.lowercased().hasPrefix("digest") { continue }
                         hdr[k] = v
                     }
                 }
-                let clen = Int(hdr["content-length"] ?? "0") ?? 0
+                // a reply's body is a few kilobytes at most (an SDP); a negative length is read as none, and one beyond
+                // a megabyte is a protocol error, which ends the stream cleanly rather than waiting for it
+                let clen = max(0, Int(hdr["content-length"] ?? "0") ?? 0)
+                if clen > RTSPClient.maxReplyBody {
+                    fail("the camera sent an answer that is too large to be right")
+                    return
+                }
                 if n - (end + 4) < clen { break }
                 let body = String(decoding: buf[(end + 4)..<(end + 4 + clen)], as: UTF8.self)
                 off = end + 4 + clen
                 let parts = lines.first?.split(separator: " ") ?? []
                 let code = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
+                loginOffers = logins
                 response(code, hdr, body)
                 if closed { return }
             } else {
@@ -188,17 +245,28 @@ public final class RTSPClient {
             return
         }
         if code == 401 {
-            if !retriedAuth, let cr = creds, let w = hdr["www-authenticate"], let ch = AuthChallenge([w], allowPlain: cr.allowPlain), let (m, t, h) = lastRequest {
-                retriedAuth = true
-                challenge = ch
-                send(m, t, h)
-                return
+            if let cr = creds, let ch = AuthChallenge(loginOffers, allowPlain: cr.allowPlain), let (m, t, h) = lastRequest {
+                if !retriedAuth {
+                    retriedAuth = true
+                    challenge = ch
+                    send(m, t, h)
+                    return
+                }
+                // A login that was right but sent on a nonce that has since expired: the camera says so (stale=true) and
+                // hands out a new one. That is answered once; a refusal is reported only if it fails again.
+                if ch.digest, ch.stale, !retriedStale, ch.nonce != challenge?.nonce {
+                    retriedStale = true
+                    challenge = ch
+                    send(m, t, h)
+                    return
+                }
             }
             loginRefused = true
             fail(creds == nil ? "the camera asks for a username and password" : "the camera refused the username or password")
             return
         }
         retriedAuth = false
+        retriedStale = false
         guard code == 200 else { fail(code == 404 ? "the camera has no stream at this address" : "the camera answered \(code) while starting the stream"); return }
         switch step {
         case .describe:
@@ -208,7 +276,14 @@ public final class RTSPClient {
             let target = control.hasPrefix("rtsp://") ? control : (control.isEmpty ? base : base + "/" + control)
             send("SETUP", target, ["Transport: RTP/AVP/TCP;unicast;interleaved=0-1"])
         case .setup:
-            if let s = hdr["session"] { session = String(s.split(separator: ";").first ?? "") }
+            if let s = hdr["session"] {
+                session = String(s.split(separator: ";").first ?? "")
+                // "Session: 12345678;timeout=15": the camera drops a session it hears nothing on for that many seconds
+                for part in s.split(separator: ";").dropFirst() {
+                    let t = part.trimmingCharacters(in: .whitespaces).lowercased()
+                    if t.hasPrefix("timeout="), let v = Double(t.dropFirst("timeout=".count)), v > 0 { sessionTimeout = v }
+                }
+            }
             if wantAudio, audio != nil, !audioControl.isEmpty {
                 step = .setupAudio
                 let target = audioControl.hasPrefix("rtsp://") ? audioControl : base + "/" + audioControl
@@ -225,7 +300,9 @@ public final class RTSPClient {
         case .play:
             step = .playing
             let t = DispatchSource.makeTimerSource(queue: q)
-            t.schedule(deadline: .now() + 20, repeating: 20)
+            // 20 s unless the camera states its session timeout: then about half of it, but not oftener than every 5 s or rarer than every 30 s
+            let every = sessionTimeout.map { min(30, max(5, $0 / 2)) } ?? 20
+            t.schedule(deadline: .now() + every, repeating: every)
             t.setEventHandler { [weak self] in
                 guard let self, !self.closed else { return }
                 self.send("OPTIONS", self.base)

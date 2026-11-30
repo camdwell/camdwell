@@ -1,3 +1,6 @@
+// XCTest comes with Xcode only. With the command-line tools alone these tests are left out so that the
+// swift-testing suites (Tests/FakeCameraTests) can still build and run.
+#if canImport(XCTest)
 import XCTest
 @testable import CamKit
 
@@ -59,3 +62,4 @@ final class CamKitTests: XCTestCase {
         XCTAssertEqual(headerValues("WWW-Authenticate", t).count, 2)
     }
 }
+#endif

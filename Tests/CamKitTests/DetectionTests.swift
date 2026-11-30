@@ -1,3 +1,6 @@
+// XCTest comes with Xcode only. With the command-line tools alone these tests are left out so that the
+// swift-testing suites (Tests/FakeCameraTests) can still build and run.
+#if canImport(XCTest)
 import XCTest
 @testable import CamKit
 
@@ -114,3 +117,4 @@ final class RecorderPlaybackTests: XCTestCase {
         XCTAssertEqual(RecorderPlayback.url(host: "10.0.0.5", vendor: "uniview", track: "2", from: t, span: 60)?.absoluteString, "rtsp://10.0.0.5:554/c2/b1795983011/e1795983071/replay/")
     }
 }
+#endif

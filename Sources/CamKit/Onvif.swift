@@ -60,12 +60,58 @@ private func tag(_ name: String, _ xml: String) -> String? {
     return v.isEmpty ? nil : v
 }
 
-private func blocks(_ name: String, _ xml: String) -> [(attrs: String, body: String)] {
-    guard let re = try? NSRegularExpression(pattern: "<(?:\\w+:)?" + name + "\\b([^>]*)>(.*?)</(?:\\w+:)?" + name + ">", options: [.dotMatchesLineSeparators]) else { return [] }
-    return re.matches(in: xml, range: NSRange(xml.startIndex..., in: xml)).compactMap { m in
-        guard let a = Range(m.range(at: 1), in: xml), let b = Range(m.range(at: 2), in: xml) else { return nil }
-        return (String(xml[a]), String(xml[b]))
+/// The longest ONVIF answer that is searched. A real one, even a recorder's list of a hundred cameras, is a fraction of this.
+let maxOnvifAnswer = 1_000_000
+
+/// Every `<name ...>body</name>` in `xml` (with or without a namespace prefix), left to right: each opening tag is paired
+/// with the first closing tag after it, and the search goes on after that closing tag. One pass over the text: the
+/// pairing used to be a lazy regular expression, which on an answer with many unclosed tags rescanned the rest of the
+/// text from every one of them.
+func blocks(_ name: String, _ xml: String) -> [(attrs: String, body: String)] {
+    guard xml.utf8.count <= maxOnvifAnswer else { return [] }
+    let n = Array(name.utf8)
+    var text = xml
+    var out = [(attrs: String, body: String)]()
+    text.withUTF8 { b in
+        let count = b.count
+        guard count > 0, let base = b.baseAddress else { return }
+        func isWord(_ c: UInt8) -> Bool { (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c >= 128 }
+        /// The next `byte` at or after `from`, or nil.
+        func find(_ byte: Int32, from: Int) -> Int? {
+            guard from < count, let p = memchr(base + from, byte, count - from) else { return nil }
+            return base.distance(to: p.assumingMemoryBound(to: UInt8.self))
+        }
+        /// Where the element name ends when one starts at `i`, after an optional `prefix:`; nil when it is not `name`.
+        func nameEnd(_ i: Int) -> Int? {
+            func plain(_ j: Int) -> Int? {
+                guard j + n.count <= count, memcmp(base + j, n, n.count) == 0 else { return nil }
+                return j + n.count
+            }
+            var j = i
+            while j < count, isWord(base[j]) { j += 1 }
+            if j > i, j < count, base[j] == 58, let e = plain(j + 1) { return e }       // "prefix:name"
+            return plain(i)
+        }
+        var pos = 0
+        while let lt = find(60, from: pos) {
+            // an opening tag: "<", name, a word boundary, attributes up to ">"
+            pos = lt + 1
+            guard let e = nameEnd(lt + 1), e >= count || !isWord(base[e]) else { continue }
+            guard let gt = find(62, from: e) else { break }                       // no ">" left anywhere
+            // its closing tag: the first "</", name, ">" after it. With none, no later opening tag has one either.
+            var close = gt + 1
+            var found: (start: Int, end: Int)?
+            while let c = find(60, from: close) {
+                if c + 1 < count, base[c + 1] == 47, let ce = nameEnd(c + 2), ce < count, base[ce] == 62 { found = (c, ce + 1); break }
+                close = c + 1
+            }
+            guard let f = found else { break }
+            out.append((String(decoding: UnsafeBufferPointer(start: base + e, count: gt - e), as: UTF8.self),
+                        String(decoding: UnsafeBufferPointer(start: base + gt + 1, count: f.start - gt - 1), as: UTF8.self)))
+            pos = f.end
+        }
     }
+    return out
 }
 
 private func attr(_ name: String, _ attrs: String) -> String? {
@@ -114,7 +160,11 @@ public final class OnvifClient {
             guard text.hasPrefix("HTTP/") else { silent += 1; if silent > 2 { return (0, "") }; usleep(silent == 1 ? 500_000 : 1_500_000); continue }
             let status = Int(text.split(separator: " ").dropFirst().first ?? "") ?? 0
             let parts = text.components(separatedBy: "\r\n\r\n")
-            let xml = parts.dropFirst().joined(separator: "\r\n\r\n")
+            var xml = parts.dropFirst().joined(separator: "\r\n\r\n")
+            // "Transfer-Encoding: chunked": the chunk sizes are not part of the XML
+            if headerValues("Transfer-Encoding", parts[0]).contains(where: { $0.lowercased().contains("chunked") }), let sep = raw.range(of: Data("\r\n\r\n".utf8)) {
+                xml = String(decoding: unchunk(raw[sep.upperBound...]).data, as: UTF8.self)
+            }
             // some cameras want the web-style login as well as (or instead of) the ONVIF one
             if status == 401, attempt == 0, auth, let ch = AuthChallenge(headerValues("WWW-Authenticate", parts[0]), allowPlain: creds.allowPlain) { httpAuth = ch; attempt += 1; continue }
             // an answer cut off part-way (the same older cameras do this under load) is asked for once more
@@ -225,24 +275,29 @@ public final class OnvifClient {
             let body = r.xml.range(of: "GetPresetsResponse").map { String(r.xml[$0.lowerBound...].prefix(700)) } ?? String(r.xml.prefix(300))
             FileHandle.standardError.write(Data(("presets xml: " + body + "\n").utf8))
         }
-        var list: [Preset] = blocks("Preset", r.xml).compactMap { b in
+        // (preset, whether the camera gave it a name)
+        var slots: [(preset: Preset, named: Bool)] = blocks("Preset", r.xml).compactMap { b in
             // some firmware lists its views with no identifier at all: those cannot be asked for
             guard let t = attr("token", b.attrs), !t.isEmpty else { return nil }
-            return Preset(id: t, name: tag("Name", b.body) ?? "View \(t)")
+            let name = tag("Name", b.body)
+            return (Preset(id: t, name: name ?? "View \(t)"), name != nil)
         }
         // other firmware lists every slot it has (255 of them, "Preset001"...) whether or not a view was saved in it
-        // (Hikvision lists 300). The ones somebody named are kept, with the first few unnamed ones.
+        // (Hikvision lists 300, most of them as empty elements with no name at all). The ones somebody named are kept,
+        // with the first few "Preset N" ones; slots with no name are unused and are left out before the list is cut.
         func unnamed(_ p: Preset) -> Bool { p.name.range(of: "^Preset ?\\d+$", options: .regularExpression) != nil }
-        if list.count > 32 {
-            let named = list.filter { !unnamed($0) }.count
+        if slots.count > 32 {
+            slots = slots.filter { $0.named }
+            let named = slots.filter { !unnamed($0.preset) }.count
             var spare = max(3, 16 - named)
-            list = list.filter { p in
-                if !unnamed(p) { return true }
+            slots = slots.filter { s in
+                if !unnamed(s.preset) { return true }
                 spare -= 1
                 return spare >= 0
             }
-            if list.count > 40 { list = Array(list.prefix(40)) }
+            if slots.count > 40 { slots = Array(slots.prefix(40)) }
         }
+        let list = slots.map { $0.preset }
         return list
     }
 

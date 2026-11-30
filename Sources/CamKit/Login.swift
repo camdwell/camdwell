@@ -27,7 +27,8 @@ public enum CameraLogin {
             text = conn.ask(Data((req + "\r\n").utf8))
             // some recorders hang up after asking for a login: the answer then goes over a fresh connection
             if seq == 2, !text.hasPrefix("RTSP/"), let again = TCPConn(ip, UInt16(u.port ?? 554)) { conn = again; fresh = true; text = conn.ask(Data((req + "\r\n").utf8)) }
-            guard text.hasPrefix("RTSP/") else { return (0, nil) }
+            // a reply is trusted only once its headers have ended (the blank line): noise that merely starts with "RTSP/" is not one
+            guard text.hasPrefix("RTSP/"), text.contains("\r\n\r\n") else { return (0, nil) }
             let status = Int(text.split(separator: " ").dropFirst().first ?? "") ?? 0
             // a login is sent once; once more only where the fresh connection handed out a new challenge to answer
             if status == 401, seq == 1 || (seq == 2 && fresh), let c {
@@ -46,6 +47,11 @@ public enum CameraLogin {
         return (401, nil)
     }
 
+    /// A maker's name that says nothing.
+    static func isPlaceholder(_ name: String) -> Bool {
+        ["", "none", "n/a", "unknown"].contains(name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
     /// Logs in to a found device and returns its picture sources with a stream address for each.
     public static func login(_ d: FoundDevice, _ c: Credentials) -> LoginOutcome {
         var why = "The device did not answer."
@@ -58,6 +64,8 @@ public enum CameraLogin {
                 if probe.status == 401 { return .wrongPassword }
                 if probe.status == -401 { return .noVideo("This device only accepts a password sent unscrambled. Add it by its address to allow that for this one device.") }
                 if probe.status == 200 {
+                    // some cameras fill the field with a placeholder ("NONE" on a Uniview): the scan's brand is better than that
+                    if let m = det.manufacturer, isPlaceholder(m) { det.manufacturer = nil }
                     if det.manufacturer == nil { det.manufacturer = d.brand }
                     // ONVIF's older stream list cannot say "H.265" and reports H264 instead: ask each stream what it really is
                     var seen = [String: String]()
