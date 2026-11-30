@@ -238,9 +238,15 @@ These are asserted as known issues in the tests; if CamKit is fixed the test say
 
 - Eufy and Aqara: login FAIL when only the address is known. Their stream paths (`/live0`, port 8554 `/...`) are not in
   `CameraLogin.usual` (Sources/CamKit/Login.swift:6); the video itself plays once the full address is typed in.
-- Everything else listed in the final report of the work that produced this file (negative Content-Length crash, huge ONVIF
-  answer taking minutes, SHA-256 Digest, stale nonce, chunked and keep-open ONVIF answers, preset list, "NONE" maker,
-  trickled answers, recorders that hang up after the 401, session timeout shorter than 20 s).
+- RTSPClient.swift:155-157: a negative Content-Length in an RTSP answer traps (the app exits).
+- Onvif.swift:63 (`blocks`): a large ONVIF answer with unclosed tags keeps the login busy for minutes (10 KB: 48 s).
+- Auth.swift:39: Digest is always answered with MD5; a camera set to SHA-256 only refuses the login.
+- RTSPClient.swift:190: a `stale=true` challenge is shown as a refused password. RTSPClient.swift:84: a recorder that hangs up
+  after the 401 is not reconnected to. RTSPClient.swift:228: keep-alive ignores a `timeout=` shorter than 20 s.
+  RTSPClient.swift:75: no overall time limit on a handshake that trickles in.
+- Onvif.swift:121 and Net.swift:200: chunked ONVIF answers and answers on a connection that stays open are slow (12 s and 24 s for a login).
+- Onvif.swift:231-244: unnamed preset slots become "View N" and the list is cut at 40, so a view saved in slot 50 is lost.
+- Login.swift:61: manufacturer "NONE" (Uniview) is shown as the maker. Login.swift:21-26: an unterminated header is read as "200 OK".
 
 ## Not covered
 
