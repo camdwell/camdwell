@@ -111,10 +111,16 @@ func offThread<T>(_ work: @escaping () -> T) async -> T {
     await withCheckedContinuation { k in Thread.detachNewThread { k.resume(returning: work()) } }
 }
 
+private let decoderSlots = DispatchSemaphore(value: 12)
+
 /// Hands the first keyframe to the system's video decoder. true = a picture came out, false = refused,
 /// nil = no decoder to ask on this machine. This is the strongest "decodable" check available without a screen.
 func systemDecodes(_ w: Watched) -> Bool? {
     #if canImport(VideoToolbox)
+    // The decoder service stalls for good when about 150 sessions are open at once (the matrix has 130 cases and the brand
+    // tests 23, all running together), so only a few are let in at a time.
+    decoderSlots.wait()
+    defer { decoderSlots.signal() }
     guard let codec = w.codec, let key = w.firstKey, !w.sets.isEmpty else { return false }
     var fmt: CMFormatDescription?
     let sets = w.sets.map { [UInt8]($0) }
