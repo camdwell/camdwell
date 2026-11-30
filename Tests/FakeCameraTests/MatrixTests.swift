@@ -24,8 +24,11 @@ struct LoginStyle: CustomTestStringConvertible {
         .init(id: "digest-then-basic", challenges: ["Digest realm=\"{realm}\", nonce=\"{nonce}\", stale=\"FALSE\"", "Basic realm=\"{realm}\""], accepts: [.md5, .basic]),
         .init(id: "basic-then-digest", challenges: ["Basic realm=\"{realm}\"", "Digest realm=\"{realm}\", nonce=\"{nonce}\""], accepts: [.md5, .basic]),
         // SHA-256 alone: https://raw.githubusercontent.com/bluenviron/gortsplib/main/pkg/headers/authenticate_test.go ("digest sha256")
-        .init(id: "digest-sha256-only", challenges: ["Digest realm=\"{realm}\", nonce=\"{nonce}\", algorithm=\"SHA-256\", stale=\"FALSE\""], accepts: [.sha256],
-              knownIssue: "AuthChallenge answers every Digest challenge with MD5 and never reads `algorithm` (Sources/CamKit/Auth.swift:39): a camera set to SHA-256 only refuses the login"),
+        .init(id: "digest-sha256-only", challenges: ["Digest realm=\"{realm}\", nonce=\"{nonce}\", algorithm=\"SHA-256\", stale=\"FALSE\""], accepts: [.sha256]),
+        // the same with a qop, and the "-sess" forms of both hashes (RFC 7616); that a camera sends these is this suite's assumption
+        .init(id: "digest-sha256-qop", challenges: ["Digest realm=\"{realm}\", qop=\"auth\", nonce=\"{nonce}\", algorithm=SHA-256"], accepts: [.sha256]),
+        .init(id: "digest-sha256-sess", challenges: ["Digest realm=\"{realm}\", qop=\"auth\", nonce=\"{nonce}\", algorithm=SHA-256-sess"], accepts: [.sha256]),
+        .init(id: "digest-md5-sess", challenges: ["Digest realm=\"{realm}\", nonce=\"{nonce}\", algorithm=MD5-sess"], accepts: [.md5]),
         // SHA-256 first, MD5 second, a bare one last, one nonce for all three (a LIVE555-based camera):
         // https://forums.developer.nvidia.com/t/digest-md5-sha-256-authentication-when-connecting-to-rtsp-from-gstrtspserver/295200
         .init(id: "sha256-then-md5", challenges: [
@@ -90,6 +93,9 @@ struct MatrixTests {
             #expect(problems.isEmpty, "\(problems)")
             // offered both, the scrambled login is the one used
             if c.login.challenges.count > 1, !c.login.allowPlain { #expect(!used.contains("basic")) }
+            // offered both hashes, the stronger one is the one used
+            if c.login.challenges.contains(where: { $0.contains("SHA-256") }) { #expect(used.allSatisfy { $0.hasPrefix("sha-256") } && !used.isEmpty, "\(used)") }
+            if c.login.challenges.contains(where: { $0.contains("MD5-sess") }) { #expect(used == ["md5-sess"], "\(used)") }
         }
     }
 
@@ -106,6 +112,22 @@ struct MatrixTests {
         #expect(w.closed != nil)
         #expect(sent == 0, "the password went out unscrambled")
         #expect(status == -401)
+    }
+
+    @Test("a camera set to SHA-256 only is logged in to by the login probe and the player", arguments: ["digest-sha256-only", "digest-sha256-sess", "sha256-then-md5"])
+    func sha256Login(_ id: String) async {
+        let l = LoginStyle.all.first { $0.id == id }!
+        let (status, codec, played, used) = await offThread { () -> (Int, String?, Bool, Set<String>) in
+            let cam = FakeCamera(genericProfile(login: l))
+            defer { cam.stop() }
+            let d = CameraLogin.describe(cam.url("main"), cam.creds())
+            let w = watch(cam.url("main"), cam.creds())
+            return (d.status, d.codec, w.gotPicture, cam.rtsp.stats.schemesUsed)
+        }
+        #expect(status == 200)
+        #expect(codec == "H264")
+        #expect(played)
+        #expect(!used.isEmpty && used.allSatisfy { $0.hasPrefix("sha-256") }, "\(used)")
     }
 
     @Test("a wrong password is tried once and reported as a refused login", arguments: LoginStyle.all.filter { !$0.challenges.isEmpty && $0.knownIssue == nil })

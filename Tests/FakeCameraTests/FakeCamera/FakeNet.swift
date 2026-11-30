@@ -214,11 +214,17 @@ func checkAuthorization(_ header: String?, method: String, user: String, passwor
     }
     guard h.lowercased().hasPrefix("digest ") else { return .wrong }
     let algo = (digestField("algorithm", h) ?? "MD5").uppercased()
-    guard (algo == "MD5" && allowMD5) || (algo == "SHA-256" && allowSHA256) else { return .wrong }
-    let H: (String) -> String = algo == "SHA-256" ? sha256Hex : md5Hex
+    guard (algo.hasPrefix("MD5") && allowMD5) || (algo.hasPrefix("SHA-256") && allowSHA256), ["MD5", "MD5-SESS", "SHA-256", "SHA-256-SESS"].contains(algo) else { return .wrong }
+    let H: (String) -> String = algo.hasPrefix("SHA-256") ? sha256Hex : md5Hex
     guard let u = digestField("username", h), let realm = digestField("realm", h), let nonce = digestField("nonce", h),
           let uri = digestField("uri", h), let resp = digestField("response", h), u == user, nonces.contains(nonce) else { return .wrong }
-    let ha1 = H("\(user):\(realm):\(password)"), ha2 = H("\(method):\(uri)")
+    var ha1 = H("\(user):\(realm):\(password)")
+    // the "-sess" variants hash the nonce and the client's own nonce into the first hash (RFC 7616 section 3.4.2)
+    if algo.hasSuffix("-SESS") {
+        guard let cn = digestField("cnonce", h) else { return .wrong }
+        ha1 = H("\(ha1):\(nonce):\(cn)")
+    }
+    let ha2 = H("\(method):\(uri)")
     let want: String
     if let qop = digestField("qop", h) {
         guard let nc = digestField("nc", h), let cn = digestField("cnonce", h) else { return .wrong }

@@ -26,6 +26,8 @@ public final class RTSPClient {
 
     private let creds: Credentials?
     private var challenge: AuthChallenge?
+    /// Every `WWW-Authenticate` value of the reply being handled: a camera may offer MD5 and SHA-256 on two lines.
+    private var loginOffers = [String]()
     private var lastRequest: (String, String, [String])?
     private var retriedAuth = false
 
@@ -146,11 +148,13 @@ public final class RTSPClient {
                 }
                 let head = String(decoding: buf[off..<end], as: UTF8.self)
                 var hdr: [String: String] = [:]
+                var logins = [String]()
                 let lines = head.components(separatedBy: "\r\n")
                 for l in lines.dropFirst() {
                     if let i = l.firstIndex(of: ":") {
                         let k = l[..<i].lowercased(), v = l[l.index(after: i)...].trimmingCharacters(in: .whitespaces)
                         // a camera may offer two logins on two lines: keep the Digest one
+                        if k == "www-authenticate" { logins.append(v) }
                         if k == "www-authenticate", let old = hdr[k], old.lowercased().hasPrefix("digest") { continue }
                         hdr[k] = v
                     }
@@ -167,6 +171,7 @@ public final class RTSPClient {
                 off = end + 4 + clen
                 let parts = lines.first?.split(separator: " ") ?? []
                 let code = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
+                loginOffers = logins
                 response(code, hdr, body)
                 if closed { return }
             } else {
@@ -197,7 +202,7 @@ public final class RTSPClient {
             return
         }
         if code == 401 {
-            if !retriedAuth, let cr = creds, let w = hdr["www-authenticate"], let ch = AuthChallenge([w], allowPlain: cr.allowPlain), let (m, t, h) = lastRequest {
+            if !retriedAuth, let cr = creds, let ch = AuthChallenge(loginOffers, allowPlain: cr.allowPlain), let (m, t, h) = lastRequest {
                 retriedAuth = true
                 challenge = ch
                 send(m, t, h)
