@@ -64,7 +64,7 @@ Details (what each line of the table was made of):
   - liveMain: PASS, h265 640x360, keyframe decoded
   - subStream: PASS, h264 320x180, keyframe decoded
   - sound: NOT SIMULATED, this profile's main stream has no sound track
-  - turnAndZoom: PASS, move, stop, 40 saved view(s)
+  - turnAndZoom: PASS, move, stop, 8 saved view(s)
   - wrongPassword: PASS, refused; scan sent it 2x (ONVIF 1, RTSP 1), player 1x
   - without ONVIF (stream-address guesses only): PASS, /Streaming/Channels/101
 - **Hikvision recorder (3 channels)** (`hikvision-nvr`): ports ONVIF 80, RTSP 554
@@ -231,22 +231,34 @@ Details (what each line of the table was made of):
   - turnAndZoom: NOT SIMULATED, no ONVIF on this make, so nothing to steer it with
   - wrongPassword: PASS, refused; scan sent it 1x (ONVIF 0, RTSP 1), player 1x
 
+## Defects found by this suite
 
-## Expected failures (real behaviour of CamKit as of this commit)
+Eleven defects in CamKit were found by these tests, and all eleven are fixed; their tests are ordinary tests now, not expected
+failures. One more known issue (the Eufy and Aqara addresses) is left open on purpose.
 
-These are asserted as known issues in the tests; if CamKit is fixed the test says so and the marker should be removed.
+Fixed:
+
+- RTSPClient.swift:155-157: a negative Content-Length in an RTSP answer trapped (the app exited). Now read as no body; a body over
+  1 MB closes the stream with a message.
+- Auth.swift:39: Digest was always answered with MD5. Now `algorithm` is read: MD5 (the default), MD5-sess, SHA-256, SHA-256-sess;
+  of several offers the strongest is answered.
+- Onvif.swift:63 (`blocks`): a lazy regex over an answer with many unclosed tags. Now one linear pass, and an answer over 1 MB is
+  not searched. (The suite's "huge" case spent most of its 48 s elsewhere: see Tests/FakeCameraTests/HostileTests.swift.)
+- RTSPClient.swift:84: a recorder that hangs up after its 401 is reconnected to once, as `CameraLogin.describe` already did.
+- RTSPClient.swift:190: a `stale=true` challenge with a new nonce is answered once more; a refusal is reported only if that fails.
+- RTSPClient.swift:228: the keep-alive follows `timeout=` of the Session header (half of it, between 5 s and 30 s); 20 s if none.
+- RTSPClient.swift:75: DESCRIBE, SETUP and PLAY together have 30 s.
+- Onvif.swift:231-244: with more than 32 slots listed, slots with no name are dropped before the list is cut, so a view saved in
+  slot 50 is kept (the Hikvision dome now lists its 8 named views, not 40 mostly empty ones).
+- Login.swift:61: manufacturer "NONE", "N/A", "Unknown" or empty is replaced by the scan's brand.
+- Login.swift:21-26: `describe` trusts a reply only once its headers have ended.
+- Onvif.swift:121 and Net.swift:200: chunked ONVIF answers are decoded, and an answer is no longer read past its Content-Length.
+
+Still expected failures (asserted as known issues in the tests; if CamKit is fixed the test says so and the marker should be removed):
 
 - Eufy and Aqara: login FAIL when only the address is known. Their stream paths (`/live0`, port 8554 `/...`) are not in
-  `CameraLogin.usual` (Sources/CamKit/Login.swift:6); the video itself plays once the full address is typed in.
-- RTSPClient.swift:155-157: a negative Content-Length in an RTSP answer traps (the app exits).
-- Onvif.swift:63 (`blocks`): a large ONVIF answer with unclosed tags keeps the login busy for minutes (10 KB: 48 s).
-- Auth.swift:39: Digest is always answered with MD5; a camera set to SHA-256 only refuses the login.
-- RTSPClient.swift:190: a `stale=true` challenge is shown as a refused password. RTSPClient.swift:84: a recorder that hangs up
-  after the 401 is not reconnected to. RTSPClient.swift:228: keep-alive ignores a `timeout=` shorter than 20 s.
-  RTSPClient.swift:75: no overall time limit on a handshake that trickles in.
-- Onvif.swift:121 and Net.swift:200: chunked ONVIF answers and answers on a connection that stays open are slow (12 s and 24 s for a login).
-- Onvif.swift:231-244: unnamed preset slots become "View N" and the list is cut at 40, so a view saved in slot 50 is lost.
-- Login.swift:61: manufacturer "NONE" (Uniview) is shown as the maker. Login.swift:21-26: an unterminated header is read as "200 OK".
+  `CameraLogin.usual` (Sources/CamKit/Login.swift:6); the video itself plays once the full address is typed in. Not one of the eleven;
+  adding addresses to that list changes what a scan tries on every camera, so it is left to the maintainers.
 
 ## Not covered
 
