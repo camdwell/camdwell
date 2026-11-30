@@ -19,6 +19,8 @@ Expect rough edges and please report what does not work.
 - **Walls.** Put cameras on named walls (Home, Shop, Yard…) and switch between them. A camera can be marked
   view-only (a tick box in the web page; in the Mac app it is set in `cameras.json` for now): it is connected only
   while you look at it and is not recorded, which suits cameras that a recorder already keeps.
+- **Snapshots and sharing.** Save or share the picture as it is now from the large view (Mac app, web page, iPhone);
+  the iPhone app also saves a video of what is shown to Photos, exactly as the camera sent it.
 - **Tiles your way.** Let Camdwell fit every camera on the screen, or choose how many sit side by side.
 - **Turn and zoom through a relay.** A camera shown through a relay or a recorder can be given its own address and
   login (right-click or long-press its tile, Turn and Zoom…), so its controls and saved views work in the Mac and

@@ -22,7 +22,7 @@ targets:
       properties:
         CFBundleDisplayName: Camdwell
         CFBundleName: Camdwell
-        CFBundleShortVersionString: "0.4.2"
+        CFBundleShortVersionString: "0.4.3"
         CFBundleVersion: "10"
         CFBundleIconFile: AppIcon
         NSHighResolutionCapable: true
