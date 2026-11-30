@@ -47,6 +47,11 @@ public enum CameraLogin {
         return (401, nil)
     }
 
+    /// A maker's name that says nothing.
+    static func isPlaceholder(_ name: String) -> Bool {
+        ["", "none", "n/a", "unknown"].contains(name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
     /// Logs in to a found device and returns its picture sources with a stream address for each.
     public static func login(_ d: FoundDevice, _ c: Credentials) -> LoginOutcome {
         var why = "The device did not answer."
@@ -59,6 +64,8 @@ public enum CameraLogin {
                 if probe.status == 401 { return .wrongPassword }
                 if probe.status == -401 { return .noVideo("This device only accepts a password sent unscrambled. Add it by its address to allow that for this one device.") }
                 if probe.status == 200 {
+                    // some cameras fill the field with a placeholder ("NONE" on a Uniview): the scan's brand is better than that
+                    if let m = det.manufacturer, isPlaceholder(m) { det.manufacturer = nil }
                     if det.manufacturer == nil { det.manufacturer = d.brand }
                     // ONVIF's older stream list cannot say "H.265" and reports H264 instead: ask each stream what it really is
                     var seen = [String: String]()

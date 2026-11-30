@@ -348,9 +348,34 @@ struct MatrixTests {
         }
         // Manufacturer "NONE" is what the captured Uniview dome answers:
         // https://github.com/haydenbr/onvif-cloud-server/tree/0d053b9f4ecdfe71eec6bac8a33614de1eef9ac0/examples/acc_unv_192_168_1_104
-        withKnownIssue("CameraLogin.login only falls back to the scan's maker when ONVIF gives none at all (Sources/CamKit/Login.swift:61); \"NONE\" is kept as the maker's name") {
-            #expect(maker == "Uniview", "\(maker ?? "nil")")
+        #expect(maker == "Uniview", "\(maker ?? "nil")")
+    }
+
+    @Test("a maker's name that says nothing is replaced by the scan's, a real one is kept", arguments: ["N/A", "Unknown", "none", "", "Hikvision"])
+    func makerPlaceholders(_ given: String) async {
+        let maker = await offThread { () -> String? in
+            var p = uniview
+            p.onvif!.manufacturer = given
+            let cam = FakeCamera(p)
+            defer { cam.stop() }
+            if case .ok(let d) = CameraLogin.login(cam.device, cam.creds()) { return d.manufacturer }
+            return nil
         }
+        #expect(maker == (given == "Hikvision" ? "Hikvision" : "Uniview"), "\(maker ?? "nil")")
+    }
+
+    @Test("a short list of unnamed views is kept as it was: they are listed as View N")
+    func fewUnnamedPresets() async {
+        let names = await offThread { () -> [String] in
+            var p = hikvisionPTZ
+            p.onvif!.presets = [.init(token: "1", name: nil), .init(token: "2", name: nil), .init(token: "7", name: "Gate")]
+            let cam = FakeCamera(p)
+            defer { cam.stop() }
+            guard let onv = cam.onvif, case .found(let device, let service, let profile) = PTZProbe.ask(address: "127.0.0.1:\(onv.port)", user: cam.profile.user, password: cam.profile.password),
+                  let c = OnvifClient(ip: "127.0.0.1", onvif: device, cam.creds()), let s = URL(string: service) else { return [] }
+            return c.presets(service: s, profile: profile).map { $0.name }
+        }
+        #expect(names == ["View 1", "View 2", "Gate"], "\(names)")
     }
 
     @Test("a 32-channel recorder is listed whole, in reasonable time")

@@ -57,7 +57,9 @@ func exercise(_ p: BrandProfile) -> [Finding] {
         var problems = [String]()
         if let o = p.onvif {
             if det.via != "ONVIF" { problems.append("streams learned by \(det.via), not ONVIF") }
-            if det.manufacturer != o.manufacturer || det.model != o.model { problems.append("named \(det.manufacturer ?? "-") \(det.model ?? "-")") }
+            // a maker's name that says nothing ("NONE" on a Uniview) is shown as the maker the scan found instead
+            let maker = ["", "none", "n/a", "unknown"].contains(o.manufacturer.lowercased()) ? (p.discoveryBrand ?? "-") : o.manufacturer
+            if det.manufacturer != maker || det.model != o.model { problems.append("named \(det.manufacturer ?? "-") \(det.model ?? "-")") }
             let sources = Set(o.streams.map { $0.sourceToken }).count
             if det.channels.count != sources { problems.append("\(det.channels.count) channels for \(sources) picture sources") }
         }
