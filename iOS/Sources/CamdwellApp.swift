@@ -9,6 +9,8 @@ struct CamdwellApp: App {
     @Environment(\.scenePhase) private var phase
     @AppStorage("keepAwake") private var keepAwake = true
     @AppStorage("lockOnOpen") private var lockOnOpen = false
+    /// The opening screen is shown once, when the app starts; not each time it comes back to the front.
+    @State private var opening = true
 
     init() { CamdwellApp.sweepTemporaryFiles() }
 
@@ -17,6 +19,7 @@ struct CamdwellApp: App {
             RootView()
                 .environmentObject(lib).environmentObject(setup)
                 .overlay { if lockOnOpen && gate.locked { LockScreen() } }
+                .overlay { if opening { SplashScreen { opening = false } } }
                 .preferredColorScheme(.dark)
                 .tint(Color(red: 0.42, green: 0.62, blue: 1.0))
         }

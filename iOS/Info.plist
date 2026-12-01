@@ -42,7 +42,10 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Camdwell saves the snapshots and videos you take of your cameras to Photos. It never reads your library.</string>
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<key>UIRequiresFullScreen</key>
 	<false/>
 	<key>UISupportedInterfaceOrientations</key>
