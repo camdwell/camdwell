@@ -238,14 +238,22 @@ struct EnlargedScreen: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// How much of the recording the timeline shows, ending now.
+    @AppStorage("lookRange") private var hours = 6
+    /// The moment under the finger while the handle is being dragged.
+    @State private var scrubbing: Date?
+
     private var lookBack: some View {
         // buttons flow onto as many rows as the text size needs, and are never squeezed until their words break
         let flow = [GridItem(.adaptive(minimum: 92), spacing: 8)]
-        return VStack(spacing: 10) {
+        return VStack(spacing: 12) {
+            timeline
+            Picker("Time shown", selection: $hours) { Text("1 hour").tag(1); Text("6 hours").tag(6); Text("24 hours").tag(24) }
+                .pickerStyle(.segmented).accessibilityLabel("How much time the timeline shows")
             if recorded {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { liveButton; pauseButton; playingFrom; Spacer(minLength: 0) }
-                    VStack(alignment: .leading, spacing: 6) { HStack(spacing: 10) { liveButton; pauseButton }; playingFrom }.frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 10) { liveButton; pauseButton; Spacer(minLength: 0) }
+                    VStack(alignment: .leading, spacing: 6) { HStack(spacing: 10) { liveButton; pauseButton } }.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 LazyVGrid(columns: flow, spacing: 8) {
                     ForEach([("−10 min", -600.0), ("−1 min", -60.0), ("+1 min", 60.0), ("+10 min", 600.0)], id: \.0) { label, dt in
@@ -253,21 +261,106 @@ struct EnlargedScreen: View {
                             .accessibilityLabel(dt < 0 ? "Back \(Int(-dt / 60)) minutes" : "Forward \(Int(dt / 60)) minutes")
                     }
                 }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary).accessibilityHidden(true); picker; playButton }
-                    VStack(spacing: 8) { picker; playButton }
-                }
-                LazyVGrid(columns: flow, spacing: 8) {
-                    ForEach([("1 min ago", -60.0), ("15 min ago", -900.0), ("1 hour ago", -3600.0), ("1 day ago", -86400.0)], id: \.0) { label, dt in
-                        Button { lookWhen = Date().addingTimeInterval(dt); playRecorded() } label: { Text(label).lineLimit(1).fixedSize().frame(maxWidth: .infinity) }
-                            .buttonStyle(.bordered).font(.footnote).accessibilityLabel("Look back to " + label)
+            }
+            // an exact moment, further back than the timeline shows
+            DisclosureGroup("Pick an exact time") {
+                VStack(spacing: 8) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary).accessibilityHidden(true); picker; playButton }
+                        VStack(spacing: 8) { picker; playButton }
+                    }
+                    LazyVGrid(columns: flow, spacing: 8) {
+                        ForEach([("1 min ago", -60.0), ("15 min ago", -900.0), ("1 hour ago", -3600.0), ("1 day ago", -86400.0)], id: \.0) { label, dt in
+                            Button { lookWhen = Date().addingTimeInterval(dt); playRecorded() } label: { Text(label).lineLimit(1).fixedSize().frame(maxWidth: .infinity) }
+                                .buttonStyle(.bordered).font(.footnote).accessibilityLabel("Look back to " + label)
+                        }
                     }
                 }
+                .padding(.top, 8)
             }
+            .font(.footnote).tint(.white)
         }
         .padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 14))
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    /// A plain strip for the last few hours: drag the handle to a moment and let go to see it. The right-hand end is now.
+    private var timeline: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { t in
+            let now = t.date
+            let span = TimeInterval(hours) * 3600
+            let begin = now.addingTimeInterval(-span)
+            let at = scrubbing ?? (recorded ? position(at: now) : now)
+            let isLive = scrubbing == nil && !recorded
+            let fraction = min(max(at.timeIntervalSince(begin) / span, 0), 1)
+            VStack(spacing: 4) {
+                HStack {
+                    Text(isLive ? "Live" : EnlargedScreen.clock(at, now: now)).font(.headline).monospacedDigit()
+                        .foregroundStyle(isLive ? Color.green : .white)
+                    Spacer()
+                    if scrubbing != nil { Text("let go to see it").font(.caption).foregroundStyle(.secondary) }
+                    else if pausedAt != nil { Label("Paused", systemImage: "pause.fill").font(.caption).foregroundStyle(.secondary) }
+                }
+                GeometryReader { g in
+                    let w = g.size.width
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.14)).frame(height: 8)
+                        // an hour mark for a short span, three-hourly for a long one
+                        ForEach(EnlargedScreen.marks(from: begin, to: now, every: hours > 6 ? 3 : 1), id: \.self) { m in
+                            Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: 14)
+                                .offset(x: w * CGFloat(m.timeIntervalSince(begin) / span))
+                        }
+                        Capsule().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(fraction), 0), height: 8)
+                        Circle().fill(isLive ? Color.green : Color.white).frame(width: 26, height: 26)
+                            .shadow(radius: 2).offset(x: min(max(w * CGFloat(fraction) - 13, 0), w - 26))
+                    }
+                    .frame(maxHeight: .infinity)
+                    .contentShape(.rect)
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { v in scrubbing = begin.addingTimeInterval(span * Double(min(max(v.location.x / w, 0), 1))) }
+                        .onEnded { v in
+                            let to = begin.addingTimeInterval(span * Double(min(max(v.location.x / w, 0), 1)))
+                            scrubbing = nil
+                            // the last half minute is the present
+                            if to > Date().addingTimeInterval(-30) { playLive() } else { lookWhen = to; playRecorded() }
+                        })
+                }
+                .frame(height: 34)
+                HStack {
+                    Text(EnlargedScreen.short(begin, now: now)).font(.caption2).foregroundStyle(.secondary)
+                    Spacer()
+                    Text("Now").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Recording timeline")
+            .accessibilityValue(isLive ? "Live" : EnlargedScreen.clock(at, now: now))
+            .accessibilityHint("Swipe up or down to go forward or back a minute")
+            .accessibilityAdjustableAction { dir in skip(dir == .increment ? 60 : -60) }
+        }
+    }
+
+    /// "14:32:05", with the day when it is not today.
+    static func clock(_ d: Date, now: Date) -> String {
+        Calendar.current.isDate(d, inSameDayAs: now) ? d.formatted(date: .omitted, time: .standard)
+            : d.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+    }
+
+    /// "14:32", with the day when it is not today.
+    static func short(_ d: Date, now: Date) -> String {
+        Calendar.current.isDate(d, inSameDayAs: now) ? d.formatted(date: .omitted, time: .shortened)
+            : d.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+    }
+
+    /// The whole hours (or every few hours) between two moments.
+    static func marks(from a: Date, to b: Date, every h: Int) -> [Date] {
+        let cal = Calendar.current
+        var c = cal.dateComponents([.year, .month, .day, .hour], from: a)
+        c.hour = (c.hour ?? 0) / h * h
+        guard var d = cal.date(from: c) else { return [] }
+        var out = [Date]()
+        while d <= b { if d >= a { out.append(d) }; d = d.addingTimeInterval(Double(h) * 3600) }
+        return out
     }
     private var liveButton: some View { Button { playLive() } label: { Label("Live", systemImage: "dot.radiowaves.left.and.right") }.buttonStyle(.borderedProminent) }
     private var pauseButton: some View {
