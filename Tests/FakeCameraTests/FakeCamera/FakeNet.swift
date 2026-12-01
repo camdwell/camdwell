@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -10,10 +12,10 @@ import Glibc
 // only as long as the test that made it. Nothing here ever connects out.
 
 #if canImport(Darwin)
-private let kSockStream = SOCK_STREAM
+let kSockStream = SOCK_STREAM
 private let kNoSignal: Int32 = 0
 #else
-private let kSockStream = Int32(SOCK_STREAM.rawValue)
+let kSockStream = Int32(SOCK_STREAM.rawValue)
 private let kNoSignal = Int32(MSG_NOSIGNAL)
 #endif
 
@@ -92,10 +94,15 @@ final class FakeConn {
         shutdown(fd, Int32(2))
         #if canImport(Darwin)
         Darwin.close(fd)
-        #else
-        Glibc.close(fd)
         #endif
     }
+
+    // On Linux a descriptor's number is handed out again at once, so closing it here, while another thread may be
+    // about to read from it, would let that thread read some other camera's connection. There the connection is
+    // only shut here (which wakes any reader) and its number is given back when nothing can be using it any more.
+    #if !canImport(Darwin)
+    deinit { Glibc.close(fd) }
+    #endif
 }
 
 /// A listening socket on 127.0.0.1 with a thread per connection. `stop()` closes the listener and every connection.
@@ -132,11 +139,23 @@ final class FakeListener {
                 var src = sockaddr_in()
                 var sl = socklen_t(MemoryLayout<sockaddr_in>.size)
                 let c = withUnsafeMutablePointer(to: &src) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { accept(s, $0, &sl) } }
+                #if canImport(Darwin)
                 guard c >= 0 else { return }
                 guard let me = self else { _ = shutdown(c, 2); return }
+                #else
+                // the listener's number is given back here, by the only thread that uses it (see FakeConn)
+                guard c >= 0 else { Glibc.close(s); return }
+                guard let me = self else { _ = shutdown(c, 2); Glibc.close(c); Glibc.close(s); return }
+                #endif
                 let conn = FakeConn(fd: c)
                 me.lock.lock()
-                if me.stopped { me.lock.unlock(); conn.close(); return }
+                if me.stopped {
+                    me.lock.unlock(); conn.close()
+                    #if !canImport(Darwin)
+                    Glibc.close(s)
+                    #endif
+                    return
+                }
                 me.conns.append(conn); me.accepted += 1
                 me.lock.unlock()
                 Thread.detachNewThread { handler(conn); conn.close() }
@@ -150,11 +169,9 @@ final class FakeListener {
         stopped = true
         let all = conns; conns = []
         lock.unlock()
-        shutdown(fd, Int32(2))
+        shutdown(fd, Int32(2))              // on Linux this wakes the accepting thread, which then closes it
         #if canImport(Darwin)
         Darwin.close(fd)
-        #else
-        Glibc.close(fd)
         #endif
         all.forEach { $0.close() }
     }

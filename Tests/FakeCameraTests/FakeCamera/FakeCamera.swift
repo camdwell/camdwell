@@ -14,9 +14,11 @@ import CoreMedia
 final class RefusingPort {
     let port: UInt16
     init() {
-        let s = socket(AF_INET, SOCK_STREAM, 0)
+        let s = socket(AF_INET, kSockStream, 0)
         var a = sockaddr_in()
+        #if canImport(Darwin)
         a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        #endif
         a.sin_family = sa_family_t(AF_INET)
         a.sin_addr = in_addr(s_addr: UInt32(0x7f00_0001).bigEndian)
         _ = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
@@ -25,10 +27,21 @@ final class RefusingPort {
         _ = withUnsafeMutablePointer(to: &bound) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(s, $0, &bl) } }
         // Bound but not listening is NOT refused on macOS: the connect then hangs until the caller's timeout (3 s in CamKit), so every
         // "nothing there" probe cost 3 s. Listening once and closing leaves a port that answers a connect with an immediate refusal.
-        listen(s, 1)
+        // On Linux it is the other way about: bound and not listening is refused at once, and a port that was let go is
+        // soon handed to someone else (another test's camera, which then answers the probe). So there the port is kept,
+        // bound and silent, for as long as this object lives.
         port = UInt16(bigEndian: bound.sin_port)
+        #if canImport(Darwin)
+        listen(s, 1)
         close(s)
+        #else
+        held = s
+        #endif
     }
+    #if !canImport(Darwin)
+    private let held: Int32
+    deinit { close(held) }
+    #endif
 }
 
 /// One fake camera: the RTSP server, the ONVIF server when the make has ONVIF, and the addresses to hand CamKit.

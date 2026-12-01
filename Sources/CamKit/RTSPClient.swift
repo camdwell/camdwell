@@ -99,7 +99,7 @@ public final class RTSPClient {
             setReadTimeout(fd, seconds: 15)
             guard let me = self else { shutClose(fd); return }
             me.q.async {
-                if me.closed || me.generation != gen { shutClose(fd); return }
+                if me.closed || me.generation != gen { shutdown(fd, Int32(2)); return }      // the reading thread below then ends, and closes it
                 me.fd = fd
                 me.send("DESCRIBE", me.url, ["Accept: application/sdp"])
             }
@@ -116,6 +116,8 @@ public final class RTSPClient {
                         // Some cameras (Tapo) accept the sign-in and then hang up at the last step when as many are watching as they allow.
                         me.fail(n == 0 && me.step == .play ? "the camera hung up as the picture was about to start; it may already have as many viewers as it allows" : why)
                     }
+                    // Only now is the connection's number given back, and on `q`, after everything above: see `hangUp`.
+                    me.q.async { if me.fd == fd { me.fd = -1 }; close(fd) }
                     return
                 }
                 let got = Array(chunk[0..<n])
@@ -129,6 +131,12 @@ public final class RTSPClient {
         }
     }
 
+    /// Ends a connection without giving its number back. A number that is closed is handed out again at once, to
+    /// whichever camera connects next; the thread still reading this connection would then read that camera's video.
+    /// So the connection is only shut here, which wakes the reading thread, and that thread has it closed when it is
+    /// done with it.
+    private func hangUp(_ fd: Int32) { shutdown(fd, Int32(2)) }
+
     /// The camera hung up on the way to its first answer after a login was asked for, and there is a login to answer it with.
     private func canReconnect() -> Bool {
         !closed && !reconnected && step == .describe && creds != nil && challenge != nil
@@ -139,7 +147,7 @@ public final class RTSPClient {
         retriedAuth = false             // the fresh connection may hand out a new challenge, which is answered once
         retriedStale = false
         buf.removeAll()
-        if fd >= 0 { shutClose(fd); fd = -1 }
+        if fd >= 0 { hangUp(fd); fd = -1 }
         connect()
     }
 
@@ -147,14 +155,14 @@ public final class RTSPClient {
         closed = true
         keepalive?.cancel()
         keepalive = nil
-        if fd >= 0 { shutClose(fd); fd = -1 }
+        if fd >= 0 { hangUp(fd); fd = -1 }
     }
 
     private func fail(_ why: String) {
         guard !closed else { return }
         closed = true
         keepalive?.cancel()
-        if fd >= 0 { shutClose(fd); fd = -1 }
+        if fd >= 0 { hangUp(fd); fd = -1 }
         onClose?(why)
     }
 

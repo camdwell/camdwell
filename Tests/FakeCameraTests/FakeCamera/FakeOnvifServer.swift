@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 
 /// A minimal ONVIF device on 127.0.0.1: the calls CamKit makes (GetSystemDateAndTime, GetDeviceInformation,
 /// GetCapabilities, GetServices, GetProfiles, GetStreamUri, GetPresets, ContinuousMove, Stop, GotoPreset), with the

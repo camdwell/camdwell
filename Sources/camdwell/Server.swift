@@ -131,6 +131,7 @@ final class Feed {
     private var lastRTP: UInt32?
     private var frames = 0
     private var lastFrameAt = 0.0
+    private var lastDataAt = 0.0                       // anything at all from the camera, understood or not (for the watchdog)
     private var lastKeyAt = 0.0
     private var keyGap = 0.0
     private(set) var status = "Connecting…"
@@ -170,13 +171,36 @@ final class Feed {
     /// Nobody is watching or listening, and nobody has asked for a while.
     var idle: Bool { lock.lock(); defer { lock.unlock() }; return viewers.isEmpty && listeners.isEmpty && Date().timeIntervalSince1970 - wantedAt > 45 }
 
-    func start() { q.async { self.connect() } }
-    func stop() { q.async { self.stopped = true; self.gen += 1; self.client?.stop(); self.client = nil }; watcher?.stop() }
+    func start() {
+        q.async { self.connect() }
+        // A camera can keep its connection open and answer keep-alives while sending no pictures at all. Half a
+        // minute of that is treated like a dropped connection: nothing else would ever notice.
+        let w = DispatchSource.makeTimerSource(queue: q)
+        w.schedule(deadline: .now() + 30, repeating: 15)
+        w.setEventHandler { [weak self] in
+            // while a retry is already waiting its turn (above all after a refused login, which must not be
+            // hammered) this keeps out of the way
+            guard let self, !self.stopped, self.client != nil, !self.waiting else { return }
+            self.lock.lock(); let last = self.lastDataAt; self.lock.unlock()
+            let now = Date().timeIntervalSince1970
+            guard now - max(last, self.connectedAt) > 30 else { return }
+            self.say("No picture: the camera stopped sending. Trying again…")
+            self.connect()
+        }
+        w.resume()
+        q.async { if self.stopped { w.cancel() } else { self.watchdog = w } }
+    }
+    func stop() { q.async { self.stopped = true; self.gen += 1; self.client?.stop(); self.client = nil; self.watchdog?.cancel(); self.watchdog = nil }; watcher?.stop() }
+    private var watchdog: DispatchSourceTimer?
+    private var connectedAt = 0.0
+    private var waiting = false                        // the connection closed and the next try is already timed
 
     private func connect() {
         guard !stopped, let url = URL(string: cam.subURL) else { return }
         gen += 1
         let g = gen
+        connectedAt = Date().timeIntervalSince1970
+        waiting = false
         client?.stop()
         let c = RTSPClient(url: url, credentials: cam.user.isEmpty ? nil : Credentials(user: cam.user, password: cam.password), queue: q)
         c.onParams = { [weak self] codec, sets in
@@ -197,6 +221,7 @@ final class Feed {
             guard let self, g == self.gen else { return }
             self.rec?.append(self.cam.id, nals, key: key)
             self.lock.lock()
+            self.lastDataAt = Date().timeIntervalSince1970
             if key, let w = self.watcher, let t = self.track {
                 w.keyframe(codec: self.codec, sets: self.sets, nals: nals, width: t.width, height: t.height)
             }
@@ -249,6 +274,7 @@ final class Feed {
             self.failures += 1
             // a refused login is not hammered (cameras lock the account); anything else is retried, more slowly each time
             let wait = refused ? 60.0 : min(3.0 * Double(self.failures), 30)
+            self.waiting = true
             self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
         }
         client = c
@@ -320,7 +346,7 @@ final class Server {
         if s.record ?? true {
             let folder = s.recFolder.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? defaultRecFolder
             let r = Recording(folder: folder, usedBefore: s.recFolder != nil && s.recFolderUsed == folder.path, days: { [store] in store.current().recDays ?? 3 })
-            r.onState = { [weak r] ok, note in log(ok ? "Recording to \(r?.place.path ?? folder.path)" + (note.isEmpty ? "" : " · " + note) : "Recording paused: " + note) }
+            r.onState = { ok, note in log(ok ? "Recording" + (note.isEmpty ? " is on" : ": " + note) : "Recording paused: " + note) }
             if r.markerFound { store.updateSettings { $0.recFolderUsed = folder.path } }
             rec = r
             log(r.available ? "Recording to \(folder.path), keeping \(Int(s.recDays ?? 3)) days" : "Recording paused: " + r.notice)
@@ -401,6 +427,18 @@ final class Server {
         store.updateSettings { $0.sessions.append(t); if $0.sessions.count > 40 { $0.sessions.removeFirst($0.sessions.count - 40) } }
         let secure = (r.headers["x-forwarded-proto"] ?? "").lowercased() == "https"
         return ["Set-Cookie: hs=\(t); Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict\(secure ? "; Secure" : "")"]
+    }
+
+    /// The moment a request asks for (`t=`), when it is a real one: "nan", "inf" and dates far from now are not.
+    private func moment(_ r: Request) -> Double? {
+        guard let t = Double(r.query["t"] ?? ""), t.isFinite, t > 0, t < Date().timeIntervalSince1970 + 86_400 else { return nil }
+        return t
+    }
+
+    /// How fast to play (`rate=`): a quarter to sixteen times, and plain speed for anything that is not a number.
+    private func speed(_ r: Request) -> Double {
+        guard let v = Double(r.query["rate"] ?? "1"), v.isFinite else { return 1 }
+        return min(max(v, 0.25), 16)
     }
 
     private func body(_ r: Request) -> [String: Any] { (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any] ?? [:] }
@@ -701,7 +739,7 @@ final class Server {
             else { out.append(G711.pcm(d, alaw: f.kind == .pcma)) }
             return tcpWrite(r.fd, out)
         }
-        if let t = Double(r.query["t"] ?? "") {
+        if let t = moment(r) {
             // a moment this server did not record itself: the sound kept with the archived picture
             if rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let a = archive, let folder = a.folder(ip: cam.ip),
                let snd = ArchiveSound(a, folder: folder, at: t) {
@@ -756,7 +794,10 @@ final class Server {
         let p = rec.place
         return ["on": true, "days": s.recDays ?? 3, "path": p.path, "volume": p.volume, "network": p.network, "available": rec.available, "notice": rec.notice,
                 "freeBytes": p.freeBytes, "totalBytes": p.totalBytes, "usedBytes": rec.bytesOnDisk, "perDay": rec.bytesPerDay() ?? -1,
-                "reserve": Recording.reserve(total: p.totalBytes), "start": rec.start(), "now": Date().timeIntervalSince1970, "default": s.recFolder == nil]
+                "reserve": Recording.reserve(total: p.totalBytes), "start": rec.start(), "now": Date().timeIntervalSince1970, "default": s.recFolder == nil,
+                // how each camera's recording is going: frames let go because the disk was slow, writes the disk refused
+                "health": rec.health().map { ["camera": $0.camera, "dropped": $0.dropped, "errors": $0.errors, "lastError": $0.lastError,
+                                              "lastErrorAt": $0.lastErrorAt, "lastWrite": $0.lastWrite] as [String: Any] }]
     }
 
     /// Plays one camera's recording to a browser from the moment asked for, at the speed asked for, until the browser
@@ -764,13 +805,13 @@ final class Server {
     private func playBack(_ r: Request, _ id: String) {
         // only a camera that is really here: the name goes into a folder path, and must not be able to point elsewhere
         guard let cam = store.all().first(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
-        if cam.liveOnly == true, cam.nvrHost != nil, let t = Double(r.query["t"] ?? "") { recorderPlay(r, cam, t); return }
-        let rate = min(max(Double(r.query["rate"] ?? "1") ?? 1, 0.25), 16)
+        if cam.liveOnly == true, cam.nvrHost != nil, let t = moment(r) { recorderPlay(r, cam, t); return }
+        let rate = speed(r)
         // a moment this server did not record itself may be in the recordings another recorder keeps
-        if let t = Double(r.query["t"] ?? ""), rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let cur = archived(cam, t) {
+        if let t = moment(r), rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let cur = archived(cam, t) {
             archivePlay(r, cur, rate); return
         }
-        guard let rec, let t = Double(r.query["t"] ?? "") else { fail(r, "404 Not Found", "There is no recording."); return }
+        guard let rec, let t = moment(r) else { fail(r, "404 Not Found", "There is no recording."); return }
         guard let k = rec.keyframe(id, atOrBefore: t), t - k.t <= 15, let p = rec.paramSet(id, k.pv), let track = FMP4.track(p.0, p.1) else {
             fail(r, "404 Not Found", "Nothing was recorded then."); return
         }
@@ -884,7 +925,7 @@ final class Server {
         let known = Set(store.all().map { $0.id })
         let ids = (r.query["ids"] ?? "").split(separator: ",").map(String.init).filter { known.contains($0) }.prefix(64)
         guard !ids.isEmpty else { fail(r, "404 Not Found", "No cameras were asked for."); return }
-        let t = Double(r.query["t"] ?? ""), rate = min(max(Double(r.query["rate"] ?? "1") ?? 1, 0.25), 16)
+        let t = moment(r), rate = speed(r)
         guard tcpWrite(r.fd, Data("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n".utf8)) else { return }
         let wl = NSLock()
         var dead = false
@@ -1098,7 +1139,8 @@ final class Server {
                 let lines = String(decoding: buf[..<he.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
                 var headers = [String: String]()
                 for line in lines.dropFirst() { if let i = line.firstIndex(of: ":") { headers[line[..<i].lowercased()] = line[line.index(after: i)...].trimmingCharacters(in: .whitespaces) } }
-                let need = min(Int(headers["content-length"] ?? "0") ?? 0, 1_000_000)
+                // a length below nothing must not get through: it would stop the whole program when the body is cut to it
+                let need = max(0, min(Int(headers["content-length"] ?? "0") ?? 0, 1_000_000))
                 var body = Data(buf[he.upperBound...])
                 while body.count < need { guard let d = tcpRead(c.fd) else { return }; body.append(d) }
                 let parts = (lines.first ?? "").split(separator: " ")

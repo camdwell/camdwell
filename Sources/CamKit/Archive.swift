@@ -338,7 +338,7 @@ public final class RecordedArchive {
         let base = root + "/" + folder
         var out = [Piece]()
         for day in (try? FileManager.default.contentsOfDirectory(atPath: base)) ?? [] where day.first?.isNumber == true {
-            for file in (try? FileManager.default.contentsOfDirectory(atPath: base + "/" + day)) ?? [] where file.hasSuffix(".mp4") {
+            for file in (try? FileManager.default.contentsOfDirectory(atPath: base + "/" + day)) ?? [] where file.hasSuffix(".mp4") && !file.hasPrefix(".") {      // not the side-files a Mac leaves on a share
                 // "Garden-20261130-130318-1796036598352-7.mp4": the long number is the start, in thousandths of a second
                 let parts = file.dropLast(4).split(separator: "-")
                 guard parts.count >= 4, let ms = Double(parts[parts.count - 2]), ms > 1_000_000_000_000 else { continue }

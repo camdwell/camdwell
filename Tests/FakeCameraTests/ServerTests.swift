@@ -1,0 +1,242 @@
+import Foundation
+import Testing
+@testable import CamKit
+
+/// The server as a whole: the real program is started on a spare port with a folder of its own, a fake camera is
+/// added through its web interface, and everything is checked from outside, the way a browser or the phone app
+/// meets it. Nothing here reaches into the program.
+@Suite("The server, from outside", .serialized)
+struct ServerTests {
+
+    /// One running copy of the server.
+    final class Running {
+        let port: UInt16
+        let data: URL
+        private var process: Process?
+        var cookie = ""
+
+        /// The optimised build: an unoptimised one takes over a minute to hash a password, which no test can wait for.
+        /// `./run-fake-camera-tests.sh` builds it first.
+        static var binary: String {
+            URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent(".build/release/camdwell").path
+        }
+
+        init?() {
+            guard FileManager.default.isExecutableFile(atPath: Self.binary) else { return nil }
+            data = FileManager.default.temporaryDirectory.appendingPathComponent("camdwell-servertest-\(UUID().uuidString)", isDirectory: true)
+            port = deadLoopbackPort()
+            start()
+        }
+
+        func start() {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: Self.binary)
+            p.arguments = ["--port", "\(port)", "--data", data.path]
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            try? p.run()
+            process = p
+            for _ in 0..<100 { if get("/api/state").status == 200 { return }; usleep(100_000) }
+        }
+
+        /// Stops it the hard way, as a power cut or a crash would.
+        func kill() {
+            guard let p = process else { return }
+            Foundation.kill(p.processIdentifier, SIGKILL)
+            p.waitUntilExit()
+            process = nil
+        }
+
+        func clean() { kill(); try? FileManager.default.removeItem(at: data) }
+
+        struct Answer { let status: Int; let head: String; let body: Data
+            var json: [String: Any] { (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:] } }
+
+        /// One request over a plain socket. `limit` stops reading a stream that would never end.
+        func ask(_ method: String, _ path: String, json: [String: Any]? = nil, raw: Data? = nil, limit: Int = 4_000_000, seconds: Double = 10) -> Answer {
+            let fd = socket(AF_INET, kSockStream, 0)
+            guard fd >= 0 else { return Answer(status: 0, head: "", body: Data()) }
+            defer { close(fd) }
+            var a = sockaddr_in()
+            a.sin_family = sa_family_t(AF_INET); a.sin_port = port.bigEndian; a.sin_addr.s_addr = inet_addr("127.0.0.1")
+            let ok = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+            guard ok == 0 else { return Answer(status: 0, head: "", body: Data()) }
+            var tv = timeval(tv_sec: Int(seconds), tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+            var out: Data
+            if let raw { out = raw } else {
+                let body = json.map { (try? JSONSerialization.data(withJSONObject: $0)) ?? Data() } ?? Data()
+                var h = "\(method) \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(body.count)\r\n"
+                if !cookie.isEmpty { h += "Cookie: hs=\(cookie)\r\n" }
+                out = Data((h + "\r\n").utf8) + body
+            }
+            _ = out.withUnsafeBytes { send(fd, $0.baseAddress, out.count, 0) }
+            var got = Data()
+            var buf = [UInt8](repeating: 0, count: 65536)
+            while got.count < limit { let n = recv(fd, &buf, buf.count, 0); if n <= 0 { break }; got.append(contentsOf: buf[0..<n]) }
+            guard let cut = got.range(of: Data("\r\n\r\n".utf8)) else { return Answer(status: 0, head: "", body: got) }
+            let head = String(decoding: got[..<cut.lowerBound], as: UTF8.self)
+            let status = Int(head.split(separator: " ").dropFirst().first ?? "") ?? 0
+            if let c = firstGroup("Set-Cookie: hs=([0-9a-f]+)", head) { cookie = c }
+            return Answer(status: status, head: head, body: got[cut.upperBound...])
+        }
+        func get(_ path: String) -> Answer { ask("GET", path) }
+        func post(_ path: String, _ json: [String: Any]) -> Answer { ask("POST", path, json: json) }
+
+        /// Asks until `done` says yes, for at most `seconds`.
+        func wait(_ seconds: Double = 20, _ path: String, until done: ([String: Any]) -> Bool) -> Bool {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end { if done(get(path).json) { return true }; usleep(200_000) }
+            return false
+        }
+    }
+
+    static func boxes(_ d: Data) -> [String] {
+        var out = [String](), i = d.startIndex
+        while i + 8 <= d.endIndex {
+            let n = Int(d[i]) << 24 | Int(d[i + 1]) << 16 | Int(d[i + 2]) << 8 | Int(d[i + 3])
+            out.append(String(decoding: d[(i + 4)..<(i + 8)], as: UTF8.self))
+            guard n >= 8, i + n <= d.endIndex else { break }
+            i += n
+        }
+        return out
+    }
+
+    @Test("the first visitor chooses the password; after that every door needs it", .timeLimit(.minutes(1)))
+    func doors() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let first = s.get("/api/state")
+        #expect(first.json["needsSetup"] as? Bool == true)
+        #expect(first.head.contains("X-Content-Type-Options: nosniff") && first.head.contains("X-Frame-Options: DENY"))
+        for path in ["/api/recording", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/event/x.jpg", "/api/ptz?id=x"] {
+            #expect(s.get(path).status == 401, "\(path) answered without a password")
+        }
+        for path in ["/api/remove", "/api/recording", "/api/recording/delete", "/api/add-address", "/api/password", "/api/import-list", "/api/scan"] {
+            #expect(s.post(path, ["id": "x"]).status == 401, "\(path) answered without a password")
+        }
+        #expect(s.post("/api/setup", ["password": "short"]).status == 400)
+        let pw = "test-" + randomToken(8)
+        #expect(s.post("/api/setup", ["password": pw]).status == 200)
+        #expect(!s.cookie.isEmpty)
+        #expect(s.post("/api/setup", ["password": "another-" + randomToken(8)]).status == 409)
+        #expect(s.get("/api/state").json["signedIn"] as? Bool == true)
+        #expect(s.get("/api/recording").status == 200)
+
+        // without the cookie, and with a made-up one, nothing opens
+        let mine = s.cookie
+        s.cookie = ""
+        #expect(s.get("/api/recording").status == 401)
+        s.cookie = randomToken(32)
+        #expect(s.get("/api/recording").status == 401)
+        #expect(s.get("/api/state").json["signedIn"] as? Bool == false)
+
+        // signing out ends that session for good
+        s.cookie = mine
+        #expect(s.post("/api/signout", [:]).status == 200)
+        s.cookie = mine
+        #expect(s.get("/api/recording").status == 401)
+
+        // five wrong passwords shut the door for a while, even to the right one
+        s.cookie = ""
+        for _ in 0..<5 { #expect(s.post("/api/signin", ["password": "wrong-" + randomToken(4)]).status == 401) }
+        #expect(s.post("/api/signin", ["password": pw]).status == 429)
+    }
+
+    @Test("rubbish sent at the server is turned away and does not stop it", .timeLimit(.minutes(1)))
+    func rubbish() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        var noise = Data(count: 20_000)
+        for i in noise.indices { noise[i] = UInt8.random(in: 0...255) }
+        let attempts: [Data] = [
+            noise,
+            Data("GET / HTTP/1.1\r\n".utf8) + Data(repeating: 0x41, count: 300_000),
+            Data("POST /api/setup HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\n{".utf8),
+            Data("POST /api/setup HTTP/1.1\r\nContent-Length: -5\r\n\r\n".utf8),
+            Data("GET /../../etc/passwd HTTP/1.1\r\n\r\n".utf8),
+            Data("GET /event/..%2f..%2fsettings.json.jpg HTTP/1.1\r\n\r\n".utf8),
+            Data("\r\n\r\n".utf8),
+        ]
+        for a in attempts { _ = s.ask("", "", raw: a, seconds: 3) }
+        let leak = s.ask("", "", raw: Data("GET /../../etc/passwd HTTP/1.1\r\n\r\n".utf8), seconds: 3)
+        #expect(!String(decoding: leak.body, as: UTF8.self).contains("root:"))
+        #expect(s.get("/api/state").status == 200)
+        #expect(s.get("/nowhere").status != 200)
+    }
+
+    @Test("a camera added through the web interface is recorded, plays back, and survives the server being killed", .timeLimit(.minutes(3)))
+    func recordsAndRecovers() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let cam = FakeCamera(genericProfile(codec: .h264, audio: .pcmu))
+        defer { cam.stop() }
+        #expect(s.post("/api/setup", ["password": "test-" + randomToken(8)]).status == 200)
+        let c = cam.creds()
+        let added = s.post("/api/add-address", ["url": cam.url("main"), "user": c.user, "password": c.password, "name": "Fake"])
+        #expect(added.status == 200, "\(String(decoding: added.body, as: UTF8.self))")
+        var id = ""
+        #expect(s.wait(30, "/api/state") { st in
+            guard let one = (st["cameras"] as? [[String: Any]])?.first else { return false }
+            id = one["id"] as? String ?? ""
+            return one["live"] as? Bool == true
+        }, "the camera never came live")
+
+        // it is being written to disk, with nothing lost and nothing refused
+        #expect(s.wait(30, "/api/recording") { ($0["usedBytes"] as? Int ?? 0) > 20_000 }, "nothing reached the disk")
+        let rec = s.get("/api/recording").json
+        #expect(rec["available"] as? Bool == true)
+        #expect(rec["notice"] as? String == "")
+        let health = try #require((rec["health"] as? [[String: Any]])?.first { $0["camera"] as? String == id })
+        #expect(health["errors"] as? Int == 0 && health["dropped"] as? Int == 0)
+        #expect((health["lastWrite"] as? Double ?? 0) > Date().timeIntervalSince1970 - 10)
+
+        // live and look-back both hand a browser a playable stream
+        #expect(Self.boxes(s.ask("GET", "/live/\(id).mp4", limit: 30_000).body).prefix(2) == ["ftyp", "moov"])
+        usleep(3_000_000)
+        let moment = Date().timeIntervalSince1970 - 2
+        let play = s.ask("GET", "/play/\(id).mp4?t=\(moment)", limit: 30_000)
+        #expect(play.status == 200)
+        let b = Self.boxes(play.body)
+        #expect(b.prefix(2) == ["ftyp", "moov"] && b.contains("moof") && b.contains("mdat"), "look-back sent \(b.prefix(6))")
+        #expect(s.ask("GET", "/audio/\(id).snd?t=\(moment)", limit: 2_000, seconds: 5).status == 200)
+
+        // the plug is pulled; started again, what was recorded before still plays and recording carries on
+        s.kill()
+        s.start()
+        let again = s.ask("GET", "/play/\(id).mp4?t=\(moment)", limit: 30_000)
+        #expect(again.status == 200)
+        #expect(Self.boxes(again.body).contains("moof"), "what was recorded before the kill no longer plays")
+        let before = s.get("/api/recording").json["usedBytes"] as? Int ?? 0
+        #expect(s.wait(40, "/api/recording") { ($0["usedBytes"] as? Int ?? 0) > before + 20_000 }, "recording did not carry on after the restart")
+        let after = s.get("/api/recording").json
+        #expect(((after["health"] as? [[String: Any]])?.first { $0["camera"] as? String == id }?["errors"] as? Int) == 0)
+
+        // moments and speeds that are not numbers are turned away without harm
+        for q in ["t=nan", "t=inf", "t=-1", "t=1e13", "t=1e300", "t=\(moment)&rate=nan", "t=\(moment)&rate=inf"] {
+            _ = s.ask("GET", "/play/\(id).mp4?\(q)", limit: 4_000, seconds: 3)
+            _ = s.ask("GET", "/audio/\(id).snd?\(q)", limit: 2_000, seconds: 3)
+            _ = s.ask("GET", "/mux?ids=\(id)&\(q)", limit: 4_000, seconds: 3)
+        }
+        #expect(s.get("/api/state").status == 200, "a nonsense moment or speed stopped the server")
+
+        // deleting the recording really empties the disk: what was there before is gone, and it then fills again
+        let folder = s.data.appendingPathComponent("recordings/\(id)")
+        func sizes() -> Int { ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? [])
+            .filter { $0.pathExtension == "bin" }.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) } }
+        let had = sizes()
+        #expect(had > 40_000)
+        #expect(s.post("/api/recording/delete", [:]).status == 200)
+        #expect(sizes() < had / 2, "the recording was not deleted")
+        #expect(s.wait(40, "/api/recording") { _ in sizes() > 20_000 }, "recording did not start again after the delete")
+
+        // removing the camera stops it being recorded
+        #expect(s.post("/api/remove", ["id": id]).status == 200)
+        #expect((s.get("/api/state").json["cameras"] as? [[String: Any]])?.isEmpty == true)
+        usleep(1_500_000)
+        let stopped = sizes()
+        usleep(2_500_000)
+        #expect(sizes() == stopped, "a removed camera was still being written to disk")
+    }
+}
