@@ -26,7 +26,7 @@ struct VaultTests {
         func clean() { release(); try? FileManager.default.removeItem(at: dir) }
 
         func vault(usedBefore: Bool = false) -> Vault {
-            let v = Vault(folder: dir, usedBefore: usedBefore, clock: { [self] in time }, housekeeping: false)
+            let v = Vault(folder: dir, usedBefore: usedBefore, clock: { [self] in time }, housekeeping: false, wait: true)
             v.fault = { [self] _, op in
                 gate.lock(); while held { gate.wait() }; gate.unlock()
                 lock.lock(); let bad = failing.contains(op); lock.unlock()
@@ -235,6 +235,18 @@ struct VaultTests {
         #expect(pieces == 3)                                               // 1500, 1500 and the rest
         guard let p = MP4WriterTests.probe(f.url) else { return }
         #expect(p.packets.first == 3201)
+    }
+
+    @Test("the folder is looked at in the background: making the vault never waits on the disk")
+    func opensInBackground() {
+        let rig = Rig(); defer { rig.clean() }
+        let v = Vault(folder: rig.dir, usedBefore: false, clock: { rig.time }, housekeeping: false)
+        v.drain()                                                           // the look has had its turn
+        #expect(v.available && v.notice == "")
+        #expect(v.space.total > 0)
+        let gone = Vault(folder: rig.dir.appendingPathComponent("not-mounted"), usedBefore: true, clock: { rig.time }, housekeeping: false)
+        gone.drain()
+        #expect(!gone.available && gone.notice.contains("not connected"))
     }
 
     @Test("a second start finds what is there, and carries on in new files")

@@ -32,7 +32,16 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 UMask=0077
 ReadWritePaths=/var/lib/camdwell
-# Recording to another disk? Add its folder here with:  systemctl edit camdwell   then   [Service]  ReadWritePaths=/mnt/your-disk
+# Recording to another disk or a network share? Allow its folder:
+#   systemctl edit camdwell     then add
+#     [Unit]
+#     After=remote-fs.target
+#     [Service]
+#     ReadWritePaths=-/mnt/recordings
+# The "-" lets the service start without the folder: live pictures carry on, and Camdwell says the recording disk
+# is not connected. A disk that stays mounted but drops out and comes back is picked up again by itself; one that
+# was only mounted after Camdwell started needs  systemctl restart camdwell  (the service sees folders as they were
+# when it started). Do not use RequiresMountsFor= here: it would stop the whole service whenever the share goes.
 
 [Install]
 WantedBy=multi-user.target

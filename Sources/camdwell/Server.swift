@@ -323,6 +323,28 @@ final class Server {
     private let fullLock = NSLock()
     private var finishing = false                           // guarded by `fullLock`
 
+    /// Why a folder cannot be used, in words that say what to do. Under systemd (as installed) the service may only
+    /// write to folders it has been allowed: that is the usual reason, and it is said with the exact fix.
+    static func cannotWrite(_ f: String, mustExist: Bool) -> String {
+        var isDir: ObjCBool = false
+        let there = FileManager.default.fileExists(atPath: f, isDirectory: &isDir)
+        if there, !isDir.boolValue { return "\(f) is a file, not a folder." }
+        let systemd = ProcessInfo.processInfo.environment["INVOCATION_ID"] != nil
+        // systemd takes a path with spaces in it only in quotes
+        let unitPath = f.contains(" ") ? "\"-\(f)\"" : "-\(f)"
+        let allow = "On this machine run  systemctl edit camdwell  and add the two lines  [Service]  and  ReadWritePaths=\(unitPath)  then  systemctl restart camdwell."
+        if !there {
+            if mustExist { return "There is no folder at \(f). Connect the disk or share first (Camdwell does not make the place a share is meant to be mounted at)." }
+            return systemd ? "Camdwell cannot make a folder at \(f). Check that the disk is connected. The Camdwell service may also not be allowed to write there: \(allow)"
+                           : "Camdwell cannot make a folder at \(f). Check that the disk is connected and that the account Camdwell runs as may write there."
+        }
+        let user = ProcessInfo.processInfo.environment["USER"] ?? "camdwell"
+        if systemd {
+            return "Camdwell may not write to \(f). The service is only allowed folders it has been given: \(allow) If it is already allowed, the folder itself must let the account \(user) write (check its owner and, for a network share, how the share maps users)."
+        }
+        return "Camdwell cannot write to \(f). Check that the account \(user) may write there."
+    }
+
     /// Before the program stops: what each camera has in hand is written and its file closed.
     func finish() {
         fullLock.lock(); defer { fullLock.unlock() }            // not in the middle of a change of folder or cameras
@@ -435,10 +457,14 @@ final class Server {
             now = nil
             if let path = s.fullFolder {
                 let used = (s.fullFoldersUsed ?? []) + (s.fullFolderUsed.map { [$0] } ?? [])
-                let v = Vault(folder: URL(fileURLWithPath: path, isDirectory: true), usedBefore: used.contains(path))
-                v.onState = { ok, note in log(ok ? "Full-quality recording" + (note.isEmpty ? " is on" : ": " + note) : "Full-quality recording paused: " + note) }
-                if v.markerFound, !used.contains(path) { store.updateSettings { $0.fullFoldersUsed = ($0.fullFoldersUsed ?? []) + [path] } }
-                log(v.available ? "Full-quality recording to \(path)" : "Full-quality recording paused: " + v.notice)
+                // Once the folder has been found (and so marked), it is remembered as used: from then on an empty folder
+                // at that path, which is what an unmounted share leaves, is never taken for it.
+                let store = self.store
+                let v = Vault(folder: URL(fileURLWithPath: path, isDirectory: true), usedBefore: used.contains(path), onState: { ok, note in
+                    log(ok ? "Full-quality recording" + (note.isEmpty ? " is on" : ": " + note) : "Full-quality recording paused: " + note)
+                    if ok, !(store.current().fullFoldersUsed ?? []).contains(path) { store.updateSettings { $0.fullFoldersUsed = ($0.fullFoldersUsed ?? []) + [path] } }
+                })
+                log("Full-quality recording to \(path)")         // whether the folder is there is said once it has been looked at
                 now = v
             }
         }
@@ -468,7 +494,9 @@ final class Server {
         let health = Dictionary(uniqueKeysWithValues: (v?.health() ?? []).map { ($0.camera, $0) })
         var list = [[String: Any]]()
         for c in cams where rules[c.id] != nil {
-            var one: [String: Any] = ["id": c.id, "name": c.name, "status": feeds[c.id]?.status ?? (URL(string: c.mainURL)?.host == nil ? "This camera has no full-quality address." : "Not connected")]
+            var status = feeds[c.id]?.status ?? (URL(string: c.mainURL)?.host == nil ? "This camera has no full-quality address." : "Not connected")
+            if status == "Recording", v?.available != true { status = "Paused: the recording disk is not there" }      // pictures arrive, but are not kept
+            var one: [String: Any] = ["id": c.id, "name": c.name, "status": status]
             if let d = rules[c.id]?.days { one["days"] = d }
             if let g = rules[c.id]?.gb { one["gb"] = g }
             if let h = health[c.id] {
@@ -479,7 +507,11 @@ final class Server {
         }
         var out: [String: Any] = ["on": s.fullFolder != nil, "days": s.fullDays ?? 5, "cameras": list, "now": Date().timeIntervalSince1970]
         if let p = s.fullFolder { out["path"] = p }
-        if let v { out["available"] = v.available; out["notice"] = v.notice; out["usedBytes"] = v.bytesOnDisk }
+        if let v {
+            out["available"] = v.available; out["notice"] = v.notice; out["usedBytes"] = v.bytesOnDisk
+            let sp = v.space
+            out["freeBytes"] = sp.free; out["totalBytes"] = sp.total; out["reserve"] = Recording.reserve(total: sp.total)
+        }
         return out
     }
 
@@ -703,7 +735,7 @@ final class Server {
                 else {
                     let u = URL(fileURLWithPath: f, isDirectory: true)
                     if (try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)) == nil || !FileManager.default.isWritableFile(atPath: u.path) {
-                        problem = "Camdwell cannot write to \(f). Check that the folder exists and that the service may write there."
+                        problem = Server.cannotWrite(f, mustExist: false)
                     } else { store.updateSettings { $0.recFolder = u.path; $0.recFolderUsed = u.path }; rec?.use(folder: u) }
                 }
             }
@@ -731,7 +763,7 @@ final class Server {
                     let cur = store.current()
                     if (cur.fullFoldersUsed ?? []).contains(u.path) || cur.fullFolderUsed == u.path { store.updateSettings { $0.fullFolder = u.path } }
                     else if !there || !FileManager.default.isWritableFile(atPath: u.path) {
-                        problem = "Camdwell cannot write to \(f). Check that the folder exists (a share must be connected first) and that the service may write there."
+                        problem = Server.cannotWrite(f, mustExist: true)
                     } else { store.updateSettings { $0.fullFolder = u.path } }
                 }
             }

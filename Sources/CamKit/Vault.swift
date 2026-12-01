@@ -138,14 +138,22 @@ public final class Vault {
     }
     /// True once the folder holds its marker: the caller remembers that, and says so next time (`usedBefore`).
     public var markerFound: Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(Vault.markerName).path) }
+    /// Free and total space where the recording goes, as last measured (every half minute): asking never waits on the disk.
+    public var space: (free: Int64, total: Int64) { sl.lock(); defer { sl.unlock() }; return measured }
+    private var measured: (free: Int64, total: Int64) = (0, 0)
 
     /// `usedBefore`: this folder has held the recording before, so its marker must be there, or the disk is not.
-    /// `clock` and `housekeeping` are for tests.
-    public init(folder: URL, usedBefore: Bool, clock: @escaping () -> Double = { Date().timeIntervalSince1970 }, housekeeping: Bool = true) {
+    /// The folder is looked at in the background: a share that is slow to answer, or not mounted yet, never holds up
+    /// whoever makes the vault (the server, as it starts). Until it has been found, nothing is recorded (`available`
+    /// is false); it is looked for again every half minute. `clock`, `housekeeping` and `wait` are for tests.
+    /// `onState` is set before the folder is first looked at, so its first answer is never missed.
+    public init(folder: URL, usedBefore: Bool, clock: @escaping () -> Double = { Date().timeIntervalSince1970 }, housekeeping: Bool = true, wait: Bool = false,
+                onState: ((Bool, String) -> Void)? = nil) {
         root = folder
         expectMarker = usedBefore
         self.clock = clock
-        work.sync { self.look() }
+        listener = onState
+        if wait { work.sync { self.look() } } else { work.async { [weak self] in self?.look() } }
         guard housekeeping else { return }
         let t = DispatchSource.makeTimerSource(queue: work)
         t.schedule(deadline: .now() + 20, repeating: 30)
@@ -178,8 +186,13 @@ public final class Vault {
     private func look() {
         let ok = reachable()
         sl.lock(); let was = isAvailable; sl.unlock()
-        if ok, !was { scan() }
+        if ok, !was {
+            scan()
+            let sp = Vault.space(folder)
+            sl.lock(); measured = sp; sl.unlock()
+        }
         if !ok, was {
+            sl.lock(); measured = (0, 0); sl.unlock()            // nothing is known about a disk that is not there
             tl.lock(); let all = Array(tracks.values); tl.unlock()
             for t in all { t.q.async { self.shut(t) } }
         }
@@ -648,6 +661,7 @@ public final class Vault {
         }
         // the disk itself running low: the oldest file of all goes first, whichever camera it is
         var (free, size) = Vault.space(r)
+        sl.lock(); measured = (free, size); sl.unlock()
         let floor = Recording.reserve(total: size)
         var early = 0
         let everyone = Array(live.values) + Array(gone.values)

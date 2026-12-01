@@ -254,6 +254,8 @@ struct ServerTests {
             return !id.isEmpty
         })
         #expect(s.get("/api/full").json["on"] as? Bool == false)                // off until a folder is chosen
+        let page = String(decoding: s.get("/").body, as: UTF8.self)
+        #expect(page.contains("Full-quality recording") && page.contains("/api/full"))
 
         // a folder that is not there is not made: a share has to be connected first
         let folder = s.data.appendingPathComponent("share")
@@ -280,6 +282,10 @@ struct ServerTests {
         }, "no full-quality file appeared")
         let full = s.get("/api/full").json
         #expect(full["available"] as? Bool == true && full["notice"] as? String == "")
+        #expect((full["totalBytes"] as? Int ?? 0) > 0)
+        // once found, the folder is remembered as used: an empty folder at that path later is not taken for it
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: s.data.appendingPathComponent("settings.json"))) as? [String: Any]
+        #expect((saved?["fullFoldersUsed"] as? [String])?.contains(folder.path) == true)
         let one = try #require((full["cameras"] as? [[String: Any]])?.first)
         #expect(one["errors"] as? Int == 0 && one["dropped"] as? Int == 0 && one["gb"] as? Double == 5)
         let u = try #require(file)

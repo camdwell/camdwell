@@ -39,6 +39,8 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 ReadWritePaths=/var/lib/camdwell
+# Recording to a disk or share mounted into this container? systemctl edit camdwell, then add under [Service]
+# ReadWritePaths=-/mnt/recordings  (a share mounted only after Camdwell started needs systemctl restart camdwell)
 
 [Install]
 WantedBy=multi-user.target

@@ -217,22 +217,53 @@ function verdict(r){
   const need=r.perDay*r.days, room=r.freeBytes+r.usedBytes-r.reserve, line='Your cameras record about '+gb(r.perDay)+' a day, so '+r.days+(r.days==1?' day':' days')+' needs about '+gb(need)+'. ';
   if(room>=need)return[line+'This disk has room for that ('+gb(r.freeBytes)+' free).',false];
   const fits=Math.max(room/r.perDay,0);return[line+'This disk only has room for about '+(fits<1?(Math.round(fits*24)==1?'1 hour':Math.round(fits*24)+' hours'):fits.toFixed(1)+' days')+'. Camdwell will keep as much as fits and delete the oldest video first.',true]}
-async function settings(note){
-  dlg.showModal(); let r,d; try{r=await api('/api/recording')}catch(e){r={on:false,days:3,path:''}} try{d=await api('/api/detection')}catch(e){d={available:false}}
+const ago=t=>{if(!t)return'not yet';const s=Math.max(0,Date.now()/1000-t);return s<90?Math.round(s)+' s ago':s<5400?Math.round(s/60)+' min ago':s<172800?Math.round(s/3600)+' h ago':Math.round(s/86400)+' days ago'};
+const camName=id=>{const c=((state&&state.cameras)||[]).find(c=>c.id===id);return c?c.name:'A camera that was removed'};
+// How each camera's saving is going: one line when all is well, a line per camera that is losing video or being refused.
+function healthBlock(list,stale){
+  const bad=list.filter(h=>h.dropped>0||h.errors>0||(stale&&h.lastWrite&&Date.now()/1000-h.lastWrite>stale));
+  if(!list.length)return'';
+  if(!bad.length)return'<p>Every camera is being saved: nothing let go and nothing refused since Camdwell started.</p>';
+  return'<div class="rows">'+bad.map(h=>'<div class="row"><div>'+esc(h.name||camName(h.camera))+'<small>last saved '+ago(h.lastWrite)+'</small></div><div class="st bad">'+
+    (h.dropped?h.dropped.toLocaleString()+' pictures let go (the disk was too slow)':'')+(h.dropped&&h.errors?'<br>':'')+
+    (h.errors?h.errors.toLocaleString()+(h.errors==1?' save':' saves')+' refused'+(h.lastError?': '+esc(h.lastError):'')+(h.lastErrorAt?' ('+ago(h.lastErrorAt)+')':''):'')+
+    (!h.dropped&&!h.errors?'nothing saved for '+ago(h.lastWrite).replace(' ago',''):'')+'</div></div>').join('')+'</div>'}
+// a list of days to choose from, with the value in use added when it is not one of them (it can be set through the API)
+const dayOpts=(list,cur)=>(cur&&!list.includes(+cur)?[...list,+cur].sort((a,b)=>a-b):list).map(d=>'<option value="'+d+'" '+(d==cur?'selected':'')+'>'+d+(d==1?' day':' days')+'</option>').join('');
+function fullSection(f,note,typed){
+  const cams=(state&&state.cameras)||[], chosen=new Map((f.cameras||[]).map(c=>[c.id,c]));
+  let h='<h3>Full-quality recording</h3><p>Keeps each chosen camera\'s best picture, with its sound, as ordinary video files that any player opens: one file every ten minutes, in a folder per camera and day. It takes a second connection to each camera chosen. Choose a folder on a disk or network share that is already connected: Camdwell never makes one in place of a share that is missing.</p>'+
+    '<div class="field"><span>Record to</span><input type="text" id="fullPath" placeholder="/mnt/recordings" value="'+esc(typed!=null?typed:(f.path||''))+'" style="flex:1"><button id="fullUse">Use this folder</button>'+(f.on?'<button id="fullOff">Switch off</button>':'')+'</div>'+
+    (note?'<div class="note" id="fullNote">'+esc(note)+'</div>':'');
+  if(!f.on)return h+'<p>Off.</p>';
+  if(f.notice)h+='<p style="color:var(--warn)">'+esc(f.notice)+'</p>';
+  else if(f.available===false)h+='<p style="color:var(--warn)">Looking for the folder…</p>';
+  h+='<div class="field"><span>Keep for</span><select id="fullDays">'+dayOpts([1,2,3,5,7,14,30,60,90],f.days)+'</select><span style="color:var(--dim)">unless a camera below says otherwise</span></div>';
+  if(f.totalBytes)h+='<div class="field"><span>Disk</span><b>'+gb(f.usedBytes||0)+'</b> recorded, '+gb(f.freeBytes||0)+' free of '+gb(f.totalBytes)+'</div>';
+  h+='<div class="rows">'+(cams.length?cams.map(c=>{const x=chosen.get(c.id);
+    const st=!x?'':x.errors||x.dropped?'<div class="st bad">'+esc(x.status)+(x.dropped?'<br>'+x.dropped.toLocaleString()+' pictures let go':'')+(x.errors?'<br>'+x.errors+' saves refused'+(x.lastError?': '+esc(x.lastError):''):'')+'</div>':
+      '<div class="st '+(x.status==='Recording'?'ok':'bad')+'">'+esc(x.status)+(x.files?'<br>'+x.files+(x.files==1?' file, ':' files, ')+gb(x.bytes||0)+(x.oldest?', from '+new Date(x.oldest*1000).toLocaleString([], {weekday:'short',hour:'2-digit',minute:'2-digit'}):''):'')+'</div>';
+    const keep=x?'<select data-keep="'+esc(c.id)+'" title="How long this camera\'s video is kept"><option value="">Standard</option>'+dayOpts([1,2,3,5,7,14,30,60,90],x.days)+'</select>':'';
+    return'<label class="row"><input type="checkbox" data-full="'+esc(c.id)+'" '+(x?'checked':'')+'><div>'+esc(c.name)+'<small>'+esc([c.maker,c.ip].filter(Boolean).join(' · '))+'</small></div>'+keep+st+'</label>'}).join(''):'<div class="row">No cameras yet.</div>')+'</div>';
+  return h}
+async function settings(note,where){
+  dlg.showModal(); let r,d,f; try{r=await api('/api/recording')}catch(e){r={on:false,days:3,path:''}} try{d=await api('/api/detection')}catch(e){d={available:false}}
+  try{f=await api('/api/full')}catch(e){f={on:false,cameras:[]}}
   const v=r.on?verdict(r):['',false];
   dlg.innerHTML='<h2>Settings</h2><h3>Recording</h3>'+
     '<div class="field"><span>Keep a recording</span><label><input type="checkbox" id="recOn" '+(r.on?'checked':'')+'> '+(r.on?'on':'off')+'</label></div>'+
     '<div class="field"><span>Record to</span><input type="text" id="recPath" value="'+esc(r.path||'')+'" style="flex:1"><button id="recUse">Use this folder</button></div>'+
     '<p>Type the full path of a folder on this machine, for example a disk mounted at /mnt/recordings. '+(r.on?(r.network?'This folder is on a network share. ':r.volume==='This machine'?'This folder is on this machine\'s own disk. ':'This folder is on the disk mounted at '+esc(r.volume||'')+'. '):'')+' A disk that is always connected is more dependable than a network share.</p>'+
     '<div class="field"><span>Keep for</span><select id="recDays">'+[1,2,3,7,14,30,60,90].map(d=>'<option value="'+d+'" '+(d==r.days?'selected':'')+'>'+d+(d==1?' day':' days')+'</option>').join('')+'</select></div>'+
-    (r.on?'<p style="color:'+(v[1]?'var(--warn)':'var(--dim)')+'">'+esc(v[0])+'</p><div class="field"><span>Recorded so far</span><b>'+gb(r.usedBytes||0)+'</b><button id="recDel" '+(r.usedBytes?'':'disabled')+'>Delete the recording…</button></div>':'')+
+    (r.on?'<p style="color:'+(v[1]?'var(--warn)':'var(--dim)')+'">'+esc(v[0])+'</p><div class="field"><span>Recorded so far</span><b>'+gb(r.usedBytes||0)+'</b><button id="recDel" '+(r.usedBytes?'':'disabled')+'>Delete the recording…</button></div>'+healthBlock(r.health||[],0):'')+
+    fullSection(f,where&&where.full?note:'',where&&where.full?where.typed:null)+
     '<h3>Movement and objects</h3>'+(!d.available?'<p>Camdwell can mark the moments when something moved, so you do not have to search the recording. It needs FFmpeg for that, and FFmpeg is not installed on this machine. Install it with <b>sudo apt install ffmpeg</b>, then restart Camdwell.</p>':
       '<div class="field"><span>Notice movement</span><label><input type="checkbox" id="detOn" '+(d.on?'checked':'')+'> '+(d.on?'on':'off')+'</label><select id="detSens" title="How easily movement is noticed"><option value="low">Only large movement</option><option value="medium">Normal</option><option value="high">Small movement too</option></select></div>'+
       '<p>Each camera is checked about once a second. Movement shows as marks on the timeline and in Events.'+(d.on&&d.looked?' '+d.looked.toLocaleString()+' pictures checked since Camdwell started.':'')+'</p>'+
       '<div class="field"><span>Recognise objects</span><input type="text" id="detAddr" placeholder="http://192.168.1.50:32168" value="'+esc(d.detector||'')+'" style="flex:1"><button id="detSave">Save and test</button></div>'+
       '<p>Optional. To tell people and cars from swaying trees, give the address of an object-detection service on your network that answers the DeepStack request (CodeProject.AI Server is one). Run it on a machine with a graphics card for speed. Camdwell sends it one small picture when movement starts.'+(d.problem?' <span style="color:var(--warn)">'+esc(d.problem)+'</span>':'')+'</p>')+
     '<h3>Password</h3><div class="field"><span>Change it</span><input type="password" id="pwOld" placeholder="Current password"><input type="password" id="pwNew" placeholder="New password (8 or more)"><button id="pwGo">Change</button></div><p>Changing the password signs out every other browser.</p>'+
-    '<div class="note">'+esc(note||'')+'</div><div class="line"><span class="sp"></span><button id="close">Done</button></div>';
+    '<div class="note">'+esc(where&&where.full?'':note||'')+'</div><div class="line"><span class="sp"></span><button id="close">Done</button></div>';
   const post=async(body,msg)=>{try{const x=await api('/api/recording',body);settings(x.restartNeeded?'Restart Camdwell for this to take effect (systemctl restart camdwell).':msg||'')}catch(e){settings(e.message)}};
   const det=async(body,msg)=>{try{const x=await api('/api/detection',body);settings(body.test?(x.test==='ok'?'The detector answered.':x.test):msg||'Saved.')}catch(e){settings(e.message)}};
   if($('#detOn')){$('#detSens').value=d.sensitivity;$('#detOn').onchange=e=>det({on:e.target.checked});$('#detSens').onchange=e=>det({sensitivity:e.target.value});
@@ -240,6 +271,18 @@ async function settings(note){
   $('#recOn').onchange=e=>post({on:e.target.checked}); $('#recDays').onchange=e=>post({days:parseFloat(e.target.value)},'Saved.');
   $('#recUse').onclick=()=>post({folder:$('#recPath').value},'Recording to that folder from now on. What was recorded before stays where it was.');
   if($('#recDel'))$('#recDel').onclick=async()=>{if(confirm('Delete everything Camdwell has recorded? This cannot be undone. Live pictures are not affected.')){await api('/api/recording/delete',{});settings('The recording was deleted.')}};
+  // One change at a time: the controls are held while it is saved, so a second change cannot be built on an old view.
+  // What is said about it appears beside the folder, where it was asked, and a refused folder stays typed in.
+  const full=async(body,msg)=>{dlg.querySelectorAll('#fullPath,#fullUse,#fullOff,#fullDays,[data-full],[data-keep]').forEach(e=>e.disabled=true);
+    try{await api('/api/full',body);settings(msg||'Saved.',{full:true})}catch(e){settings(e.message,{full:true,typed:body.folder!==undefined?body.folder:null})}};
+  const fullCams=()=>{const o={};(f.cameras||[]).forEach(c=>{const k={};if(c.days)k.days=c.days;if(c.gb)k.gb=c.gb;o[c.id]=k});return o};
+  $('#fullUse').onclick=()=>{const p=$('#fullPath').value.trim();if(!p){settings('Type the full path of a folder first.',{full:true,typed:''});return}full({folder:p},'Full-quality recording goes to that folder from now on.')};
+  if($('#fullOff'))$('#fullOff').onclick=()=>full({folder:''},'Full-quality recording is off. What was recorded stays in its folder.');
+  if($('#fullDays'))$('#fullDays').onchange=e=>full({days:parseFloat(e.target.value)});
+  dlg.querySelectorAll('[data-full]').forEach(b=>b.onchange=e=>{const o=fullCams(),id=e.target.dataset.full;if(e.target.checked)o[id]={};else delete o[id];
+    full({cameras:o},e.target.checked?'That camera is recorded in full quality from now on.':'That camera is no longer recorded in full quality. What was recorded stays until it ages out.')});
+  dlg.querySelectorAll('[data-keep]').forEach(b=>{b.onchange=e=>{const o=fullCams(),id=e.target.dataset.keep;o[id]=o[id]||{};
+    if(e.target.value)o[id].days=parseFloat(e.target.value);else delete o[id].days;full({cameras:o})}});
   $('#pwGo').onclick=async()=>{try{await api('/api/password',{old:$('#pwOld').value,new:$('#pwNew').value});settings('The password was changed.')}catch(e){settings(e.message)}};
   $('#close').onclick=()=>{dlg.close();refresh()};
 }
