@@ -424,7 +424,6 @@ public final class Vault {
 
     /// Writing queue only.
     private func picture(_ t: Track, _ nals: [Data], _ key: Bool, _ rtp: UInt32, _ now: Double) {
-        guard !isStopped else { return }                       // what arrives after the stop must not start a new file
         if key {
             t.cut = false
             flush(t, nextRTP: rtp)
@@ -687,6 +686,8 @@ public final class Vault {
     /// Writes what each camera has in hand and closes its file; for when recording is switched off, moved, or the
     /// program is stopping. Waits a few seconds at most.
     public func stop() {
+        // nothing new is taken in from here on (`available` says no); what was already handed over is still written,
+        // ahead of the closing below, which waits its turn in each camera's queue
         sl.lock(); stopped = true; sl.unlock()
         tl.lock(); let all = Array(tracks.values) + Array(orphans.values); tl.unlock()
         let done = DispatchGroup()
