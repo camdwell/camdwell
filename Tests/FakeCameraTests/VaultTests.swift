@@ -1,0 +1,252 @@
+import Foundation
+import Testing
+@testable import CamKit
+
+/// The full-quality recording: real pictures go in as a camera would send them, and what is on disk afterwards is
+/// looked at as files (names, sizes, what an ordinary tool reads from them). The disk is made to fill, hang and
+/// vanish, and the clock is the test's own.
+@Suite("The full-quality recording")
+struct VaultTests {
+    final class Rig: @unchecked Sendable {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("camdwell-vaulttest-\(UUID().uuidString)", isDirectory: true)
+        private let lock = NSLock()
+        private var now: Double
+        private var failing = Set<String>()
+        private var held = false
+        private let gate = NSCondition()
+        var rtp: UInt32 = 4_000_000_000                // close to wrapping round, as a camera's clock may be
+        private var next = 0
+
+        init(start: Double = 1_796_145_000) { now = start }
+        var time: Double { lock.lock(); defer { lock.unlock() }; return now }
+        func advance(_ s: Double) { lock.lock(); now += s; lock.unlock() }
+        func fail(_ ops: String...) { lock.lock(); failing = Set(ops); lock.unlock() }
+        func hold() { gate.lock(); held = true; gate.unlock() }
+        func release() { gate.lock(); held = false; gate.broadcast(); gate.unlock() }
+        func clean() { release(); try? FileManager.default.removeItem(at: dir) }
+
+        func vault(usedBefore: Bool = false) -> Vault {
+            let v = Vault(folder: dir, usedBefore: usedBefore, clock: { [self] in time }, housekeeping: false)
+            v.fault = { [self] _, op in
+                gate.lock(); while held { gate.wait() }; gate.unlock()
+                lock.lock(); let bad = failing.contains(op); lock.unlock()
+                if bad { throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)) }
+            }
+            return v
+        }
+
+        static let clip = FakeClip.load(.h265, .main)
+        static func isKey(_ au: [Data]) -> Bool { au.contains { (16...23).contains(($0[$0.startIndex] >> 1) & 0x3f) } }
+
+        /// Sends `count` pictures of the clip, 25 a second, starting on a complete one. Returns how many were complete ones.
+        @discardableResult
+        func feed(_ v: Vault, _ id: String = "cam", count: Int, sound: Bool = false) -> Int {
+            var keys = 0
+            while !Rig.isKey(Rig.clip.frames[next % Rig.clip.frames.count]) { next += 1 }
+            for _ in 0..<count {
+                let au = Rig.clip.frames[next % Rig.clip.frames.count]; next += 1
+                let key = Rig.isKey(au)
+                if key { keys += 1 }
+                v.append(id, au, key: key, rtp: rtp)
+                if sound { v.appendAudio(id, Data(repeating: 0xd5, count: 320)) }
+                rtp &+= 3600
+                advance(0.04)
+            }
+            return keys
+        }
+
+        func files(_ folder: String) -> [String] {
+            let base = dir.appendingPathComponent(folder)
+            var out = [String]()
+            for day in ((try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []).sorted() {
+                for f in ((try? FileManager.default.contentsOfDirectory(atPath: base.appendingPathComponent(day).path)) ?? []).sorted() { out.append(day + "/" + f) }
+            }
+            return out
+        }
+    }
+
+    static func start(_ v: Vault, _ id: String = "cam", name: String = "Garden", keep: Vault.Keep? = nil, sound: AudioFormat? = nil) {
+        v.cameras([(id: id, name: name, keep: keep)])
+        v.params(id, .h265, Rig.clip.sets)
+        v.sound(id, sound)
+    }
+
+    @Test("what a camera sends becomes a file any player reads: every picture, and the sound beside it")
+    func plays() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        Self.start(v, sound: AudioFormat(kind: .pcma, rate: 8000, channels: 1))
+        let began = rig.time
+        rig.feed(v, count: 500, sound: true)
+        v.close()
+        let names = rig.files("Garden")
+        #expect(names.count == 1)
+        let (day, time) = Vault.stamp(began)
+        #expect(names.first == "\(day)/Garden-\(time).mp4")
+        #expect(Vault.start(ofFileNamed: "Garden-\(time).mp4") == began.rounded(.down))
+        let f = try #require(v.files("cam").first)
+        #expect(f.bytes == Int64((try FileManager.default.attributesOfItem(atPath: f.url.path)[.size] as? NSNumber)?.intValue ?? -1))
+        #expect(v.health().first?.errors == 0 && v.notice == "")
+        guard let p = MP4WriterTests.probe(f.url) else { return }
+        #expect(p.errors == "", "ffprobe complained: \(p.errors)")
+        #expect(p.streams == ["video,hevc,640,360", "audio,pcm_alaw,8000,1"])
+        #expect(p.packets.first == 500)
+        #expect(abs(p.seconds - 20) < 0.3)
+    }
+
+    @Test("names and times: a file's name gives back the moment it starts, for any date")
+    func stamps() {
+        for t in [0.0, 951_782_400, 1_709_164_799, 1_709_164_800, 1_796_145_000, 4_102_444_799, 1_796_145_000.9] {
+            let (day, time) = Vault.stamp(t)
+            #expect(Vault.start(ofFileNamed: "X-\(time).mp4") == t.rounded(.down), "\(t) -> \(time)")
+            #expect(day.count == 10 && time.count == 16)
+        }
+        #expect(Vault.stamp(951_782_400).time == "20000229T000000Z")
+        #expect(Vault.stamp(1_796_145_000).day == "2026-12-01")
+        for bad in ["", "Garden.mp4", "Garden-20261301T000000Z.mp4", "Garden-2026120XT000000Z.mp4", "._Garden-20261201T000000Z.mp4x", "Garden-20261201T000000Z.txt"] {
+            #expect(Vault.start(ofFileNamed: bad) == nil, "\(bad)")
+        }
+        #expect(Vault.safe("Front/Door: 1") == "Front-Door- 1")
+        #expect(Vault.safe("...") == "camera" && Vault.safe("  ") == "camera")
+        #expect(Vault.safe(".hidden") == "hidden")
+    }
+
+    @Test("a new file starts every ten minutes, on a complete picture")
+    func rollover() {
+        let rig = Rig(start: 1_796_145_000 - 8); defer { rig.clean() }
+        let v = rig.vault()
+        Self.start(v)
+        for _ in 0..<4 { rig.feed(v, count: 250); rig.advance(290) }      // ten seconds of video every five minutes
+        v.close()
+        let names = rig.files("Garden")
+        #expect(names.count == 2, "\(names)")
+        let starts = v.files("cam").map { $0.start }
+        #expect(starts.count == 2 && starts[1] - starts[0] >= 600)
+    }
+
+    @Test("a folder that was used before and is not there now is not made again: nothing is recorded, and it says so")
+    func shareMissing() {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault(usedBefore: true)
+        Self.start(v)
+        rig.feed(v, count: 100)
+        v.close()
+        #expect(!v.available && v.notice.contains("not connected"))
+        #expect(!FileManager.default.fileExists(atPath: rig.dir.path))
+    }
+
+    @Test("a share that goes away while recording: nothing is written in its place, and recording takes up again when it is back")
+    func shareGoesAndReturns() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        Self.start(v)
+        rig.feed(v, count: 100); v.drain()
+        let aside = rig.dir.deletingLastPathComponent().appendingPathComponent("aside-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: rig.dir, to: aside)           // the share is unmounted
+        try FileManager.default.createDirectory(at: rig.dir, withIntermediateDirectories: true)     // its empty mount point stays behind
+        rig.feed(v, count: 100); v.drain()
+        v.housekeepNow()
+        #expect(!v.available && v.notice.contains("not connected"))
+        rig.feed(v, count: 100); v.drain()
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: rig.dir.path)) ?? ["?"]).isEmpty)
+        try FileManager.default.removeItem(at: rig.dir)
+        try FileManager.default.moveItem(at: aside, to: rig.dir)           // and is mounted again
+        v.housekeepNow()
+        #expect(v.available && v.notice == "")
+        Self.start(v)
+        rig.feed(v, count: 100)
+        v.close()
+        #expect(rig.files("Garden").count == 2)
+    }
+
+    @Test("a full disk is counted and said; the next complete picture after it starts a new file")
+    func diskFull() {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        Self.start(v)
+        rig.feed(v, count: 100); v.drain()
+        rig.fail("write")
+        rig.feed(v, count: 100); v.drain()
+        #expect((v.health().first?.errors ?? 0) >= 1)
+        #expect(v.health().first?.lastError == "the disk is full")
+        #expect(v.notice.contains("the disk is full"))
+        #expect(rig.files("Garden").count == 1)                          // no trail of empty files while the disk is full
+        rig.fail()
+        rig.advance(12)
+        rig.feed(v, count: 100)
+        v.close()
+        #expect(rig.files("Garden").count == 2)
+    }
+
+    @Test("a disk that hangs costs pictures, never the camera: sending returns at once and the loss is counted")
+    func hungDisk() {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        v.buffer = 400_000
+        Self.start(v)
+        rig.feed(v, count: 60); v.drain()
+        rig.hold()
+        let began = Date()
+        rig.feed(v, count: 3000)
+        #expect(Date().timeIntervalSince(began) < 5)
+        #expect((v.health().first?.dropped ?? 0) > 100)
+        #expect(v.notice.contains("too slow or not answering"))
+        rig.release()
+        v.drain()
+        rig.feed(v, count: 200)
+        v.close()
+        #expect((v.files("cam").last?.bytes ?? 0) > 1000)
+    }
+
+    @Test("each camera keeps what it was asked to: by days, by size; a camera that has gone is cleared out too")
+    func retention() {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        v.cameras([(id: "a", name: "Garden", keep: Vault.Keep(days: 1)), (id: "b", name: "Pool", keep: Vault.Keep(days: 0, bytes: 1)), (id: "c", name: "Gate", keep: nil)])
+        for id in ["a", "b", "c"] { v.params(id, .h265, Rig.clip.sets) }
+        for _ in 0..<4 {                                                   // four files each, half a day apart
+            for id in ["a", "b", "c"] { rig.feed(v, id, count: 50); rig.advance(-2) }
+            v.close(); rig.advance(43_200)
+        }
+        #expect(rig.files("Garden").count == 4 && rig.files("Pool").count == 4 && rig.files("Gate").count == 4)
+        v.cameras([(id: "a", name: "Garden", keep: Vault.Keep(days: 1)), (id: "b", name: "Pool", keep: Vault.Keep(days: 0, bytes: 1))])      // Gate is removed
+        v.keepDefault = Vault.Keep(days: 0.75)
+        v.housekeepNow(); v.drain()
+        #expect(rig.files("Garden").count == 2)                            // those from the last day
+        #expect(rig.files("Pool").count == 0)                              // over its size: all that is closed goes
+        #expect(rig.files("Gate").count == 1)                              // the standard rule, for a camera no longer there
+        rig.advance(86_400)
+        v.housekeepNow(); v.drain()
+        #expect(!FileManager.default.fileExists(atPath: rig.dir.appendingPathComponent("Gate").path))
+    }
+
+    @Test("a second start finds what is there, and carries on in new files")
+    func restart() {
+        let rig = Rig(); defer { rig.clean() }
+        do { let v = rig.vault(); Self.start(v); rig.feed(v, count: 100); v.close() }
+        rig.advance(30)
+        let v = rig.vault(usedBefore: true)
+        Self.start(v)
+        #expect(v.files("cam").count == 1)
+        rig.feed(v, count: 100)
+        v.close()
+        #expect(v.files("cam").count == 2 && rig.files("Garden").count == 2)
+        #expect(v.bytesOnDisk > 10_000)
+    }
+
+    @Test("a camera that is renamed carries on under its new name; two of one name do not share a folder")
+    func naming() {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        Self.start(v)
+        rig.feed(v, count: 60); v.close()
+        Self.start(v, name: "Back Garden")
+        rig.advance(5)
+        rig.feed(v, count: 60); v.close()
+        #expect(rig.files("Garden").count == 1 && rig.files("Back Garden").count == 1)
+        v.cameras([(id: "one", name: "Twin", keep: nil), (id: "two", name: "Twin", keep: nil)])
+        for id in ["one", "two"] { v.params(id, .h265, Rig.clip.sets); rig.feed(v, id, count: 60) }
+        v.close()
+        #expect(rig.files("Twin").count == 1 && rig.files("Twin (two)").count == 1)
+    }
+}

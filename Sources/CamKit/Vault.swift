@@ -1,0 +1,629 @@
+import Foundation
+
+/// The full-quality recording: every camera's best stream, kept as ordinary MP4 files that any player opens.
+///
+///     <folder>/<camera name>/<2026-12-01>/<camera name>-20261201T171105Z.mp4
+///
+/// A file holds up to ten minutes and is never added to after it is closed. Times in names are UTC, so that they
+/// sort, and mean the same on every machine. Inside a file video is stored exactly as the camera sent it, a
+/// self-contained piece per complete picture and what follows it, so a power cut costs at most the piece in hand.
+///
+/// The rules are the rolling recorder's (`Recording`), kept on purpose:
+/// - each camera has a writing queue of its own, and only so much may wait for the disk: a slow or hung disk costs
+///   recorded video, never the camera's connection;
+/// - every failure to save is counted, logged and put in front of the user;
+/// - the folder carries a marker file, and when the folder (a network share, usually) is not there nothing is
+///   written anywhere else: recording stops and says so;
+/// - the oldest video goes first, per camera by age and by size, and for all cameras when the disk runs low.
+public final class Vault {
+
+    /// How long and how much of one camera is kept. Zero means no limit of that kind.
+    public struct Keep: Equatable {
+        public var days: Double
+        public var bytes: Int64
+        public init(days: Double, bytes: Int64 = 0) { self.days = days; self.bytes = bytes }
+    }
+
+    /// One recorded file.
+    public struct File: Equatable {
+        public let camera: String
+        public let start: Double
+        public let url: URL
+        public let bytes: Int64
+    }
+
+    public struct Health {
+        public let camera: String
+        public let dropped: Int
+        public let errors: Int
+        public let lastError: String
+        public let lastErrorAt: Double
+        public let lastWrite: Double
+        public let files: Int
+        public let bytes: Int64
+        public let oldest: Double
+    }
+
+    public static let fileLength = 600.0
+    static let markerName = ".camdwell-recordings"
+
+    /// One camera's writer. The open file and what is being gathered for it belong to `q` alone; what others read
+    /// is guarded by `lock`; how much is waiting for the disk by `pl`. None of the three is held with another.
+    private final class Track {
+        let name: String                          // the folder's name: the camera's, made safe for a file system
+        let dir: URL
+        let q: DispatchQueue
+        let lock = NSLock()
+        var files = [File]()                      // closed and open, oldest first
+        var errors = 0
+        var lastError = ""
+        var lastErrorAt = 0.0
+        var lastWrite = 0.0
+        var said = 0.0
+        let pl = NSLock()
+        var pending = 0
+        var skipping = false
+        var dropped = 0
+        var lastSeen = 0.0
+        // the writing queue's own
+        var want: (RTSPClient.Codec, [Data])?
+        var wantSound: AudioFormat?
+        var video: VideoTrack?                    // what the open file was started with
+        var sound: AudioFormat?
+        var fh: FileHandle?
+        var url: URL?
+        var fileStart = 0.0                       // server clock at the open file's first picture
+        var size: Int64 = 0
+        var seq: UInt32 = 1
+        var videoTime: UInt64 = 0                 // 1/90000 s from the start of the file
+        var soundTime: UInt64 = 0                 // samples from the start of the file
+        var group = [FMP4.Picture]()              // the piece being gathered: a complete picture and what follows
+        var groupAt = 0.0
+        var groupBytes = 0
+        var packets = [Data]()
+        var lastRTP: UInt32?
+        var synced = 0.0
+        var retryAt = 0.0                         // after a failure, no new file is tried before this
+
+        init(_ name: String, _ dir: URL) {
+            self.name = name; self.dir = dir
+            q = DispatchQueue(label: "vault.write." + name, qos: .utility)
+        }
+    }
+
+    // Locks: `tl` (the tracks), `sl` (the folder and what is said about it), `ol` (the listener), a track's `lock`
+    // and a track's `pl` are each taken alone, never with another held.
+    private let sl = NSLock()
+    private var root: URL
+    private var expectMarker: Bool
+    private var isAvailable = false
+    private var theNotice = ""
+    private var trouble = ""
+    private var troubleAt = 0.0
+    private let tl = NSLock()
+    private var tracks = [String: Track]()        // by camera id
+    private var names = [String: String]()        // camera id -> folder name
+    private var keeps = [String: Keep]()
+    private let ol = NSLock()
+    private var listener: ((Bool, String) -> Void)?
+    private let work = DispatchQueue(label: "vault.housekeeping", qos: .utility)
+    private let tell = DispatchQueue(label: "vault.state", qos: .utility)
+    private var timer: DispatchSourceTimer?
+    private let clock: () -> Double
+
+    /// How much video of one camera may wait for a slow disk before pictures are let go instead (bytes).
+    public var buffer = 48_000_000
+    /// What is kept of a camera that has no rule of its own.
+    public var keepDefault = Keep(days: 5)
+    /// For tests: called on the writing queue before each file operation ("open", "write", "delete").
+    var fault: ((String, String) throws -> Void)?
+
+    public var available: Bool { sl.lock(); defer { sl.unlock() }; return isAvailable }
+    public var notice: String { sl.lock(); defer { sl.unlock() }; return theNotice }
+    public var folder: URL { sl.lock(); defer { sl.unlock() }; return root }
+    /// Told whenever `available` or `notice` changes, on a queue of the vault's own.
+    public var onState: ((Bool, String) -> Void)? {
+        get { ol.lock(); defer { ol.unlock() }; return listener }
+        set { ol.lock(); listener = newValue; ol.unlock() }
+    }
+    /// True once the folder holds its marker: the caller remembers that, and says so next time (`usedBefore`).
+    public var markerFound: Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(Vault.markerName).path) }
+
+    /// `usedBefore`: this folder has held the recording before, so its marker must be there, or the disk is not.
+    /// `clock` and `housekeeping` are for tests.
+    public init(folder: URL, usedBefore: Bool, clock: @escaping () -> Double = { Date().timeIntervalSince1970 }, housekeeping: Bool = true) {
+        root = folder
+        expectMarker = usedBefore
+        self.clock = clock
+        work.sync { self.look() }
+        guard housekeeping else { return }
+        let t = DispatchSource.makeTimerSource(queue: work)
+        t.schedule(deadline: .now() + 20, repeating: 30)
+        t.setEventHandler { [weak self] in self?.housekeeping() }
+        t.resume()
+        timer = t
+    }
+
+    deinit { timer?.cancel() }
+
+    // MARK: the folder
+
+    /// Whether the folder is there to be written to. A folder that was used before must still hold its marker:
+    /// the empty mount point a missing share leaves behind is not the share.
+    private func reachable() -> Bool {
+        sl.lock(); let r = root, expect = expectMarker; sl.unlock()
+        let fm = FileManager.default
+        let mark = r.appendingPathComponent(Vault.markerName).path
+        if expect { return fm.fileExists(atPath: mark) && fm.isWritableFile(atPath: r.path) }
+        guard (try? fm.createDirectory(at: r, withIntermediateDirectories: true)) != nil, fm.isWritableFile(atPath: r.path) else { return false }
+        if !fm.fileExists(atPath: mark) { fm.createFile(atPath: mark, contents: Data("Camdwell keeps its full-quality recording in this folder.\n".utf8)) }
+        guard fm.fileExists(atPath: mark) else { return false }
+        sl.lock(); if root == r { expectMarker = true }; sl.unlock()
+        return true
+    }
+
+    private static let gone = "The disk chosen for full-quality recordings is not connected, so nothing is being recorded in full quality. Connect it, or choose another place in Settings."
+
+    /// Notices the folder appearing or going. Housekeeping queue only.
+    private func look() {
+        let ok = reachable()
+        sl.lock(); let was = isAvailable; sl.unlock()
+        if ok, !was { scan() }
+        if !ok, was {
+            tl.lock(); let all = Array(tracks.values); tl.unlock()
+            for t in all { t.q.async { self.shut(t) } }
+        }
+        setState(available: ok, notice: ok ? (was ? notice : "") : Vault.gone)
+    }
+
+    private func setState(available a: Bool, notice n: String) {
+        sl.lock()
+        let changed = a != isAvailable || n != theNotice
+        isAvailable = a; theNotice = n
+        sl.unlock()
+        if changed { tell.async { [weak self] in self?.onState?(a, n) } }
+    }
+
+    private func setNotice(_ n: String) {
+        sl.lock()
+        let changed = isAvailable && n != theNotice
+        if changed { theNotice = n }
+        sl.unlock()
+        if changed { tell.async { [weak self] in self?.onState?(true, n) } }
+    }
+
+    /// When a file name says its video starts; nil for a name that is not one of ours.
+    static func start(ofFileNamed n: String) -> Double? {
+        guard n.hasSuffix("Z.mp4"), n.count >= 21 else { return nil }
+        let stamp = n.dropLast(4).suffix(16)                               // 20261201T171105Z
+        let c = Array(stamp.utf8)
+        guard c.count == 16, c[8] == UInt8(ascii: "T") else { return nil }
+        func num(_ a: Int, _ b: Int) -> Int? { Int(String(decoding: c[a..<b], as: UTF8.self)) }
+        guard let y = num(0, 4), let mo = num(4, 6), let d = num(6, 8), let h = num(9, 11), let mi = num(11, 13), let s = num(13, 15),
+              (1970...9999).contains(y), (1...12).contains(mo), (1...31).contains(d), h < 24, mi < 60, s < 61 else { return nil }
+        // days since 1970 (Howard Hinnant's civil-days arithmetic): no calendar, no time zone, the same everywhere
+        let yy = mo <= 2 ? y - 1 : y
+        let era = yy / 400, yoe = yy - era * 400
+        let doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return Double((era * 146_097 + doe - 719_468) * 86_400 + h * 3600 + mi * 60 + s)
+    }
+
+    /// The date and time parts of a file's name for a moment: ("2026-12-01", "20261201T171105Z").
+    static func stamp(_ t: Double) -> (day: String, time: String) {
+        let secs = Int(t.rounded(.down))
+        let days = Int((Double(secs) / 86_400).rounded(.down)), rem = secs - days * 86_400
+        let z = days + 719_468
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let d = doy - (153 * mp + 2) / 5 + 1
+        let m = mp < 10 ? mp + 3 : mp - 9
+        let y = yoe + era * 400 + (m <= 2 ? 1 : 0)
+        func two(_ v: Int) -> String { v < 10 ? "0\(v)" : "\(v)" }
+        let ys = String(y)
+        return ("\(ys)-\(two(m))-\(two(d))", "\(ys)\(two(m))\(two(d))T\(two(rem / 3600))\(two(rem % 3600 / 60))\(two(rem % 60))Z")
+    }
+
+    /// A camera's name as a folder name: nothing a file system or a share objects to, never empty, never hidden.
+    public static func safe(_ name: String) -> String {
+        var out = ""
+        for ch in name.unicodeScalars {
+            if "/\\:*?\"<>|".unicodeScalars.contains(ch) || ch.value < 32 || ch.value == 127 { out.append("-") } else { out.unicodeScalars.append(ch) }
+        }
+        out = out.trimmingCharacters(in: .whitespaces)
+        while out.hasPrefix(".") { out.removeFirst() }
+        while out.hasSuffix(".") || out.hasSuffix(" ") { out.removeLast() }
+        if out.utf8.count > 80 { out = String(out.prefix(40)) }
+        return out.isEmpty ? "camera" : out
+    }
+
+    /// Finds what is already there: names and sizes only. Housekeeping queue only.
+    private func scan() {
+        sl.lock(); let r = root; sl.unlock()
+        let fm = FileManager.default
+        var found = [String: [File]]()
+        for dir in (try? fm.contentsOfDirectory(at: r, includingPropertiesForKeys: [.isDirectoryKey])) ?? [] {
+            guard (try? dir.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true, !dir.lastPathComponent.hasPrefix(".") else { continue }
+            var list = [File]()
+            for day in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey])) ?? [] where day.lastPathComponent.first?.isNumber == true {
+                for f in (try? fm.contentsOfDirectory(at: day, includingPropertiesForKeys: [.fileSizeKey])) ?? [] {
+                    let n = f.lastPathComponent
+                    guard !n.hasPrefix("."), let s = Vault.start(ofFileNamed: n) else { continue }
+                    list.append(File(camera: dir.lastPathComponent, start: s, url: f, bytes: Int64((try? f.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)))
+                }
+            }
+            found[dir.lastPathComponent] = list.sorted { $0.start < $1.start }
+        }
+        tl.lock()
+        let old = tracks
+        tracks = [:]
+        orphans = [:]
+        let claimed = Set(names.values)
+        for (name, list) in found where !claimed.contains(name) {
+            let t = Track(name, r.appendingPathComponent(name, isDirectory: true)); t.files = list
+            orphans[name] = t                      // a camera that has gone, or has not said its name yet: still aged out
+        }
+        found_kept: do { pending = found.filter { claimed.contains($0.key) } }
+        tl.unlock()
+        for t in old.values { t.q.async { self.shut(t) } }
+        let bytes = found.values.reduce(Int64(0)) { $0 + $1.reduce(0) { $0 + $1.bytes } }
+        print(String(format: "vault: %.2f GB of full-quality video in %@ (%d cameras)", Double(bytes) / 1e9, r.path, found.count)); fflush(stdout)
+    }
+    private var orphans = [String: Track]()       // folders of cameras not (or no longer) being recorded; guarded by `tl`
+    private var pending = [String: [File]]()      // what the scan found for cameras that are being recorded, by folder name; guarded by `tl`
+
+    // MARK: cameras
+
+    /// Says which cameras there are, what each is called and what is kept of it. A camera not named here is not
+    /// recorded; one that is renamed carries on in a folder of its new name (the old folder ages out).
+    public func cameras(_ list: [(id: String, name: String, keep: Keep?)]) {
+        tl.lock()
+        var taken = Set<String>()
+        var fresh = [String: String]()
+        for c in list {
+            var n = Vault.safe(c.name)
+            if taken.contains(n) { n += " (" + String(c.id.prefix(6)) + ")" }           // two cameras of one name do not share a folder
+            taken.insert(n); fresh[c.id] = n
+            keeps[c.id] = c.keep
+        }
+        for id in keeps.keys where fresh[id] == nil { keeps[id] = nil }
+        let moved = tracks.filter { fresh[$0.key] != $0.value.name }
+        for (id, t) in moved { tracks[id] = nil; orphans[t.name] = t }
+        names = fresh
+        tl.unlock()
+        for t in moved.values { t.q.async { self.shut(t) } }
+    }
+
+    private func track(_ id: String) -> Track? {
+        tl.lock(); defer { tl.unlock() }
+        if let t = tracks[id] { return t }
+        guard let n = names[id] else { return nil }
+        sl.lock(); let r = root; sl.unlock()
+        let t = orphans.removeValue(forKey: n) ?? Track(n, r.appendingPathComponent(n, isDirectory: true))
+        if let had = pending.removeValue(forKey: n) { t.files = had }
+        tracks[id] = t
+        return t
+    }
+
+    // MARK: writing
+
+    private static func problem(_ why: String) -> NSError { NSError(domain: "Camdwell", code: 1, userInfo: [NSLocalizedDescriptionKey: why]) }
+
+    private func failed(_ t: Track, _ what: String, _ error: Error?) {
+        let now = clock()
+        var why = error.map { ($0 as NSError).localizedDescription } ?? what
+        if let e = error as NSError?, e.domain == NSPOSIXErrorDomain || e.domain == NSCocoaErrorDomain {
+            let code = (e.userInfo[NSUnderlyingErrorKey] as? NSError)?.code ?? e.code
+            if code == Int(ENOSPC) || e.code == 640 { why = "the disk is full" }
+        }
+        t.lock.lock()
+        t.errors += 1; t.lastError = why; t.lastErrorAt = now
+        let say = now - t.said >= 30 || now < t.said
+        if say { t.said = now }
+        t.lock.unlock()
+        if say { print("vault: could not save \(t.name) (\(what)): \(why)"); fflush(stdout) }
+        sl.lock(); trouble = why; troubleAt = now; sl.unlock()
+        setNotice("Camdwell could not save part of the full-quality recording (\(why)). Check the recording disk in Settings.")
+    }
+
+    private func queue(_ t: Track, bytes: Int, key: Bool, sound: Bool = false, _ job: @escaping () -> Void) {
+        t.pl.lock()
+        if t.skipping, key, t.pending <= buffer / 2 { t.skipping = false }
+        var first = false
+        if !t.skipping, t.pending + bytes > buffer { t.skipping = true; first = true }
+        if t.skipping {
+            if !sound { t.dropped += 1 }
+            t.pl.unlock()
+            if first { failed(t, "waiting", Vault.problem("the disk is too slow or not answering")) }
+            return
+        }
+        t.pending += bytes
+        t.pl.unlock()
+        t.q.async {
+            job()
+            t.pl.lock(); t.pending -= bytes; t.pl.unlock()
+        }
+    }
+
+    /// The video settings a camera has announced. They go with the pictures that follow them.
+    public func params(_ id: String, _ codec: RTSPClient.Codec, _ sets: [Data]) {
+        guard let t = track(id) else { return }
+        t.q.async { t.want = (codec, sets) }
+    }
+
+    /// The sound a camera sends (nil: none).
+    public func sound(_ id: String, _ f: AudioFormat?) {
+        guard let t = track(id) else { return }
+        t.q.async { t.wantSound = f }
+    }
+
+    /// One picture, with the camera's own clock reading for it (1/90000 s, as RTP carries it).
+    public func append(_ id: String, _ nals: [Data], key: Bool, rtp: UInt32) {
+        guard available, let t = track(id) else { return }
+        let now = clock()
+        t.pl.lock(); t.lastSeen = now; t.pl.unlock()
+        queue(t, bytes: nals.reduce(0) { $0 + $1.count + 4 }, key: key) { self.picture(t, nals, key, rtp, now) }
+    }
+
+    /// One packet of sound: a whole AAC frame, or G.711 bytes.
+    public func appendAudio(_ id: String, _ payload: Data) {
+        guard available, !payload.isEmpty, payload.count < 65536, let t = track(id) else { return }
+        queue(t, bytes: payload.count, key: false, sound: true) {
+            guard t.fh != nil, !t.group.isEmpty, t.sound != nil else { return }      // sound is only kept beside pictures
+            t.packets.append(payload)
+        }
+    }
+
+    /// Writing queue only.
+    private func picture(_ t: Track, _ nals: [Data], _ key: Bool, _ rtp: UInt32, _ now: Double) {
+        if key {
+            flush(t, nextRTP: rtp)
+            guard let w = t.want, let v = FMP4.track(w.0, w.1) else { shut(t); return }      // not understood: nothing is kept of it
+            let changed = t.video != v || t.sound != t.wantSound
+            if t.fh == nil || changed || now - t.fileStart >= Vault.fileLength || now < t.fileStart || t.size > 3_500_000_000 {
+                shut(t)
+                // a disk that has just refused is not asked again at once: a full disk must not be given a new
+                // file for every complete picture
+                if now >= t.retryAt || now < t.retryAt - 60 { open(t, v, now) }
+            }
+            guard t.fh != nil else { return }
+            // The camera's clock says how far apart pictures are; this machine's says where a piece belongs. When
+            // the two have drifted a second apart (pictures were lost, or the camera's clock runs off), the piece
+            // is put where this machine's clock says.
+            let here = UInt64(max(0, now - t.fileStart) * 90_000)
+            if here > t.videoTime + 90_000 || t.videoTime > here + 90_000 { t.videoTime = here }
+            t.groupAt = now
+        }
+        guard t.fh != nil, key || !t.group.isEmpty else { return }                    // every piece starts on a complete picture
+        if let last = t.lastRTP, !t.group.isEmpty {
+            let d = rtp &- last
+            t.group[t.group.count - 1].duration = d > 0 && d < 90_000 ? d : 3600
+        }
+        t.lastRTP = rtp
+        t.group.append(FMP4.Picture(nals: nals, key: key, duration: 3600))
+        t.groupBytes += nals.reduce(0) { $0 + $1.count + 4 }
+        // a camera that sends no complete picture for a long while must not grow a piece without end
+        if t.group.count >= 1500 || t.groupBytes > 32_000_000 { flush(t, nextRTP: nil); t.group = []; shut(t) }
+    }
+
+    /// Writes the piece in hand. Writing queue only.
+    private func flush(_ t: Track, nextRTP: UInt32?) {
+        guard let fh = t.fh, !t.group.isEmpty else { t.group = []; t.packets = []; t.groupBytes = 0; return }
+        if let n = nextRTP, let last = t.lastRTP {
+            let d = n &- last
+            t.group[t.group.count - 1].duration = d > 0 && d < 90_000 ? d : 3600
+        }
+        var soundTime = t.soundTime
+        var samples: UInt64 = 0
+        if let s = t.sound, !t.packets.isEmpty {
+            // sound is placed beside its pictures, never before where the last sound ended
+            let at = UInt64(Double(t.videoTime) / 90_000 * Double(max(s.rate, 1)))
+            soundTime = max(soundTime, at)
+            samples = s.kind == .aac ? UInt64(t.packets.count) * 1024 : UInt64(t.packets.reduce(0) { $0 + $1.count } / max(min(s.channels, 8), 1))
+        }
+        let piece = FMP4.recordingFragment(sequence: t.seq, videoTime: t.videoTime, pictures: t.group, sound: t.sound, soundTime: soundTime, packets: t.packets)
+        let span = t.group.reduce(UInt64(0)) { $0 + UInt64($1.duration) }
+        t.group = []; t.packets = []; t.groupBytes = 0
+        do {
+            try fault?(t.name, "write")
+            try fh.write(contentsOf: piece)
+        } catch {
+            // Whatever part of the piece got there is a torn tail, which players skip; the file is closed and a
+            // later complete picture starts a new one. A file that never got a whole piece is not left lying about.
+            let empty = t.seq == 1, u = t.url
+            shut(t); failed(t, "write", error)
+            t.retryAt = clock() + 10
+            if empty, let u {
+                try? FileManager.default.removeItem(at: u)
+                t.lock.lock(); t.files.removeAll { $0.url == u }; t.lock.unlock()
+            }
+            return
+        }
+        t.seq &+= 1
+        t.videoTime += span
+        t.soundTime = soundTime + samples
+        t.size += Int64(piece.count)
+        let now = clock()
+        t.lock.lock()
+        t.lastWrite = now
+        if let i = t.files.indices.last, t.files[i].url == t.url { t.files[i] = File(camera: t.name, start: t.files[i].start, url: t.files[i].url, bytes: t.size) }
+        t.lock.unlock()
+        if abs(now - t.synced) >= 5 {
+            t.synced = now
+            do { try fh.synchronize() } catch { shut(t); failed(t, "write", error) }
+        }
+    }
+
+    /// Starts a new file. Writing queue only.
+    private func open(_ t: Track, _ v: VideoTrack, _ now: Double) {
+        sl.lock(); let r = root; sl.unlock()
+        let fm = FileManager.default
+        let (day, time) = Vault.stamp(now)
+        let dayDir = t.dir.appendingPathComponent(day, isDirectory: true)
+        var u = dayDir.appendingPathComponent("\(t.name)-\(time).mp4")
+        do {
+            try fault?(t.name, "open")
+            // a camera's folder is only ever made inside a recording folder that is really there
+            guard fm.fileExists(atPath: r.appendingPathComponent(Vault.markerName).path) else { throw Vault.problem("the recording disk is not connected") }
+            try fm.createDirectory(at: dayDir, withIntermediateDirectories: true)
+            // two files of one camera in one second (a restart, a change of settings): the later one says so
+            var n = 2
+            while fm.fileExists(atPath: u.path), n < 100 { u = dayDir.appendingPathComponent("\(t.name) \(n)-\(time).mp4"); n += 1 }
+            guard fm.createFile(atPath: u.path, contents: nil) else { throw Vault.problem("the file could not be made") }
+            let fh = try FileHandle(forWritingTo: u)
+            let head = FMP4.recordingHeader(v, sound: t.wantSound)
+            do { try fh.write(contentsOf: head) } catch { try? fh.close(); try? fm.removeItem(at: u); throw error }
+            t.fh = fh; t.url = u
+            t.video = v; t.sound = t.wantSound
+            t.fileStart = now; t.size = Int64(head.count)
+            t.seq = 1; t.videoTime = 0; t.soundTime = 0; t.lastRTP = nil; t.synced = now
+            t.lock.lock(); t.files.append(File(camera: t.name, start: now, url: u, bytes: t.size)); t.lock.unlock()
+        } catch { t.fh = nil; t.url = nil; t.retryAt = now + 10; failed(t, "open", error) }
+    }
+
+    /// Closes the open file, forcing what was written onto the disk first. The piece in hand is not written:
+    /// callers that want it kept flush first. Writing queue only.
+    private func shut(_ t: Track) {
+        t.group = []; t.packets = []; t.groupBytes = 0
+        guard let fh = t.fh else { return }
+        try? fh.synchronize(); try? fh.close()
+        t.fh = nil; t.url = nil; t.video = nil
+    }
+
+    // MARK: reading
+
+    /// Every file of a camera, oldest first.
+    public func files(_ id: String) -> [File] {
+        tl.lock(); let t = tracks[id]; tl.unlock()
+        guard let t else { return [] }
+        t.lock.lock(); defer { t.lock.unlock() }
+        return t.files
+    }
+
+    public func health() -> [Health] {
+        tl.lock(); let all = tracks; tl.unlock()
+        return all.map { id, t in
+            t.pl.lock(); let d = t.dropped; t.pl.unlock()
+            t.lock.lock(); defer { t.lock.unlock() }
+            return Health(camera: id, dropped: d, errors: t.errors, lastError: t.lastError, lastErrorAt: t.lastErrorAt, lastWrite: t.lastWrite,
+                          files: t.files.count, bytes: t.files.reduce(0) { $0 + $1.bytes }, oldest: t.files.first?.start ?? 0)
+        }.sorted { $0.camera < $1.camera }
+    }
+
+    public var bytesOnDisk: Int64 {
+        tl.lock(); let all = Array(tracks.values) + Array(orphans.values); tl.unlock()
+        var sum: Int64 = 0
+        for t in all { t.lock.lock(); sum += t.files.reduce(0) { $0 + $1.bytes }; t.lock.unlock() }
+        return sum
+    }
+
+    // MARK: space
+
+    private static func space(_ u: URL) -> (free: Int64, total: Int64) {
+        let fs = try? FileManager.default.attributesOfFileSystem(forPath: u.path)
+        return ((fs?[.systemFreeSize] as? NSNumber)?.int64Value ?? 0, (fs?[.systemSize] as? NSNumber)?.int64Value ?? 0)
+    }
+
+    /// Deletes one file (never the open one), and its day folder when that was the last in it.
+    private func remove(_ t: Track, _ f: File) -> Bool {
+        let fm = FileManager.default
+        do { try fault?(t.name, "delete"); try fm.removeItem(at: f.url) }
+        catch { if fm.fileExists(atPath: f.url.path) { return false } }
+        t.lock.lock(); t.files.removeAll { $0.url == f.url }; t.lock.unlock()
+        rmdir(f.url.deletingLastPathComponent().path)                      // only ever an empty folder
+        return true
+    }
+
+    private func housekeeping() {
+        look()
+        guard available else { return }
+        sl.lock(); let r = root; sl.unlock()
+        let now = clock()
+        tl.lock()
+        // a camera that is being recorded but has sent nothing since the folder was opened still has its old video aged out
+        for (id, n) in names where tracks[id] == nil && pending[n] != nil {
+            let t = Track(n, r.appendingPathComponent(n, isDirectory: true)); t.files = pending.removeValue(forKey: n) ?? []
+            tracks[id] = t
+        }
+        let live = tracks, gone = orphans, rules = keeps, standard = keepDefault
+        tl.unlock()
+        var stuck = Set<URL>()
+        var slow = false
+        func current(_ t: Track) -> URL? { t.lock.lock(); defer { t.lock.unlock() }; return now - t.lastWrite < Vault.fileLength * 2 ? t.files.last?.url : nil }
+        func clear(_ t: Track, _ keep: Keep) {
+            t.pl.lock(); if t.skipping { slow = true }; t.pl.unlock()
+            let current = current(t)
+            t.lock.lock(); var list = t.files.filter { $0.url != current }; let all = t.files.reduce(Int64(0)) { $0 + $1.bytes }; t.lock.unlock()
+            if keep.days > 0 {
+                // a file goes when all of it is older than asked for
+                for f in list where f.start + Vault.fileLength < now - keep.days * 86_400 { if !remove(t, f) { stuck.insert(f.url) } }
+                list.removeAll { $0.start + Vault.fileLength < now - keep.days * 86_400 }
+            }
+            if keep.bytes > 0 {
+                var over = all - list.filter { stuck.contains($0.url) }.reduce(0) { $0 + $1.bytes } - keep.bytes
+                for f in list where over > 0 && !stuck.contains(f.url) {
+                    if remove(t, f) { over -= f.bytes } else { stuck.insert(f.url) }
+                }
+            }
+        }
+        for (id, t) in live { clear(t, rules[id] ?? standard) }
+        for t in gone.values {
+            clear(t, standard)
+            t.lock.lock(); let none = t.files.isEmpty; t.lock.unlock()
+            if none { rmdir(t.dir.path); tl.lock(); if orphans[t.name] === t { orphans[t.name] = nil }; tl.unlock() }
+        }
+        // the disk itself running low: the oldest file of all goes first, whichever camera it is
+        var (free, size) = Vault.space(r)
+        let floor = Recording.reserve(total: size)
+        var early = 0
+        let everyone = Array(live.values) + Array(gone.values)
+        while free < floor, early < 500 {
+            var oldest: (Track, File)?
+            for t in everyone {
+                let current = current(t)
+                t.lock.lock()
+                if let f = t.files.first(where: { $0.url != current && !stuck.contains($0.url) }), f.start < (oldest?.1.start ?? .infinity) { oldest = (t, f) }
+                t.lock.unlock()
+            }
+            guard let o = oldest else { break }
+            guard remove(o.0, o.1) else { stuck.insert(o.1.url); continue }
+            free = max(free + o.1.bytes, Vault.space(r).free)
+            early += 1
+        }
+        sl.lock()
+        if slow { troubleAt = now; if trouble.isEmpty { trouble = "the disk is too slow or not answering" } }
+        let why = trouble, recent = now - troubleAt < 90 && now >= troubleAt
+        sl.unlock()
+        let n: String
+        if recent { n = "Camdwell could not save part of the full-quality recording (\(why)). Check the recording disk in Settings." }
+        else if !stuck.isEmpty { n = "Camdwell could not clear out old full-quality video, so the disk may fill up. Check that the disk can be written to." }
+        else if early > 0 || free < floor { n = "The full-quality recording disk is nearly full, so Camdwell is keeping less than you asked for. Choose a larger disk, fewer days or fewer cameras in Settings." }
+        else { n = "" }
+        setNotice(n)
+        // a camera that has stopped sending has its file closed, so that the file is whole and can age out
+        for t in live.values {
+            t.q.async {
+                t.pl.lock(); let quiet = self.clock() - t.lastSeen > 60; t.pl.unlock()
+                if quiet, t.fh != nil { self.flush(t, nextRTP: nil); self.shut(t) }
+            }
+        }
+    }
+
+    // MARK: for tests
+
+    func housekeepNow() { work.sync { housekeeping() } }
+    func drain() {
+        work.sync {}
+        tl.lock(); let all = Array(tracks.values) + Array(orphans.values); tl.unlock()
+        for t in all { t.q.sync {} }
+        tell.sync {}
+    }
+    /// Writes the piece in hand of every camera and closes its file, as stopping the program would.
+    func close() {
+        tl.lock(); let all = Array(tracks.values); tl.unlock()
+        for t in all { t.q.sync { self.flush(t, nextRTP: nil); self.shut(t) } }
+    }
+}
