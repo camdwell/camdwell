@@ -31,11 +31,13 @@
 		D7544B753DA7434AED121D09 /* Plus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00C944BDA6065A2D46D5748D /* Plus.swift */; };
 		E544878DC77DF63F90B99E23 /* demo3.h264 in Resources */ = {isa = PBXBuildFile; fileRef = 73B848366FA4A3D6B7E9B153 /* demo3.h264 */; };
 		E91B655E62CC1187E36F0355 /* CamKit in Frameworks */ = {isa = PBXBuildFile; productRef = C2FCAEF30FF43FD5DE714DEE /* CamKit */; };
+		ECDFACFD543A51FEE2BFE8FA /* Splash.swift in Sources */ = {isa = PBXBuildFile; fileRef = 097669DACE9377A3A349755D /* Splash.swift */; };
 		FCD3611026B0B8FE4FFE95C2 /* ServerStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71794F6459C1F1DC99C2B66 /* ServerStream.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		00C944BDA6065A2D46D5748D /* Plus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plus.swift; sourceTree = "<group>"; };
+		097669DACE9377A3A349755D /* Splash.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Splash.swift; sourceTree = "<group>"; };
 		0D74BD87603FA9EFAD307944 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		1CCCE0E0D1D7C6C3407382C8 /* demo1.h264 */ = {isa = PBXFileReference; path = demo1.h264; sourceTree = "<group>"; };
 		1F20D7C1B4F296B93C2ECD1A /* Sound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Sound.swift; path = ../App/Sources/Sound.swift; sourceTree = "<group>"; };
@@ -102,6 +104,7 @@
 				00C944BDA6065A2D46D5748D /* Plus.swift */,
 				FD1CED690627E1675E3E5205 /* Screens.swift */,
 				C71794F6459C1F1DC99C2B66 /* ServerStream.swift */,
+				097669DACE9377A3A349755D /* Splash.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -245,6 +248,7 @@
 				FCD3611026B0B8FE4FFE95C2 /* ServerStream.swift in Sources */,
 				4B12A7E1BD912741C67E2143 /* SetupModel.swift in Sources */,
 				881930C897A2E26678FFB608 /* Sound.swift in Sources */,
+				ECDFACFD543A51FEE2BFE8FA /* Splash.swift in Sources */,
 				9437CFF2F00F974D9A057F4E /* Store.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
