@@ -85,6 +85,7 @@ public final class Vault {
         var synced = 0.0
         var retryAt = 0.0                         // after a failure, no new file is tried before this
         var mid = false                           // a piece was cut off for being too long: what follows carries on without a complete picture
+        var cut = false                           // the file was ended with no complete picture to start the next: pictures are being let go
 
         init(_ name: String, _ dir: URL) {
             self.name = name; self.dir = dir
@@ -92,12 +93,14 @@ public final class Vault {
         }
     }
 
-    // Locks: `tl` (the tracks), `sl` (the folder and what is said about it), `ol` (the listener), a track's `lock`
-    // and a track's `pl` are each taken alone, never with another held.
+    // Locks: `sl` (the folder and what is said about it), `ol` (the listener) and a track's `pl` are each taken
+    // alone. `tl` (the tracks) may be held while a track's `lock` is taken, never the other way about, and never
+    // with `sl`.
     private let sl = NSLock()
     private var root: URL
     private var expectMarker: Bool
     private var isAvailable = false
+    private var stopped = false               // told to stop: nothing more is taken in
     private var theNotice = ""
     private var trouble = ""
     private var troubleAt = 0.0
@@ -125,7 +128,7 @@ public final class Vault {
     /// For tests: called on the writing queue before each file operation ("open", "write", "delete").
     var fault: ((String, String) throws -> Void)?
 
-    public var available: Bool { sl.lock(); defer { sl.unlock() }; return isAvailable }
+    public var available: Bool { sl.lock(); defer { sl.unlock() }; return isAvailable && !stopped }
     public var notice: String { sl.lock(); defer { sl.unlock() }; return theNotice }
     public var folder: URL { sl.lock(); defer { sl.unlock() }; return root }
     /// Told whenever `available` or `notice` changes, on a queue of the vault's own.
@@ -275,7 +278,7 @@ public final class Vault {
         }
         found_kept: do { pending = found.filter { claimed.contains($0.key) } }
         tl.unlock()
-        for t in old.values { t.q.async { self.shut(t) } }
+        for t in old.values { t.q.async { self.flush(t, nextRTP: nil); self.shut(t) } }
         let bytes = found.values.reduce(Int64(0)) { $0 + $1.reduce(0) { $0 + $1.bytes } }
         print(String(format: "vault: %.2f GB of full-quality video in %@ (%d cameras)", Double(bytes) / 1e9, r.path, found.count)); fflush(stdout)
     }
@@ -293,9 +296,16 @@ public final class Vault {
         var fresh = [String: String]()
         // Two cameras of one name do not share a folder (nor two whose names differ only in capitals: many shares
         // cannot tell those apart). Which of them keeps the plain name does not depend on the order they come in.
-        for c in list.sorted(by: { $0.id < $1.id }) {
-            var n = Vault.safe(c.name)
-            if taken.contains(n.lowercased()) { n += " (" + String(c.id.prefix(6)) + ")" }
+        // And a camera that already has its folder keeps it when another of the same name turns up.
+        let had = names
+        func settled(_ c: (id: String, name: String, keep: Keep?)) -> Bool {
+            guard let cur = had[c.id] else { return false }
+            let base = Vault.safe(c.name)
+            return cur == base || cur == base + " (" + String(c.id.prefix(6)) + ")"
+        }
+        for c in list.sorted(by: { (settled($0) ? 0 : 1, $0.id) < (settled($1) ? 0 : 1, $1.id) }) {
+            var n = settled(c) ? had[c.id]! : Vault.safe(c.name)
+            if taken.contains(n.lowercased()) { n = Vault.safe(c.name) + " (" + String(c.id.prefix(6)) + ")" }
             taken.insert(n.lowercased()); fresh[c.id] = n
             keeps[c.id] = c.keep
         }
@@ -320,7 +330,7 @@ public final class Vault {
             orphans[n] = t
         }
         tl.unlock()
-        for t in moved.values { t.q.async { self.shut(t) } }
+        for t in moved.values { t.q.async { self.flush(t, nextRTP: nil); self.shut(t) } }       // what it had in hand is kept
     }
 
     private func track(_ id: String) -> Track? {
@@ -381,14 +391,14 @@ public final class Vault {
     /// The video settings a camera has announced. They go with the pictures that follow them.
     public func params(_ id: String, _ codec: RTSPClient.Codec, _ sets: [Data]) {
         tl.lock(); latest[id] = (codec, sets); tl.unlock()
-        guard let t = track(id) else { return }
+        guard !isStopped, let t = track(id) else { return }
         t.q.async { t.want = (codec, sets) }
     }
 
     /// The sound a camera sends (nil: none).
     public func sound(_ id: String, _ f: AudioFormat?) {
         tl.lock(); latestSound[id] = f; tl.unlock()
-        guard let t = track(id) else { return }
+        guard !isStopped, let t = track(id) else { return }
         t.q.async { t.wantSound = f }
     }
 
@@ -410,9 +420,13 @@ public final class Vault {
         }
     }
 
+    private var isStopped: Bool { sl.lock(); defer { sl.unlock() }; return stopped }
+
     /// Writing queue only.
     private func picture(_ t: Track, _ nals: [Data], _ key: Bool, _ rtp: UInt32, _ now: Double) {
+        guard !isStopped else { return }                       // what arrives after the stop must not start a new file
         if key {
+            t.cut = false
             flush(t, nextRTP: rtp)
             guard let w = t.want, let v = FMP4.track(w.0, w.1) else { shut(t); return }      // not understood: nothing is kept of it
             let changed = t.video != v || t.sound != t.wantSound
@@ -434,7 +448,10 @@ public final class Vault {
             t.mid = false
         }
         // every piece starts on a complete picture, unless it carries on one that was cut for being too long
-        guard t.fh != nil, key || !t.group.isEmpty || t.mid else { return }
+        guard t.fh != nil, key || !t.group.isEmpty || t.mid else {
+            if t.cut { t.pl.lock(); t.dropped += 1; t.pl.unlock() }       // let go for want of a complete picture: counted
+            return
+        }
         if let last = t.lastRTP, !t.group.isEmpty {
             let d = rtp &- last
             t.group[t.group.count - 1].duration = d > 0 && d < 90_000 ? d : 3600
@@ -445,7 +462,15 @@ public final class Vault {
         // a camera that sends no complete picture for a long while must not grow a piece without end
         // (cameras that save space send one only every minute or more): the piece is written as far as it has got, and
         // the pictures that follow carry on from it in the same file
-        if t.group.count >= 1500 || t.groupBytes > 32_000_000 { flush(t, nextRTP: nil); t.mid = t.fh != nil }
+        if t.group.count >= 1500 || t.groupBytes > 32_000_000 {
+            flush(t, nextRTP: nil); t.mid = t.fh != nil
+            // A file still has its limits when no complete picture comes to start the next one: it is ended, and
+            // what follows is let go (and counted) until one does. A file may not outgrow what a share can hold.
+            if t.fh != nil, t.size > 3_500_000_000 || now - t.fileStart > Vault.fileLength * 3 {
+                shut(t); t.cut = true
+                failed(t, "waiting", Vault.problem("the camera has sent no complete picture for a long while"))
+            }
+        }
     }
 
     /// Writes the piece in hand. Writing queue only.
@@ -473,7 +498,7 @@ public final class Vault {
             // Whatever part of the piece got there is a torn tail, which players skip; the file is closed and a
             // later complete picture starts a new one. A file that never got a whole piece is not left lying about.
             let empty = t.seq == 1, u = t.url
-            shut(t); failed(t, "write", error)
+            shut(t, failing: true); failed(t, "write", error)
             t.retryAt = clock() + 10
             if empty, let u {
                 try? FileManager.default.removeItem(at: u)
@@ -492,7 +517,7 @@ public final class Vault {
         t.lock.unlock()
         if abs(now - t.synced) >= 5 {
             t.synced = now
-            do { try fh.synchronize() } catch { shut(t); failed(t, "write", error); t.retryAt = now + 10 }
+            do { try fh.synchronize() } catch { shut(t, failing: true); failed(t, "write", error); t.retryAt = now + 10 }
         }
     }
 
@@ -525,10 +550,12 @@ public final class Vault {
 
     /// Closes the open file, forcing what was written onto the disk first. The piece in hand is not written:
     /// callers that want it kept flush first. Writing queue only.
-    private func shut(_ t: Track) {
+    private func shut(_ t: Track, failing: Bool = false) {
         t.group = []; t.packets = []; t.groupBytes = 0; t.mid = false
         guard let fh = t.fh else { return }
         t.fh = nil; t.url = nil; t.video = nil
+        // after a failure that has already been counted the file is only let go of: the disk is not asked again
+        if failing { try? fh.close(); return }
         // a network disk often only owns up to a failed write here
         do { try fh.synchronize(); try fh.close() }
         catch { try? fh.close(); failed(t, "close", error); t.retryAt = clock() + 10 }
@@ -607,7 +634,8 @@ public final class Vault {
             }
             if keep.bytes > 0 {
                 t.lock.lock(); let all = t.files.reduce(Int64(0)) { $0 + $1.bytes }; t.lock.unlock()      // what is there now, after the clearing by age
-                var over = all - list.filter { stuck.contains($0.url) }.reduce(0) { $0 + $1.bytes } - keep.bytes
+                t.lock.lock(); let held = t.files.filter { stuck.contains($0.url) }.reduce(Int64(0)) { $0 + $1.bytes }; t.lock.unlock()
+                var over = all - held - keep.bytes                         // what cannot be deleted is not made up for with newer video
                 for f in list where over > 0 && !stuck.contains(f.url) {
                     if remove(t, f) { over -= f.bytes } else { stuck.insert(f.url) }
                 }
@@ -659,6 +687,7 @@ public final class Vault {
     /// Writes what each camera has in hand and closes its file; for when recording is switched off, moved, or the
     /// program is stopping. Waits a few seconds at most.
     public func stop() {
+        sl.lock(); stopped = true; sl.unlock()
         tl.lock(); let all = Array(tracks.values) + Array(orphans.values); tl.unlock()
         let done = DispatchGroup()
         for t in all { done.enter(); t.q.async { self.flush(t, nextRTP: nil); self.shut(t); done.leave() } }

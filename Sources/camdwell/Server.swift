@@ -321,9 +321,13 @@ final class Server {
     private var vault: Vault?
     private var fullFeeds = [String: FullFeed]()
     private let fullLock = NSLock()
+    private var finishing = false                           // guarded by `fullLock`
 
     /// Before the program stops: what each camera has in hand is written and its file closed.
     func finish() {
+        fullLock.lock(); defer { fullLock.unlock() }            // not in the middle of a change of folder or cameras
+        if finishing { return }
+        finishing = true
         lock.lock(); let v = vault, old = fullFeeds; fullFeeds = [:]; lock.unlock()
         for f in old.values { f.stop() }
         v?.stop()
@@ -418,8 +422,9 @@ final class Server {
 
     /// Brings the full-quality recording into line with the settings: the folder, which cameras, and what is kept.
     private func syncFull() {
-        let s = store.current(), cams = store.all()
         fullLock.lock(); defer { fullLock.unlock() }            // one change at a time; the server's own lock is not held over the disk
+        if finishing { return }
+        let s = store.current(), cams = store.all()             // read once this change has its turn: never an older request's view
         lock.lock(); let had = vault; lock.unlock()
         var now = had
         if had?.folder.path != s.fullFolder {

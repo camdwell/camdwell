@@ -265,5 +265,33 @@ struct VaultTests {
         for id in ["one", "two"] { v.params(id, .h265, Rig.clip.sets); rig.feed(v, id, count: 60) }
         v.close()
         #expect(rig.files("Twin").count == 1 && rig.files("Twin (two)").count == 1)
+        // a third of the same name, even one that sorts first, does not take a folder that is already someone's
+        v.cameras([(id: "aaa", name: "Twin", keep: nil), (id: "one", name: "Twin", keep: nil), (id: "two", name: "Twin", keep: nil)])
+        rig.advance(5)
+        for id in ["aaa", "one", "two"] { v.params(id, .h265, Rig.clip.sets); rig.feed(v, id, count: 60) }
+        v.close()
+        #expect(rig.files("Twin").count == 2 && rig.files("Twin (two)").count == 2 && rig.files("Twin (aaa)").count == 1)
+    }
+
+    @Test("a camera that is removed or renamed keeps what it had in hand; after a stop nothing more is taken in")
+    func inHandAndStop() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        Self.start(v)
+        rig.feed(v, count: 100)
+        v.cameras([])                                                       // removed, with pictures in hand
+        v.drain()
+        let f = try #require(((try? FileManager.default.contentsOfDirectory(at: rig.dir.appendingPathComponent("Garden"), includingPropertiesForKeys: nil)) ?? []).first)
+        let file = try #require(((try? FileManager.default.contentsOfDirectory(at: f, includingPropertiesForKeys: nil)) ?? []).first)
+        if let p = MP4WriterTests.probe(file) { #expect(p.packets.first == 100) }
+        Self.start(v, name: "Pool")
+        rig.advance(5)
+        rig.feed(v, count: 100)
+        v.stop()
+        let before = rig.files("Pool")
+        #expect(before.count == 1 && !v.available)
+        rig.advance(5)
+        rig.feed(v, count: 100); v.drain()
+        #expect(rig.files("Pool") == before)
     }
 }
