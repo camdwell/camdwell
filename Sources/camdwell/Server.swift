@@ -56,6 +56,7 @@ struct Settings: Codable {
     var sensitivity: String? = nil      // low, medium (nil) or high
     var detector: String? = nil         // address of an object-detection service; nil = movement only
     var recorders: [String: [String: String]]? = nil    // logins of recorders whose footage can be looked back through: address -> user, pass
+    var archive: String? = nil          // a folder of recordings kept by a Synology Surveillance Station; nil = /mnt/surveillance when it is there
 }
 
 /// Cameras and settings, each in a small JSON file written atomically with owner-only permissions.
@@ -415,7 +416,7 @@ final class Server {
                 store.update { cs in if let k = cs.firstIndex(where: { $0.id == c.id }) { cs[k].audioKind = kind; cs[k].audioRate = rate } }
             }
         }
-        return ["lookBack": c.liveOnly == true ? viaRecorder : rec != nil, "recorder": c.nvrHost ?? "", "group": c.group ?? "", "liveOnly": c.liveOnly ?? false,
+        return ["lookBack": c.liveOnly == true ? viaRecorder : (rec != nil || archive?.folder(ip: c.ip) != nil), "recorder": c.nvrHost ?? "", "group": c.group ?? "", "liveOnly": c.liveOnly ?? false,
                 "id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
                 "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": c.ptzProfile != nil && c.ptzService != nil,
                 "trouble": i?.trouble ?? "", "detect": c.detect ?? "", "audio": kind, "audioRate": rate]
@@ -747,8 +748,12 @@ final class Server {
         // only a camera that is really here: the name goes into a folder path, and must not be able to point elsewhere
         guard let cam = store.all().first(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
         if cam.liveOnly == true, cam.nvrHost != nil, let t = Double(r.query["t"] ?? "") { recorderPlay(r, cam, t); return }
-        guard let rec, let t = Double(r.query["t"] ?? "") else { fail(r, "404 Not Found", "There is no recording."); return }
         let rate = min(max(Double(r.query["rate"] ?? "1") ?? 1, 0.25), 16)
+        // a moment this server did not record itself may be in the recordings another recorder keeps
+        if let t = Double(r.query["t"] ?? ""), rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let cur = archived(cam, t) {
+            archivePlay(r, cur, rate); return
+        }
+        guard let rec, let t = Double(r.query["t"] ?? "") else { fail(r, "404 Not Found", "There is no recording."); return }
         guard let k = rec.keyframe(id, atOrBefore: t), t - k.t <= 15, let p = rec.paramSet(id, k.pv), let track = FMP4.track(p.0, p.1) else {
             fail(r, "404 Not Found", "Nothing was recorded then."); return
         }
@@ -767,6 +772,35 @@ final class Server {
             f = n
             // no more than a second ahead of the viewer
             while (f.t - k.t) / rate - (Date().timeIntervalSince1970 - began) > 1.0 { usleep(40_000) }
+        }
+    }
+
+    /// The folder of recordings another recorder keeps (a Synology Surveillance Station's shared folder, read only).
+    private lazy var archive: RecordedArchive? = RecordedArchive(root: store.current().archive ?? "/mnt/surveillance")
+
+    /// A place in the archived recording of a camera, when the archive has that camera and that moment.
+    private func archived(_ cam: Camera, _ t: Double) -> ArchiveCursor? {
+        guard let a = archive, let folder = a.folder(ip: cam.ip) else { return nil }
+        return ArchiveCursor(a, folder: folder, at: t)
+    }
+
+    /// Plays archived footage to one viewer, paced like the server's own recording.
+    private func archivePlay(_ r: Request, _ cur: ArchiveCursor, _ rate: Double) {
+        guard let track = FMP4.track(cur.codec, cur.sets) else { fail(r, "404 Not Found", "That recording is in a form Camdwell cannot play."); return }
+        let first = cur.t
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(first)\r\nX-Mime: \(track.mime)\r\n\r\n"
+        guard tcpWrite(r.fd, Data(head.utf8) + FMP4.initSegment(track)) else { return }
+        var seq: UInt32 = 0, time: UInt64 = 0
+        let began = Date().timeIntervalSince1970
+        while true {
+            guard let nals = cur.read() else { return }
+            let was = cur.t, key = cur.key
+            let more = cur.advance()
+            let dur = more ? UInt32(min(max((cur.t - was) * 90_000, 1), 90_000)) : 3600
+            guard tcpWrite(r.fd, FMP4.fragment(sequence: seq, time: time, duration: dur, nals: nals, key: key)) else { return }
+            seq &+= 1; time += UInt64(dur)
+            guard more, cur.t - was <= 15 else { return }
+            while (cur.t - first) / rate - (Date().timeIntervalSince1970 - began) > 1.0 { usleep(40_000) }
         }
     }
 
@@ -894,6 +928,24 @@ final class Server {
     }
 
     private func playTo(_ id: String, _ t: Double, _ rate: Double, _ emit: (UInt8, Data) -> Bool) {
+        if rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let cam = store.all().first(where: { $0.id == id }),
+           let cur = archived(cam, t), let track = FMP4.track(cur.codec, cur.sets) {
+            let first = cur.t
+            guard emit(1, Data(track.mime.utf8)), emit(3, Data("\(first)".utf8)), emit(0, FMP4.initSegment(track)) else { return }
+            var seq: UInt32 = 0, time: UInt64 = 0
+            let began = Date().timeIntervalSince1970
+            while true {
+                guard let nals = cur.read() else { break }
+                let was = cur.t, key = cur.key
+                let more = cur.advance()
+                let dur = more ? UInt32(min(max((cur.t - was) * 90_000, 1), 90_000)) : 3600
+                guard emit(0, FMP4.fragment(sequence: seq, time: time, duration: dur, nals: nals, key: key)) else { return }
+                seq &+= 1; time += UInt64(dur)
+                guard more, cur.t - was <= 15 else { break }
+                while (cur.t - first) / rate - (Date().timeIntervalSince1970 - began) > 1.0 { usleep(40_000) }
+            }
+            _ = emit(2, Data()); return
+        }
         guard let rec, let k = rec.keyframe(id, atOrBefore: t), t - k.t <= 15, let p = rec.paramSet(id, k.pv), let track = FMP4.track(p.0, p.1) else {
             _ = emit(2, Data("Nothing was recorded then".utf8)); return
         }
