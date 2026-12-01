@@ -248,3 +248,120 @@ public enum FMP4 {
         return out
     }
 }
+
+// MARK: recording files
+
+/// A recording file is ordinary fragmented MP4: a header, then one self-contained piece per stretch of video (a
+/// complete picture and what follows it, with the sound of the same stretch). Any player opens it, and a file cut
+/// short by a power cut plays up to its last whole piece.
+extension FMP4 {
+    public struct Picture {
+        public var nals: [Data]
+        public var key: Bool
+        /// How long it is shown, in units of 1/90000 s.
+        public var duration: UInt32
+        public init(nals: [Data], key: Bool, duration: UInt32) { self.nals = nals; self.key = key; self.duration = duration }
+    }
+
+    /// The name a sound format goes by inside an MP4 file.
+    private static func soundEntry(_ f: AudioFormat) -> [UInt8] {
+        let rate = UInt32(clamping: f.rate) & 0xffff, channels = min(max(f.channels, 1), 8)
+        let head: [[UInt8]] = [[0, 0, 0, 0, 0, 0], u16(1), u32(0), u32(0), u16(channels), u16(16), u16(0), u16(0), u32(rate << 16)]
+        switch f.kind {
+        case .aac:
+            let asc = [UInt8](f.aacConfig)
+            let dsi: [UInt8] = [0x05, UInt8(asc.count)] + asc
+            let dcd: [UInt8] = [0x04, UInt8(13 + dsi.count), 0x40, 0x15, 0, 0, 0] + u32(0) + u32(0) + dsi
+            let esd: [UInt8] = [0x03, UInt8(3 + dcd.count + 3), 0, 2, 0] + dcd + [0x06, 0x01, 0x02]
+            return box("mp4a", head.flatMap { $0 }, full("esds", esd))
+        case .pcmu: return box("ulaw", head.flatMap { $0 })
+        case .pcma: return box("alaw", head.flatMap { $0 })
+        }
+    }
+
+    private static func videoEntry(_ t: VideoTrack) -> [UInt8] {
+        var config: [UInt8]
+        if t.codec == .h264 {
+            let sps = [UInt8](t.sets[0]), pps = [UInt8](t.sets[1])
+            config = box("avcC", [1, sps[1], sps[2], sps[3], 0xff, 0xe1], u16(sps.count), sps, [1], u16(pps.count), pps)
+        } else {
+            var body: [UInt8] = [1] + Array(t.ptl[0...11])
+            body += [0xf0, 0x00, 0xfc, 0xfc | t.chroma, 0xf8 | t.lumaDepth, 0xf8 | t.chromaDepth, 0, 0, 0x0f, 3]
+            for (i, type) in [UInt8(32), 33, 34].enumerated() {
+                let s = [UInt8](t.sets[i])
+                body += [0x80 | type] + u16(1) + u16(s.count) + s
+            }
+            config = box("hvcC", body)
+        }
+        return box(t.codec == .h264 ? "avc1" : "hvc1",
+                   [0, 0, 0, 0, 0, 0], u16(1), [UInt8](repeating: 0, count: 16), u16(t.width), u16(t.height),
+                   u32(0x0048_0000), u32(0x0048_0000), u32(0), u16(1), [UInt8](repeating: 0, count: 32), u16(0x18), [0xff, 0xff], config)
+    }
+
+    private static let emptyTables: [[UInt8]] = [full("stts", u32(0)), full("stsc", u32(0)), full("stsz", u32(0), u32(0)), full("stco", u32(0))]
+
+    /// The start of a recording file. `sound` is nil for a camera that sends none.
+    /// Sound time is counted in samples (the sound's own rate), picture time in 1/90000 s.
+    public static func recordingHeader(_ t: VideoTrack, sound: AudioFormat?) -> Data {
+        func trak(id: UInt32, handler: String, scale: UInt32, entry: [UInt8], media: [UInt8], volume: [UInt8], w: Int, h: Int) -> [UInt8] {
+            let stbl = box("stbl", full("stsd", u32(1), entry), emptyTables.flatMap { $0 })
+            let minf = box("minf", media, box("dinf", full("dref", u32(1), full("url ", flags: 1))), stbl)
+            let mdia = box("mdia", full("mdhd", u32(0), u32(0), u32(scale), u32(0), [0x55, 0xc4, 0, 0]),
+                           full("hdlr", u32(0), Array(handler.utf8), u32(0), u32(0), u32(0), Array("Camdwell\0".utf8)), minf)
+            return box("trak", full("tkhd", flags: 3, u32(0), u32(0), u32(id), u32(0), u32(0), u32(0), u32(0), [0, 0, 0, 0], volume, matrix,
+                                    u32(UInt32(w) << 16), u32(UInt32(h) << 16)), mdia)
+        }
+        var traks = trak(id: 1, handler: "vide", scale: timescale, entry: videoEntry(t), media: full("vmhd", flags: 1, [0, 0, 0, 0, 0, 0, 0, 0]),
+                         volume: [0, 0, 0, 0], w: t.width, h: t.height)
+        var trex = full("trex", u32(1), u32(1), u32(0), u32(0), u32(0))
+        if let s = sound {
+            traks += trak(id: 2, handler: "soun", scale: UInt32(clamping: max(s.rate, 1)), entry: soundEntry(s), media: full("smhd", [0, 0, 0, 0]),
+                          volume: [1, 0, 0, 0], w: 0, h: 0)
+            trex += full("trex", u32(2), u32(1), u32(0), u32(0), u32(0))
+        }
+        let mvhd = full("mvhd", u32(0), u32(0), u32(timescale), u32(0), u32(0x10000), [1, 0, 0, 0], u32(0), u32(0), matrix,
+                        [UInt8](repeating: 0, count: 24), u32(sound == nil ? 2 : 3))
+        let ftyp = box("ftyp", Array("isom".utf8), u32(0x200), Array("isomiso6mp41".utf8), Array((t.codec == .h264 ? "avc1" : "hvc1").utf8))
+        return Data(ftyp + box("moov", mvhd, traks, box("mvex", trex)))
+    }
+
+    /// One piece of a recording: some pictures in order (the first of a file must be a complete one) and the sound
+    /// of the same stretch. `videoTime` is in 1/90000 s and `soundTime` in samples, both counted from the start of
+    /// the file. AAC sound comes as whole frames of 1024 samples; G.711 as bytes, one sample each.
+    public static func recordingFragment(sequence: UInt32, videoTime: UInt64, pictures: [Picture],
+                                         sound: AudioFormat? = nil, soundTime: UInt64 = 0, packets: [Data] = []) -> Data {
+        var videoBytes = 0
+        var sizes = [UInt32]()
+        for p in pictures { let n = p.nals.reduce(0) { $0 + 4 + $1.count }; sizes.append(UInt32(n)); videoBytes += n }
+        let soundBytes = packets.reduce(0) { $0 + $1.count }
+        let withSound = sound != nil && soundBytes > 0
+        func moof(_ offset: UInt32) -> [UInt8] {
+            var entries = [UInt8]()
+            for (i, p) in pictures.enumerated() { entries += u32(p.duration) + u32(sizes[i]) + u32(p.key ? 0x0200_0000 : 0x0101_0000) }
+            var trafs = box("traf", full("tfhd", flags: 0x020000, u32(1)), full("tfdt", version: 1, u64(videoTime)),
+                            full("trun", flags: 0x000701, u32(UInt32(pictures.count)), u32(offset), entries))
+            if withSound, let s = sound {
+                let at = u32(offset + UInt32(videoBytes))
+                if s.kind == .aac {
+                    var each = [UInt8]()
+                    for f in packets { each += u32(UInt32(f.count)) }
+                    trafs += box("traf", full("tfhd", flags: 0x020008, u32(2), u32(1024)), full("tfdt", version: 1, u64(soundTime)),
+                                 full("trun", flags: 0x000201, u32(UInt32(packets.count)), at, each))
+                } else {
+                    // G.711: every byte is one sample of one tick, so nothing needs saying per sample
+                    let frame = UInt32(min(max(s.channels, 1), 8))
+                    trafs += box("traf", full("tfhd", flags: 0x020018, u32(2), u32(1), u32(frame)), full("tfdt", version: 1, u64(soundTime)),
+                                 full("trun", flags: 0x000001, u32(UInt32(soundBytes) / frame), at))
+                }
+            }
+            return box("moof", full("mfhd", u32(sequence)), trafs)
+        }
+        let head = moof(UInt32(moof(0).count + 8))
+        var out = Data(capacity: head.count + 8 + videoBytes + soundBytes)
+        out.append(contentsOf: head)
+        out.append(contentsOf: u32(UInt32(videoBytes + (withSound ? soundBytes : 0) + 8)) + Array("mdat".utf8))
+        for p in pictures { for n in p.nals { out.append(contentsOf: u32(UInt32(n.count))); out.append(n) } }
+        if withSound { for f in packets { out.append(f) } }
+        return out
+    }
+}
