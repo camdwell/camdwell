@@ -135,6 +135,23 @@ struct ArchiveTests {
         #expect(abs(long.samples[i].t - 3.0 * 9.0 / 5.96) < 0.01)
     }
 
+    @Test("an AAC frame stored with an ADTS header in front is handed out bare; a bare one is left alone")
+    func adts() {
+        // a header as a Surveillance Station writes it (16 kHz, one channel, no checksum) in front of 256 bytes of frame
+        let frame = Data((0..<256).map { UInt8(truncatingIfNeeded: $0 &* 7 &+ 1) })
+        let total = frame.count + 7
+        let head = Data([0xff, 0xf1, 0x60, 0x40 | UInt8(total >> 11 & 3), UInt8(total >> 3 & 0xff), UInt8(total & 7) << 5 | 0x1f, 0xfc])
+        #expect(MP4File.bareAAC(head + frame) == frame)
+        #expect(MP4File.bareAAC(frame) == frame)
+        // bytes that only look like the mark, with a length that is not this packet's, are not a header
+        var odd = head + frame; odd[4] = 0x7f
+        #expect(MP4File.bareAAC(odd) == odd)
+        // with a checksum the header is two bytes longer
+        let total9 = frame.count + 9
+        let head9 = Data([0xff, 0xf0, 0x60, 0x40 | UInt8(total9 >> 11 & 3), UInt8(total9 >> 3 & 0xff), UInt8(total9 & 7) << 5 | 0x1f, 0xfc, 0, 0])
+        #expect(MP4File.bareAAC(head9 + frame) == frame)
+    }
+
     @Test("a moment with nothing recorded gives nothing")
     func gaps() throws {
         let a = try #require(RecordedArchive(root: Self.root))

@@ -73,7 +73,21 @@ public final class MP4File {
         handle.seek(toFileOffset: s.offset)
         let d = handle.readData(ofLength: s.size)
         lock.unlock()
-        return d.count == s.size ? d : nil
+        guard d.count == s.size else { return nil }
+        return sound?.kind == .aac ? MP4File.bareAAC(d) : d
+    }
+
+    /// One AAC frame without the "ADTS" header some recorders leave in front of it inside the file: players are
+    /// given the bare frame. A frame that has no such header is returned as it is.
+    static func bareAAC(_ d: Data) -> Data {
+        let b = [UInt8](d.prefix(9))
+        // twelve set bits, then a layer of zero: the mark of an ADTS header; it is 7 bytes, or 9 with its checksum
+        guard b.count >= 7, b[0] == 0xff, b[1] & 0xf6 == 0xf0 else { return d }
+        let head = b[1] & 1 == 1 ? 7 : 9
+        // the header gives the frame's whole length: it must be this packet's, or this is not a header at all
+        let length = Int(b[3] & 3) << 11 | Int(b[4]) << 3 | Int(b[5]) >> 5
+        guard length == d.count, d.count > head else { return d }
+        return d.subdata(in: (d.startIndex + head)..<d.endIndex)
     }
 
     deinit { try? handle.close() }
