@@ -57,6 +57,10 @@ struct Settings: Codable {
     var detector: String? = nil         // address of an object-detection service; nil = movement only
     var recorders: [String: [String: String]]? = nil    // logins of recorders whose footage can be looked back through: address -> user, pass
     var archive: String? = nil          // a folder of recordings kept by a Synology Surveillance Station; nil = /mnt/surveillance when it is there
+    var fullFolder: String? = nil       // where full-quality recordings go; nil = full-quality recording is off
+    var fullFolderUsed: String? = nil   // the folder that has held them before: its marker must be there, or the disk is not
+    var fullDays: Double? = nil         // nil = 5
+    var fullCameras: [String: FullRule]? = nil      // the cameras recorded in full quality (by id), and what is kept of each
 }
 
 /// Cameras and settings, each in a small JSON file written atomically with owner-only permissions.
@@ -312,6 +316,9 @@ final class Server {
     private var failures = 0
     private var lockedUntil = 0.0
     private var rec: Recording?
+    /// The full-quality recording, when a folder has been chosen for it, and the connections that feed it.
+    private var vault: Vault?
+    private var fullFeeds = [String: FullFeed]()
     private var ptz = [String: OnvifClient]()
     let events: EventLog
     private var tidy: DispatchSourceTimer?
@@ -352,6 +359,7 @@ final class Server {
             log(r.available ? "Recording to \(folder.path), keeping \(Int(s.recDays ?? 3)) days" : "Recording paused: " + r.notice)
         } else { log("Recording is switched off") }
         for c in store.all() where !(c.liveOnly ?? false) { feeds[c.id] = newFeed(c); feeds[c.id]?.start() }
+        syncFull()
         // view-only cameras are connected when someone looks at them, and let go a little after the last viewer leaves
         let it = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         it.schedule(deadline: .now() + 20, repeating: 20)
@@ -396,6 +404,64 @@ final class Server {
         for (id, f) in feeds where !ids.contains(id) { f.stop(); feeds[id] = nil }
         for c in cams where feeds[c.id] == nil && !(c.liveOnly ?? false) { let f = newFeed(c); feeds[c.id] = f; f.start() }
         lock.unlock()
+        syncFull()
+    }
+
+    /// Brings the full-quality recording into line with the settings: the folder, which cameras, and what is kept.
+    private func syncFull() {
+        let s = store.current(), cams = store.all()
+        lock.lock(); defer { lock.unlock() }
+        guard let path = s.fullFolder else {
+            for f in fullFeeds.values { f.stop() }
+            fullFeeds = [:]; vault = nil
+            return
+        }
+        if vault?.folder.path != path {
+            for f in fullFeeds.values { f.stop() }
+            fullFeeds = [:]
+            let v = Vault(folder: URL(fileURLWithPath: path, isDirectory: true), usedBefore: s.fullFolderUsed == path)
+            v.onState = { ok, note in log(ok ? "Full-quality recording" + (note.isEmpty ? " is on" : ": " + note) : "Full-quality recording paused: " + note) }
+            if v.markerFound, s.fullFolderUsed != path { store.updateSettings { $0.fullFolderUsed = path } }
+            log(v.available ? "Full-quality recording to \(path)" : "Full-quality recording paused: " + v.notice)
+            vault = v
+        }
+        guard let v = vault else { return }
+        let days = s.fullDays ?? 5
+        v.keepDefault = Vault.Keep(days: days)
+        let rules = s.fullCameras ?? [:]
+        // only cameras that are here and have a full-quality address
+        let chosen = cams.filter { rules[$0.id] != nil && URL(string: $0.mainURL)?.host != nil }
+        v.cameras(chosen.map { c in
+            let r = rules[c.id]!
+            return (id: c.id, name: c.name, keep: Vault.Keep(days: r.days ?? days, bytes: Int64((r.gb ?? 0) * 1e9)))
+        })
+        let ids = Set(chosen.map { $0.id })
+        for (id, f) in fullFeeds where !ids.contains(id) || chosen.first(where: { $0.id == id }).map({ $0.mainURL != f.cam.mainURL || $0.user != f.cam.user || $0.password != f.cam.password }) == true {
+            f.stop(); fullFeeds[id] = nil
+        }
+        for c in chosen where fullFeeds[c.id] == nil { let f = FullFeed(c, vault: v); fullFeeds[c.id] = f; f.start() }
+    }
+
+    private func fullJSON() -> [String: Any] {
+        let s = store.current(), cams = store.all()
+        lock.lock(); let v = vault, feeds = fullFeeds; lock.unlock()
+        let rules = s.fullCameras ?? [:]
+        let health = Dictionary(uniqueKeysWithValues: (v?.health() ?? []).map { ($0.camera, $0) })
+        var list = [[String: Any]]()
+        for c in cams where rules[c.id] != nil {
+            var one: [String: Any] = ["id": c.id, "name": c.name, "status": feeds[c.id]?.status ?? (URL(string: c.mainURL)?.host == nil ? "This camera has no full-quality address." : "Not connected")]
+            if let d = rules[c.id]?.days { one["days"] = d }
+            if let g = rules[c.id]?.gb { one["gb"] = g }
+            if let h = health[c.id] {
+                one["files"] = h.files; one["bytes"] = h.bytes; one["oldest"] = h.oldest; one["dropped"] = h.dropped
+                one["errors"] = h.errors; one["lastError"] = h.lastError; one["lastWrite"] = h.lastWrite
+            }
+            list.append(one)
+        }
+        var out: [String: Any] = ["on": s.fullFolder != nil, "days": s.fullDays ?? 5, "cameras": list, "now": Date().timeIntervalSince1970]
+        if let p = s.fullFolder { out["path"] = p }
+        if let v { out["available"] = v.available; out["notice"] = v.notice; out["usedBytes"] = v.bytesOnDisk }
+        return out
     }
 
     // MARK: answering
@@ -627,6 +693,44 @@ final class Server {
             if restart { out["restartNeeded"] = true }
             usleep(400_000)                              // let a change of folder take hold before reporting on it
             json(r, restart ? out : recordingJSON())
+        case ("GET", "/api/full"):
+            json(r, fullJSON())
+        case ("POST", "/api/full"):
+            // Full-quality recording: "folder" (a full path; empty switches it off), "days" (the standard number kept),
+            // "cameras" (id -> {} or {"days":..,"gb":..}; the cameras named are the ones recorded).
+            let b = body(r)
+            var problem = ""
+            if let f = (b["folder"] as? String)?.trimmingCharacters(in: .whitespaces) {
+                if f.isEmpty { store.updateSettings { $0.fullFolder = nil } }
+                else if !f.hasPrefix("/") { problem = "A folder is given by its full path, starting with /" }
+                else {
+                    // A folder used before is taken as it is, there or not (a share may be away for a moment). A new
+                    // one must be there already: Camdwell does not make the place a share is meant to be mounted at.
+                    let u = URL(fileURLWithPath: f, isDirectory: true)
+                    var isDir: ObjCBool = false
+                    let there = FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir) && isDir.boolValue
+                    if store.current().fullFolderUsed == u.path { store.updateSettings { $0.fullFolder = u.path } }
+                    else if !there || !FileManager.default.isWritableFile(atPath: u.path) {
+                        problem = "Camdwell cannot write to \(f). Check that the folder exists (a share must be connected first) and that the service may write there."
+                    } else { store.updateSettings { $0.fullFolder = u.path; $0.fullFolderUsed = nil } }
+                }
+            }
+            if let d = b["days"] as? Double, d >= 1, d <= 365 { store.updateSettings { $0.fullDays = d } }
+            if let cs = b["cameras"] as? [String: Any] {
+                let known = Set(store.all().map { $0.id })
+                var rules = [String: FullRule]()
+                for (id, v) in cs where known.contains(id) {
+                    let o = v as? [String: Any] ?? [:]
+                    var rule = FullRule()
+                    if let d = o["days"] as? Double, d >= 1, d <= 365 { rule.days = d }
+                    if let g = o["gb"] as? Double, g >= 1, g <= 100_000 { rule.gb = g }
+                    rules[id] = rule
+                }
+                store.updateSettings { $0.fullCameras = rules }
+            }
+            if !problem.isEmpty { fail(r, "400 Bad Request", problem); return }
+            syncFull()
+            json(r, fullJSON())
         case ("POST", "/api/recording/delete"):
             rec?.wipe()
             events.wipe()

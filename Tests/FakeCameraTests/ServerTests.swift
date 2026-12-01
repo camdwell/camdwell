@@ -110,10 +110,10 @@ struct ServerTests {
         let first = s.get("/api/state")
         #expect(first.json["needsSetup"] as? Bool == true)
         #expect(first.head.contains("X-Content-Type-Options: nosniff") && first.head.contains("X-Frame-Options: DENY"))
-        for path in ["/api/recording", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/event/x.jpg", "/api/ptz?id=x"] {
+        for path in ["/api/recording", "/api/full", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/event/x.jpg", "/api/ptz?id=x"] {
             #expect(s.get(path).status == 401, "\(path) answered without a password")
         }
-        for path in ["/api/remove", "/api/recording", "/api/recording/delete", "/api/add-address", "/api/password", "/api/import-list", "/api/scan"] {
+        for path in ["/api/remove", "/api/recording", "/api/full", "/api/recording/delete", "/api/add-address", "/api/password", "/api/import-list", "/api/scan"] {
             #expect(s.post(path, ["id": "x"]).status == 401, "\(path) answered without a password")
         }
         #expect(s.post("/api/setup", ["password": "short"]).status == 400)
@@ -238,5 +238,71 @@ struct ServerTests {
         let stopped = sizes()
         usleep(2_500_000)
         #expect(sizes() == stopped, "a removed camera was still being written to disk")
+    }
+    @Test("full-quality recording: switched on for a camera, ordinary MP4 files appear; a share that is not there is refused", .timeLimit(.minutes(3)))
+    func fullQuality() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let cam = FakeCamera(genericProfile(codec: .h265, audio: .aac))
+        defer { cam.stop() }
+        #expect(s.post("/api/setup", ["password": "test-" + randomToken(8)]).status == 200)
+        let c = cam.creds()
+        #expect(s.post("/api/add-address", ["url": cam.url("main"), "user": c.user, "password": c.password, "name": "Back/Yard"]).status == 200)
+        var id = ""
+        #expect(s.wait(30, "/api/state") { st in
+            id = ((st["cameras"] as? [[String: Any]])?.first?["id"] as? String) ?? ""
+            return !id.isEmpty
+        })
+        #expect(s.get("/api/full").json["on"] as? Bool == false)                // off until a folder is chosen
+
+        // a folder that is not there is not made: a share has to be connected first
+        let folder = s.data.appendingPathComponent("share")
+        #expect(s.post("/api/full", ["folder": folder.path, "cameras": [id: [:] as [String: Any]]]).status == 400)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(s.post("/api/full", ["folder": "relative/path"]).status == 400)
+
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let on = s.post("/api/full", ["folder": folder.path, "days": 2.0, "cameras": [id: ["gb": 5.0], "no-such-camera": [:] as [String: Any]]])
+        #expect(on.status == 200, "\(String(decoding: on.body, as: UTF8.self))")
+        #expect((on.json["cameras"] as? [[String: Any]])?.count == 1)
+
+        // the file is named for the camera (made safe for a folder) and is being added to
+        var file: URL?
+        #expect(s.wait(40, "/api/full") { j in
+            guard let one = (j["cameras"] as? [[String: Any]])?.first, (one["bytes"] as? Int ?? 0) > 30_000 else { return false }
+            let dir = folder.appendingPathComponent("Back-Yard")
+            for day in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] {
+                file = (try? FileManager.default.contentsOfDirectory(at: day, includingPropertiesForKeys: nil))?.first { $0.pathExtension == "mp4" }
+            }
+            return file != nil
+        }, "no full-quality file appeared")
+        let full = s.get("/api/full").json
+        #expect(full["available"] as? Bool == true && full["notice"] as? String == "")
+        let one = try #require((full["cameras"] as? [[String: Any]])?.first)
+        #expect(one["errors"] as? Int == 0 && one["dropped"] as? Int == 0 && one["gb"] as? Double == 5)
+        let u = try #require(file)
+        #expect(Self.boxes(try Data(contentsOf: u)).prefix(3) == ["ftyp", "moov", "moof"])
+        if let p = MP4WriterTests.probe(u) {
+            #expect(p.streams.first?.hasPrefix("video,hevc,") == true && p.streams.count == 2, "\(p.streams) \(p.errors)")
+            #expect((p.packets.first ?? 0) > 10)
+        }
+
+        // the server is killed and started again: it carries on in the same folder, in a new file
+        s.kill()
+        s.start()
+        #expect(s.wait(40, "/api/full") { ((($0["cameras"] as? [[String: Any]])?.first)?["files"] as? Int ?? 0) >= 2 }, "recording did not take up again after a restart")
+
+        // switched off for the camera: its connection is let go and nothing more is written
+        #expect(s.post("/api/full", ["cameras": [:] as [String: Any]]).status == 200)
+        usleep(1_500_000)
+        func total() -> Int {
+            var n = 0
+            let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+            while let f = e?.nextObject() as? URL { n += (try? f.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0 }
+            return n
+        }
+        let stopped = total()
+        usleep(2_500_000)
+        #expect(total() == stopped)
     }
 }
