@@ -153,8 +153,7 @@ struct VaultTests {
         try FileManager.default.moveItem(at: aside, to: rig.dir)           // and is mounted again
         v.housekeepNow()
         #expect(v.available && v.notice == "")
-        Self.start(v)
-        rig.feed(v, count: 100)
+        rig.feed(v, count: 100)                                            // the camera never left, and does not say its settings again
         v.close()
         #expect(rig.files("Garden").count == 2)
     }
@@ -218,6 +217,24 @@ struct VaultTests {
         rig.advance(86_400)
         v.housekeepNow(); v.drain()
         #expect(!FileManager.default.fileExists(atPath: rig.dir.appendingPathComponent("Gate").path))
+    }
+
+    @Test("a camera that sends a complete picture only rarely loses nothing: a long stretch is written in parts")
+    func longStretch() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        Self.start(v)
+        let key = try #require(Rig.clip.frames.first { Rig.isKey($0) }), other = try #require(Rig.clip.frames.first { !Rig.isKey($0) })
+        v.append("cam", key, key: true, rtp: 0)
+        for n in 1...3200 { v.append("cam", other, key: false, rtp: UInt32(n) * 3600); rig.advance(0.04) }
+        v.close()
+        let f = try #require(v.files("cam").first)
+        #expect(v.files("cam").count == 1)
+        #expect(v.health().first?.dropped == 0 && v.health().first?.errors == 0)
+        let pieces = MP4WriterTests.boxes(try Data(contentsOf: f.url)).filter { $0.0 == "moof" }.count
+        #expect(pieces == 3)                                               // 1500, 1500 and the rest
+        guard let p = MP4WriterTests.probe(f.url) else { return }
+        #expect(p.packets.first == 3201)
     }
 
     @Test("a second start finds what is there, and carries on in new files")

@@ -272,7 +272,9 @@ struct ServerTests {
             guard let one = (j["cameras"] as? [[String: Any]])?.first, (one["bytes"] as? Int ?? 0) > 30_000 else { return false }
             let dir = folder.appendingPathComponent("Back-Yard")
             for day in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] {
-                file = (try? FileManager.default.contentsOfDirectory(at: day, includingPropertiesForKeys: nil))?.first { $0.pathExtension == "mp4" }
+                let all = ((try? FileManager.default.contentsOfDirectory(at: day, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "mp4" }
+                guard all.count == 1 else { return false }                  // one camera, one stretch of time: one file, not a trail of them
+                file = all.first
             }
             return file != nil
         }, "no full-quality file appeared")

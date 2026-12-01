@@ -58,7 +58,8 @@ struct Settings: Codable {
     var recorders: [String: [String: String]]? = nil    // logins of recorders whose footage can be looked back through: address -> user, pass
     var archive: String? = nil          // a folder of recordings kept by a Synology Surveillance Station; nil = /mnt/surveillance when it is there
     var fullFolder: String? = nil       // where full-quality recordings go; nil = full-quality recording is off
-    var fullFolderUsed: String? = nil   // the folder that has held them before: its marker must be there, or the disk is not
+    var fullFolderUsed: String? = nil   // (as written by earlier builds: the one folder used before)
+    var fullFoldersUsed: [String]? = nil    // every folder that has held them: such a folder's marker must be there, or its disk is not
     var fullDays: Double? = nil         // nil = 5
     var fullCameras: [String: FullRule]? = nil      // the cameras recorded in full quality (by id), and what is kept of each
 }
@@ -319,6 +320,14 @@ final class Server {
     /// The full-quality recording, when a folder has been chosen for it, and the connections that feed it.
     private var vault: Vault?
     private var fullFeeds = [String: FullFeed]()
+    private let fullLock = NSLock()
+
+    /// Before the program stops: what each camera has in hand is written and its file closed.
+    func finish() {
+        lock.lock(); let v = vault, old = fullFeeds; fullFeeds = [:]; lock.unlock()
+        for f in old.values { f.stop() }
+        v?.stop()
+    }
     private var ptz = [String: OnvifClient]()
     let events: EventLog
     private var tidy: DispatchSourceTimer?
@@ -410,22 +419,27 @@ final class Server {
     /// Brings the full-quality recording into line with the settings: the folder, which cameras, and what is kept.
     private func syncFull() {
         let s = store.current(), cams = store.all()
+        fullLock.lock(); defer { fullLock.unlock() }            // one change at a time; the server's own lock is not held over the disk
+        lock.lock(); let had = vault; lock.unlock()
+        var now = had
+        if had?.folder.path != s.fullFolder {
+            // the folder changed, or recording was switched off: the old connections go, and what they had in hand is written
+            lock.lock(); let old = fullFeeds; fullFeeds = [:]; vault = nil; lock.unlock()
+            for f in old.values { f.stop() }
+            had?.stop()
+            now = nil
+            if let path = s.fullFolder {
+                let used = (s.fullFoldersUsed ?? []) + (s.fullFolderUsed.map { [$0] } ?? [])
+                let v = Vault(folder: URL(fileURLWithPath: path, isDirectory: true), usedBefore: used.contains(path))
+                v.onState = { ok, note in log(ok ? "Full-quality recording" + (note.isEmpty ? " is on" : ": " + note) : "Full-quality recording paused: " + note) }
+                if v.markerFound, !used.contains(path) { store.updateSettings { $0.fullFoldersUsed = ($0.fullFoldersUsed ?? []) + [path] } }
+                log(v.available ? "Full-quality recording to \(path)" : "Full-quality recording paused: " + v.notice)
+                now = v
+            }
+        }
         lock.lock(); defer { lock.unlock() }
-        guard let path = s.fullFolder else {
-            for f in fullFeeds.values { f.stop() }
-            fullFeeds = [:]; vault = nil
-            return
-        }
-        if vault?.folder.path != path {
-            for f in fullFeeds.values { f.stop() }
-            fullFeeds = [:]
-            let v = Vault(folder: URL(fileURLWithPath: path, isDirectory: true), usedBefore: s.fullFolderUsed == path)
-            v.onState = { ok, note in log(ok ? "Full-quality recording" + (note.isEmpty ? " is on" : ": " + note) : "Full-quality recording paused: " + note) }
-            if v.markerFound, s.fullFolderUsed != path { store.updateSettings { $0.fullFolderUsed = path } }
-            log(v.available ? "Full-quality recording to \(path)" : "Full-quality recording paused: " + v.notice)
-            vault = v
-        }
-        guard let v = vault else { return }
+        vault = now
+        guard let v = now else { return }
         let days = s.fullDays ?? 5
         v.keepDefault = Vault.Keep(days: days)
         let rules = s.fullCameras ?? [:]
@@ -709,10 +723,11 @@ final class Server {
                     let u = URL(fileURLWithPath: f, isDirectory: true)
                     var isDir: ObjCBool = false
                     let there = FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir) && isDir.boolValue
-                    if store.current().fullFolderUsed == u.path { store.updateSettings { $0.fullFolder = u.path } }
+                    let cur = store.current()
+                    if (cur.fullFoldersUsed ?? []).contains(u.path) || cur.fullFolderUsed == u.path { store.updateSettings { $0.fullFolder = u.path } }
                     else if !there || !FileManager.default.isWritableFile(atPath: u.path) {
                         problem = "Camdwell cannot write to \(f). Check that the folder exists (a share must be connected first) and that the service may write there."
-                    } else { store.updateSettings { $0.fullFolder = u.path; $0.fullFolderUsed = nil } }
+                    } else { store.updateSettings { $0.fullFolder = u.path } }
                 }
             }
             if let d = b["days"] as? Double, d >= 1, d <= 365 { store.updateSettings { $0.fullDays = d } }

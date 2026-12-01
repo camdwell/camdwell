@@ -283,7 +283,9 @@ extension FMP4 {
         var config: [UInt8]
         if t.codec == .h264 {
             let sps = [UInt8](t.sets[0]), pps = [UInt8](t.sets[1])
-            config = box("avcC", [1, sps[1], sps[2], sps[3], 0xff, 0xe1], u16(sps.count), sps, [1], u16(pps.count), pps)
+            // the High profiles carry four more bytes (picture format and depth: 4:2:0, 8 bits, as cameras send)
+            let more: [UInt8] = [100, 110, 122, 144].contains(sps[1]) ? [0xfc | 1, 0xf8, 0xf8, 0] : []
+            config = box("avcC", [1, sps[1], sps[2], sps[3], 0xff, 0xe1], u16(sps.count), sps, [1], u16(pps.count), pps, more)
         } else {
             var body: [UInt8] = [1] + Array(t.ptl[0...11])
             body += [0xf0, 0x00, 0xfc, 0xfc | t.chroma, 0xf8 | t.lumaDepth, 0xf8 | t.chromaDepth, 0, 0, 0x0f, 3]

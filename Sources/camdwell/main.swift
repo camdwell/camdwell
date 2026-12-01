@@ -22,4 +22,14 @@ let dataDir: URL = {
 log("Camdwell server 0.4.3 · data in \(dataDir.path)")
 let store = Store(dir: dataDir)
 log("\(store.all().count) camera pictures saved\(store.current().passwordHash.isEmpty ? " · waiting for a password to be chosen in the browser" : "")")
-Server(store: store).run(port: port)
+let server = Server(store: store)
+// Asked to stop (by the service manager, or Ctrl-C): the recording in hand is written and its files closed first.
+signal(SIGTERM, SIG_IGN); signal(SIGINT, SIG_IGN)
+let stopping = [SIGTERM, SIGINT].map { sig -> DispatchSourceSignal in
+    let src = DispatchSource.makeSignalSource(signal: sig, queue: DispatchQueue.global())
+    src.setEventHandler { log("Stopping"); server.finish(); exit(0) }
+    src.resume()
+    return src
+}
+server.run(port: port)
+_ = stopping
