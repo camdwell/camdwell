@@ -80,6 +80,61 @@ struct ArchiveTests {
         #expect(abs(last - (start + 6.0 + 3.96)) < 0.01)
     }
 
+    @Test("the sound kept with a recording is read: G.711 grouped into packets, AAC frame by frame")
+    func sound() throws {
+        let a = try #require(RecordedArchive(root: Self.root))
+        let g = try #require(MP4File(path: a.pieces("Garden")[0].path))
+        #expect(g.sound == AudioFormat(kind: .pcmu, rate: 8000, channels: 1))
+        // six seconds at 8000 samples a second, in packets of at most 800 bytes, none missing
+        #expect(g.packets.reduce(0) { $0 + $1.size } == 48000)
+        #expect(g.packets.count >= 60 && g.packets.count <= 600)
+        #expect(g.packet(0)?.count == g.packets[0].size)
+        let l = try #require(MP4File(path: a.pieces("Living Room")[0].path))
+        #expect(l.sound == AudioFormat(kind: .aac, rate: 16000, channels: 1))
+        #expect(l.packets.count >= 78 && l.packets.count <= 82)          // 1024 samples a frame at 16 kHz for 5 s
+        #expect((l.packet(3)?.count ?? 0) > 0)
+    }
+
+    @Test("sound is handed out as it falls due, and runs on into the next file")
+    func soundCursor() throws {
+        let a = try #require(RecordedArchive(root: Self.root))
+        let start = 1796036598.352
+        let s = try #require(ArchiveSound(a, folder: "Garden", at: start + 5.0))
+        #expect(s.format.kind == .pcmu)
+        // nothing is due before the moment asked for; one second later, one second of sound
+        #expect(s.next(until: start + 4.9).isEmpty)
+        let first = s.next(until: start + 5.95).reduce(0) { $0 + $1.count }
+        #expect(first >= 7000 && first <= 8200)
+        // across the join: the rest of the first file and all four seconds of the second
+        var rest = 0
+        for _ in 0..<50 { let b = s.next(until: start + 60); if b.isEmpty { break }; rest += b.reduce(0) { $0 + $1.count } }
+        #expect(first + rest >= 39000 && first + rest <= 40100)           // one second of the first file and four of the next
+        #expect(ArchiveSound(a, folder: "Garden", at: start - 60) == nil)
+    }
+
+    @Test("pictures stamped at a nominal rate are stretched to the file's real length; true ones are left alone")
+    func stretch() throws {
+        let a = try #require(RecordedArchive(root: Self.root))
+        let path = a.pieces("Garden")[0].path
+        // the fixture is true to time (pictures and sound both run six seconds): nothing changes, whatever span is claimed nearby
+        #expect(abs(try #require(MP4File(path: path)).duration - 5.96) < 0.01)
+        #expect(abs(try #require(MP4File(path: path, span: 6.0)).duration - 5.96) < 0.01)
+        // a copy with its sound track hidden and a real span of nine seconds: the pictures spread over the nine
+        var d = try Data(contentsOf: URL(fileURLWithPath: path))
+        let soun = try #require(d.range(of: Data("soun".utf8)))
+        d.replaceSubrange(soun, with: Data("xxxx".utf8))
+        let p = NSTemporaryDirectory() + "camdwell-stretch-\(UInt32.random(in: 0...UInt32.max)).mp4"
+        try d.write(to: URL(fileURLWithPath: p))
+        defer { try? FileManager.default.removeItem(atPath: p) }
+        let plain = try #require(MP4File(path: p))
+        #expect(plain.sound == nil && abs(plain.duration - 5.96) < 0.01)
+        let long = try #require(MP4File(path: p, span: 9.0))
+        #expect(abs(long.duration - 9.0) < 0.01)
+        #expect(long.samples.count == 150)
+        let i = try #require(long.keyIndex(atOrBefore: 4.6))            // the picture stamped 3 s is really at 4.53 s
+        #expect(abs(long.samples[i].t - 3.0 * 9.0 / 5.96) < 0.01)
+    }
+
     @Test("a moment with nothing recorded gives nothing")
     func gaps() throws {
         let a = try #require(RecordedArchive(root: Self.root))

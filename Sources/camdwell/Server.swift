@@ -678,14 +678,17 @@ final class Server {
     /// A camera's sound for a browser. Live, or from the recording when `t` is given.
     /// G.711 is sent as plain 16-bit samples ("<id>.pcm"); AAC is sent wrapped for the browser's own player ("<id>.m4a").
     private func sound(_ r: Request, _ name: String) {
-        let aac = name.hasSuffix(".m4a")
-        guard aac || name.hasSuffix(".pcm") else { fail(r, "404 Not Found", "There is nothing at that address."); return }
+        // "<id>.snd" takes whichever kind the camera has: the answer's content type says which it is
+        let either = name.hasSuffix(".snd")
+        var aac = name.hasSuffix(".m4a")
+        guard aac || either || name.hasSuffix(".pcm") else { fail(r, "404 Not Found", "There is nothing at that address."); return }
         let id = String(name.dropLast(4))
-        guard store.all().contains(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
+        guard let cam = store.all().first(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
         var seq: UInt32 = 0, time: UInt64 = 0
         var sentHead = false
         // one packet of sound, in the form this listener asked for; false when the browser has gone
         func write(_ f: AudioFormat, _ d: Data) -> Bool {
+            if either, !sentHead { aac = f.kind == .aac }
             guard (f.kind == .aac) == aac else { return false }
             var out = Data()
             if !sentHead {
@@ -699,6 +702,20 @@ final class Server {
             return tcpWrite(r.fd, out)
         }
         if let t = Double(r.query["t"] ?? "") {
+            // a moment this server did not record itself: the sound kept with the archived picture
+            if rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let a = archive, let folder = a.folder(ip: cam.ip),
+               let snd = ArchiveSound(a, folder: folder, at: t) {
+                let began = Date().timeIntervalSince1970
+                var idle = 0
+                while idle < 150 {
+                    let batch = snd.next(until: t + (Date().timeIntervalSince1970 - began) + 0.3)
+                    if batch.isEmpty { idle += 1 } else { idle = 0 }
+                    for d in batch { if !write(snd.format, d) { return } }
+                    usleep(200_000)
+                }
+                if !sentHead { fail(r, "404 Not Found", "No sound was recorded then.") }
+                return
+            }
             guard let rec else { fail(r, "404 Not Found", "There is no recording."); return }
             let reader = rec.soundReader(id, from: t)
             let began = Date().timeIntervalSince1970

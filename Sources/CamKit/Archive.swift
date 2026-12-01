@@ -16,6 +16,9 @@ public final class MP4File {
     /// The stream's parameter sets, in the order the rest of Camdwell expects: SPS, PPS (H.264) or VPS, SPS, PPS (H.265).
     public let sets: [Data]
     public let samples: [Sample]
+    /// The recording's sound, when it has some in a form Camdwell plays (G.711 or AAC), and its packets in order.
+    public let sound: AudioFormat?
+    public let packets: [Sample]
     /// How long the pictures listed so far run, in seconds.
     public var duration: Double { samples.last.map { $0.t } ?? 0 }
 
@@ -24,7 +27,8 @@ public final class MP4File {
     private let lock = NSLock()
 
     /// nil when the file is not an MP4 with H.264 or H.265 video that can be read this way.
-    public init?(path: String) {
+    /// `span` is how long the file is known to run in real time (the gap to the file after it), when that is known.
+    public init?(path: String, span: Double? = nil) {
         guard let h = FileHandle(forReadingAtPath: path) else { return nil }
         let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.uint64Value ?? 0
         // the list of pictures ("moov") is found by walking the file's top-level boxes; it is read whole, the rest is not
@@ -46,7 +50,30 @@ public final class MP4File {
             at += len
         }
         guard let b = moov, let v = MP4File.videoTrack(b, fileSize: size) else { try? h.close(); return nil }
-        handle = h; codec = v.codec; sets = v.sets; lengthSize = v.lengthSize; samples = v.samples
+        handle = h; codec = v.codec; sets = v.sets; lengthSize = v.lengthSize
+        let a = MP4File.soundTrack(b, fileSize: size)
+        if let a { sound = a.format; packets = a.packets } else { sound = nil; packets = [] }
+        // Some recorders stamp every picture as if the camera kept its nominal rate: a camera that sends fewer makes
+        // a half-hour file whose pictures claim to cover twenty minutes. The sound keeps true time, and so does the
+        // start of the next file; where the pictures disagree with them by more than a little, their times are
+        // stretched to fit, so that a moment asked for is the moment shown.
+        var real: Double?
+        if let last = a?.packets.last, last.t > 3 { real = last.t } else if let span, span > 3, span < 4000 { real = span }
+        if let real, let end = v.samples.last?.t, end > 3, abs(real / end - 1) > 0.02, real / end < 4, real / end > 0.25 {
+            let k = real / end
+            samples = v.samples.map { Sample(offset: $0.offset, size: $0.size, t: $0.t * k, key: $0.key) }
+        } else { samples = v.samples }
+    }
+
+    /// One packet of the recording's sound, as it lies in the file (G.711 samples, or one AAC frame).
+    public func packet(_ i: Int) -> Data? {
+        guard i >= 0, i < packets.count else { return nil }
+        let s = packets[i]
+        lock.lock()
+        handle.seek(toFileOffset: s.offset)
+        let d = handle.readData(ofLength: s.size)
+        lock.unlock()
+        return d.count == s.size ? d : nil
     }
 
     deinit { try? handle.close() }
@@ -113,6 +140,97 @@ public final class MP4File {
     }
     private static func first(_ name: String, _ b: [UInt8], _ r: Range<Int>) -> Range<Int>? { boxes(b, r).first { $0.0 == name }?.1 }
 
+    /// The pictures (or packets of sound) a track lists: where each lies, how long it is and when it is due.
+    private static func table(_ b: [UInt8], _ stbl: Range<Int>, scale: Double, fileSize: UInt64) -> [Sample] {
+        guard let stsz = first("stsz", b, stbl), let stsc = first("stsc", b, stbl), let stts = first("stts", b, stbl) else { return [] }
+        let fixed = Int(u32(b, stsz.lowerBound + 4)), count = Int(u32(b, stsz.lowerBound + 8))
+        guard count > 0, count < 5_000_000, fixed > 0 || stsz.lowerBound + 12 + count * 4 <= stsz.upperBound else { return [] }
+        // where each chunk of pictures starts
+        var chunks = [UInt64]()
+        if let co = first("stco", b, stbl) {
+            let n = min(Int(u32(b, co.lowerBound + 4)), (co.count - 8) / 4)
+            chunks.reserveCapacity(n)
+            for i in 0..<max(n, 0) { chunks.append(UInt64(u32(b, co.lowerBound + 8 + i * 4))) }
+        } else if let co = first("co64", b, stbl) {
+            let n = min(Int(u32(b, co.lowerBound + 4)), (co.count - 8) / 8)
+            chunks.reserveCapacity(n)
+            for i in 0..<max(n, 0) { chunks.append(u64(b, co.lowerBound + 8 + i * 8)) }
+        }
+        guard !chunks.isEmpty else { return [] }
+        // how many pictures each chunk holds: runs of (first chunk, pictures per chunk)
+        let runs = min(Int(u32(b, stsc.lowerBound + 4)), (stsc.count - 8) / 12)
+        guard runs > 0 else { return [] }
+        // which pictures are complete ones (all of them when the file does not say)
+        var keys = Set<Int>()
+        let stss = first("stss", b, stbl)
+        if let k = stss {
+            let n = min(Int(u32(b, k.lowerBound + 4)), (k.count - 8) / 4)
+            for i in 0..<max(n, 0) { keys.insert(Int(u32(b, k.lowerBound + 8 + i * 4)) - 1) }
+        }
+        // when each picture is shown: runs of (how many, how far apart)
+        let spans = min(Int(u32(b, stts.lowerBound + 4)), (stts.count - 8) / 8)
+        var span = 0, left = spans > 0 ? Int(u32(b, stts.lowerBound + 8)) : 0, delta = spans > 0 ? Double(u32(b, stts.lowerBound + 12)) : 0
+        var clock = 0.0
+
+        var out = [Sample]()
+        out.reserveCapacity(count)
+        var i = 0, run = 0
+        for c in 0..<chunks.count {
+            while run + 1 < runs, Int(u32(b, stsc.lowerBound + 8 + (run + 1) * 12)) <= c + 1 { run += 1 }
+            let per = Int(u32(b, stsc.lowerBound + 8 + run * 12 + 4))
+            var off = chunks[c]
+            for _ in 0..<per {
+                guard i < count else { break }
+                let size = fixed > 0 ? fixed : Int(u32(b, stsz.lowerBound + 12 + i * 4))
+                // a file still being written lists only what is safely on disk; anything past its end is left out
+                if size > 0, off + UInt64(size) <= fileSize { out.append(Sample(offset: off, size: size, t: clock / scale, key: stss == nil || keys.contains(i))) }
+                off += UInt64(size)
+                clock += delta
+                left -= 1
+                if left <= 0, span + 1 < spans { span += 1; left = Int(u32(b, stts.lowerBound + 8 + span * 8)); delta = Double(u32(b, stts.lowerBound + 12 + span * 8)) }
+                i += 1
+            }
+            if i >= count { break }
+        }
+        return out
+    }
+
+    private static func soundTrack(_ b: [UInt8], fileSize: UInt64) -> (format: AudioFormat, packets: [Sample])? {
+        for (name, trak) in boxes(b, 0..<b.count) where name == "trak" {
+            guard let mdia = first("mdia", b, trak), let hdlr = first("hdlr", b, mdia), hdlr.count >= 12,
+                  String(decoding: b[(hdlr.lowerBound + 8)..<(hdlr.lowerBound + 12)], as: UTF8.self) == "soun",
+                  let mdhd = first("mdhd", b, mdia), let minf = first("minf", b, mdia), let stbl = first("stbl", b, minf) else { continue }
+            let scale = Double(b[mdhd.lowerBound] == 1 ? u32(b, mdhd.lowerBound + 20) : u32(b, mdhd.lowerBound + 12))
+            guard scale > 0, let stsd = first("stsd", b, stbl), let entry = boxes(b, (stsd.lowerBound + 8)..<stsd.upperBound).first, entry.1.count >= 28 else { continue }
+            let kind: AudioFormat.Kind
+            switch entry.0 {
+            case "ulaw": kind = .pcmu
+            case "alaw": kind = .pcma
+            case "mp4a": kind = .aac
+            default: continue
+            }
+            // the sample entry gives the channels and the rate (as 16.16); the track's own clock is the rate when it does not
+            let channels = max(u16(b, entry.1.lowerBound + 16), 1)
+            var rate = Int(u32(b, entry.1.lowerBound + 24) >> 16)
+            if rate == 0 || kind == .aac { rate = Int(scale) }
+            var out = table(b, stbl, scale: scale, fileSize: fileSize)
+            guard !out.isEmpty else { continue }
+            if kind != .aac {
+                // G.711 may be listed a sample (one byte) at a time: neighbours that lie together are handed out as one packet
+                var joined = [Sample]()
+                joined.reserveCapacity(out.count / 8 + 1)
+                for s in out {
+                    if let l = joined.last, l.offset + UInt64(l.size) == s.offset, l.size + s.size <= 800 {
+                        joined[joined.count - 1] = Sample(offset: l.offset, size: l.size + s.size, t: l.t, key: true)
+                    } else { joined.append(s) }
+                }
+                out = joined
+            }
+            return (AudioFormat(kind: kind, rate: rate, channels: min(channels, 2)), out)
+        }
+        return nil
+    }
+
     private static func videoTrack(_ b: [UInt8], fileSize: UInt64) -> (codec: RTSPClient.Codec, sets: [Data], lengthSize: Int, samples: [Sample])? {
         for (name, trak) in boxes(b, 0..<b.count) where name == "trak" {
             guard let mdia = first("mdia", b, trak), let hdlr = first("hdlr", b, mdia), hdlr.count >= 12,
@@ -150,56 +268,7 @@ public final class MP4File {
                 sets = [v, s, q]
             } else { continue }
 
-            guard let stsz = first("stsz", b, stbl), let stsc = first("stsc", b, stbl), let stts = first("stts", b, stbl) else { continue }
-            let fixed = Int(u32(b, stsz.lowerBound + 4)), count = Int(u32(b, stsz.lowerBound + 8))
-            guard count > 0, count < 5_000_000, fixed > 0 || stsz.lowerBound + 12 + count * 4 <= stsz.upperBound else { continue }
-            // where each chunk of pictures starts
-            var chunks = [UInt64]()
-            if let co = first("stco", b, stbl) {
-                let n = min(Int(u32(b, co.lowerBound + 4)), (co.count - 8) / 4)
-                chunks.reserveCapacity(n)
-                for i in 0..<max(n, 0) { chunks.append(UInt64(u32(b, co.lowerBound + 8 + i * 4))) }
-            } else if let co = first("co64", b, stbl) {
-                let n = min(Int(u32(b, co.lowerBound + 4)), (co.count - 8) / 8)
-                chunks.reserveCapacity(n)
-                for i in 0..<max(n, 0) { chunks.append(u64(b, co.lowerBound + 8 + i * 8)) }
-            }
-            guard !chunks.isEmpty else { continue }
-            // how many pictures each chunk holds: runs of (first chunk, pictures per chunk)
-            let runs = min(Int(u32(b, stsc.lowerBound + 4)), (stsc.count - 8) / 12)
-            guard runs > 0 else { continue }
-            // which pictures are complete ones (all of them when the file does not say)
-            var keys = Set<Int>()
-            let stss = first("stss", b, stbl)
-            if let k = stss {
-                let n = min(Int(u32(b, k.lowerBound + 4)), (k.count - 8) / 4)
-                for i in 0..<max(n, 0) { keys.insert(Int(u32(b, k.lowerBound + 8 + i * 4)) - 1) }
-            }
-            // when each picture is shown: runs of (how many, how far apart)
-            let spans = min(Int(u32(b, stts.lowerBound + 4)), (stts.count - 8) / 8)
-            var span = 0, left = spans > 0 ? Int(u32(b, stts.lowerBound + 8)) : 0, delta = spans > 0 ? Double(u32(b, stts.lowerBound + 12)) : 0
-            var clock = 0.0
-
-            var out = [Sample]()
-            out.reserveCapacity(count)
-            var i = 0, run = 0
-            for c in 0..<chunks.count {
-                while run + 1 < runs, Int(u32(b, stsc.lowerBound + 8 + (run + 1) * 12)) <= c + 1 { run += 1 }
-                let per = Int(u32(b, stsc.lowerBound + 8 + run * 12 + 4))
-                var off = chunks[c]
-                for _ in 0..<per {
-                    guard i < count else { break }
-                    let size = fixed > 0 ? fixed : Int(u32(b, stsz.lowerBound + 12 + i * 4))
-                    // a file still being written lists only what is safely on disk; anything past its end is left out
-                    if size > 0, off + UInt64(size) <= fileSize { out.append(Sample(offset: off, size: size, t: clock / scale, key: stss == nil || keys.contains(i))) }
-                    off += UInt64(size)
-                    clock += delta
-                    left -= 1
-                    if left <= 0, span + 1 < spans { span += 1; left = Int(u32(b, stts.lowerBound + 8 + span * 8)); delta = Double(u32(b, stts.lowerBound + 12 + span * 8)) }
-                    i += 1
-                }
-                if i >= count { break }
-            }
+            let out = table(b, stbl, scale: scale, fileSize: fileSize)
             guard !out.isEmpty else { continue }
             return (codec, sets, lengthSize, out)
         }
@@ -270,6 +339,10 @@ public final class RecordedArchive {
     /// The file that holds a moment: the last one that starts at or before it.
     public func piece(_ folder: String, at t: Double) -> Piece? { pieces(folder).last { $0.start <= t } }
     public func next(_ folder: String, after p: Piece) -> Piece? { pieces(folder).first { $0.start > p.start } }
+    /// Opens a recorded file, telling it how long it really runs when the file after it shows that.
+    public func open(_ folder: String, _ p: Piece) -> MP4File? {
+        MP4File(path: p.path, span: next(folder, after: p).map { $0.start - p.start })
+    }
     /// The earliest recorded moment of a camera.
     public func earliest(_ folder: String) -> Double? { pieces(folder).first?.start }
 }
@@ -291,7 +364,7 @@ public final class ArchiveCursor {
     /// Starts at the last complete picture at or before `t`. nil when nothing was recorded within a quarter of a
     /// minute of that moment.
     public init?(_ archive: RecordedArchive, folder: String, at t: Double) {
-        guard let p = archive.piece(folder, at: t), let f = MP4File(path: p.path), let i = f.keyIndex(atOrBefore: t - p.start),
+        guard let p = archive.piece(folder, at: t), let f = archive.open(folder, p), let i = f.keyIndex(atOrBefore: t - p.start),
               t - (p.start + f.duration) <= 15 else { return nil }
         self.archive = archive; self.folder = folder; piece = p; file = f; index = i
         codec = f.codec; sets = f.sets
@@ -309,11 +382,11 @@ public final class ArchiveCursor {
         for attempt in 0..<4 {
             if let n = archive.next(folder, after: piece) {
                 // the next half hour, if it follows on
-                guard n.start - (piece.start + file.duration) <= 15, let f = MP4File(path: n.path), f.codec == codec, f.sets == sets,
+                guard n.start - (piece.start + file.duration) <= 15, let f = archive.open(folder, n), f.codec == codec, f.sets == sets,
                       let i = f.samples.firstIndex(where: { $0.key }) else { return false }
                 piece = n; file = f; index = i; set(); return true
             }
-            guard let again = MP4File(path: piece.path), again.codec == codec, again.sets == sets else { return false }
+            guard let again = archive.open(folder, piece), again.codec == codec, again.sets == sets else { return false }
             if again.samples.count > index + 1 { file = again; index += 1; set(); return true }
             if attempt < 3 { usleep(700_000) }
         }
@@ -321,4 +394,43 @@ public final class ArchiveCursor {
     }
 
     private func set() { let s = file.samples[index]; t = piece.start + s.t; key = s.key }
+}
+
+/// The sound of a camera's archived recording from a moment on, handed out as it falls due, across the half-hour files.
+public final class ArchiveSound {
+    public let format: AudioFormat
+    private let archive: RecordedArchive
+    private let folder: String
+    private var piece: RecordedArchive.Piece
+    private var file: MP4File
+    private var index: Int
+
+    /// nil when nothing was recorded then, or the recording has no sound Camdwell plays.
+    public init?(_ archive: RecordedArchive, folder: String, at t: Double) {
+        guard let p = archive.piece(folder, at: t), let f = archive.open(folder, p), let fmt = f.sound, t - (p.start + f.duration) <= 15 else { return nil }
+        self.archive = archive; self.folder = folder; piece = p; file = f; format = fmt
+        index = f.packets.firstIndex { $0.t >= t - p.start } ?? f.packets.count
+    }
+
+    /// Every packet due up to a moment (seconds since 1970), in order. Empty when none is due yet, or the recording has ended.
+    public func next(until: Double) -> [Data] {
+        var out = [Data]()
+        while out.count < 400 {
+            if index < file.packets.count {
+                guard piece.start + file.packets[index].t <= until else { break }
+                if let d = file.packet(index) { out.append(d) }
+                index += 1
+                continue
+            }
+            // the end of the file as it was read: the next half hour if it follows on, or more of a file still being written
+            if let n = archive.next(folder, after: piece) {
+                guard n.start - (piece.start + file.duration) <= 15, n.start <= until, let f = archive.open(folder, n), f.sound == format else { break }
+                piece = n; file = f; index = 0
+            } else {
+                guard let again = archive.open(folder, piece), again.sound == format, again.packets.count > index else { break }
+                file = again
+            }
+        }
+        return out
+    }
 }

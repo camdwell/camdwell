@@ -233,7 +233,9 @@ final class LivePlayer: ObservableObject {
         serverSoundKind = items.first { $0.name == "a" }?.value ?? ""
         serverSoundRate = Int(items.first { $0.name == "r" }?.value ?? "") ?? 8000
         let has = !serverSoundKind.isEmpty
-        DispatchQueue.main.async { if self.hasSound != has { self.hasSound = has }; self.soundNote = "" }
+        // recorded footage may carry sound whatever the live picture's address says: the speaker button is offered
+        let recorded = url.path.hasPrefix("/play/")
+        DispatchQueue.main.async { if recorded { self.hasSound = true } else if self.hasSound != has { self.hasSound = has }; self.soundNote = "" }
         // A camera the server connects only while someone watches may not have been heard yet when the walls were
         // brought in: once its picture is up, the server is asked again what sound it sends.
         if !has, url.path.hasPrefix("/live/") {
@@ -255,7 +257,16 @@ final class LivePlayer: ObservableObject {
 
     /// Starts or stops the server's sound for this camera, to match the speaker button. On the player's queue.
     private func serverSound() {
-        guard let url, server != nil, url.path.hasPrefix("/live/") else { return }
+        guard let url, let server else { return }
+        if url.path.hasPrefix("/play/") {
+            // recorded footage: its sound is asked for from the moment the first picture was recorded
+            if soundOn || clip != nil, drawn > 0 {
+                if serverAudio == nil, let t = server.startTime ?? URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "t" })?.value.flatMap({ Double($0) }),
+                   let a = ServerSound(play: url, from: t, into: sound) { serverAudio = a; a.start() }
+            } else { serverAudio?.stop(); serverAudio = nil }
+            return
+        }
+        guard url.path.hasPrefix("/live/") else { return }
         if soundOn || clip != nil, !serverSoundKind.isEmpty, drawn > 0 {
             if serverAudio == nil, let a = ServerSound(live: url, kind: serverSoundKind, rate: serverSoundRate, into: sound) {
                 a.onNote = { [weak self] note in DispatchQueue.main.async { self?.soundNote = note } }
