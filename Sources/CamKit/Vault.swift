@@ -453,7 +453,7 @@ public final class Vault {
     private func picture(_ t: Track, _ nals: [Data], _ key: Bool, _ rtp: UInt32, _ now: Double) {
         if key {
             t.cut = false
-            flush(t, nextRTP: rtp)
+            flush(t, nextRTP: rtp, now: now)
             guard let w = t.want, let v = FMP4.track(w.0, w.1) else { shut(t); return }      // not understood: nothing is kept of it
             let changed = t.video != v || t.sound != t.wantSound
             if t.fh == nil || changed || now - t.fileStart >= Vault.fileLength || now < t.fileStart || t.size > 3_500_000_000 {
@@ -463,11 +463,10 @@ public final class Vault {
                 if now >= t.retryAt || now < t.retryAt - 60 { open(t, v, now) }
             }
             guard t.fh != nil else { return }
-            // The camera's clock says how far apart pictures are; this machine's says where a piece belongs. When
-            // the two have drifted a second apart (pictures were lost, or the camera's clock runs off), the piece
-            // is put where this machine's clock says.
-            // Time in a file never runs backwards: a camera whose clock runs ahead is left ahead, which can amount
-            // to little before the next file starts again from nought.
+            // The camera's clock says how far apart pictures are; this machine's says where a piece belongs. The
+            // two are kept together a little at a time as each piece is written (see `flush`). When they are a
+            // second apart all the same (pictures were lost, the camera stood still), the piece is put where this
+            // machine's clock says. Time in a file never runs backwards.
             let here = UInt64(max(0, now - t.fileStart) * 90_000)
             if here > t.videoTime + 90_000 { t.videoTime = here }
             t.groupAt = now
@@ -500,11 +499,28 @@ public final class Vault {
     }
 
     /// Writes the piece in hand. Writing queue only.
-    private func flush(_ t: Track, nextRTP: UInt32?) {
+    private func flush(_ t: Track, nextRTP: UInt32?, now: Double? = nil) {
         guard let fh = t.fh, !t.group.isEmpty else { t.group = []; t.packets = []; t.groupBytes = 0; return }
         if let n = nextRTP, let last = t.lastRTP {
             let d = n &- last
             t.group[t.group.count - 1].duration = d > 0 && d <= Vault.longestPicture ? d : 3600
+        }
+        // A camera's clock is never quite this machine's: left alone, the pictures of a camera whose clock runs a
+        // little slow fall behind the true time (and behind the sound, which is counted in samples) until they are a
+        // second out. So each piece is made a touch longer or shorter, every picture alike and by a fiftieth at the
+        // most, taking up an eighth of the difference each time: too little to see, enough to stay together. The
+        // moment a picture arrives wanders with the network, which is why the difference is not taken up at once.
+        if let now, now >= t.fileStart {
+            let natural = Int64(t.group.reduce(UInt64(0)) { $0 + UInt64($1.duration) })
+            let apart = Int64(min((now - t.fileStart) * 90_000, 9e15)) - (Int64(clamping: t.videoTime) + natural)
+            let by = max(-natural / 50, min(natural / 50, apart / 8))
+            if by != 0, natural > 0, abs(apart) < 90_000 {
+                var given: Int64 = 0
+                for i in t.group.indices {
+                    let d = Int64(t.group[i].duration), share = i == t.group.count - 1 ? by - given : by * d / natural
+                    t.group[i].duration = UInt32(clamping: max(1, d + share)); given += share
+                }
+            }
         }
         var soundTime = t.soundTime
         var samples: UInt64 = 0
