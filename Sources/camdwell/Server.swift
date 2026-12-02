@@ -63,6 +63,8 @@ struct Settings: Codable {
     var fullDays: Double? = nil         // nil = 5
     var fullCameras: [String: FullRule]? = nil      // the cameras recorded in full quality (by id), and what is kept of each
     var hooks: [HookRule]? = nil        // detections from outside (the tracker): see Hooks.swift
+    var snapDays: Double? = nil         // how long the library of their pictures is kept; nil = 30
+    var snapGB: Double? = nil           // and how much of the disk it may take; nil = 2
 }
 
 /// Cameras and settings, each in a small JSON file written atomically with owner-only permissions.
@@ -370,6 +372,8 @@ final class Server {
     let events: EventLog
     /// Detections from outside: their rules' state and what has happened to them.
     let hooks = HookDesk()
+    /// Their pictures, kept for a time of their own (see Snapshots.swift).
+    let snaps: SnapshotLibrary
 
     /// The newest complete picture of a camera as it was sent, from its full-quality stream when that is being
     /// recorded and sending, otherwise from the stream the wall shows. nil when neither has sent one in half a minute.
@@ -405,6 +409,10 @@ final class Server {
     init(store: Store) {
         self.store = store
         events = EventLog(folder: store.dir.appendingPathComponent("events", isDirectory: true))
+        snaps = SnapshotLibrary(folder: store.dir.appendingPathComponent("snapshots", isDirectory: true), keep: { [store] in
+            let s = store.current()
+            return SnapshotLibrary.Keep(days: s.snapDays ?? 30, bytes: Int64((s.snapGB ?? 2) * 1e9))
+        })
         let s = store.current()
         if s.record ?? true {
             let folder = s.recFolder.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? defaultRecFolder
@@ -541,7 +549,9 @@ final class Server {
     struct Request { let method: String; let path: String; let query: [String: String]; let headers: [String: String]; let body: Data; let fd: Int32 }
 
     func send(_ r: Request, _ status: String = "200 OK", type: String = "application/json", extra: [String] = [], _ body: Data) {
-        var h = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: close\r\nCache-Control: no-store\r\n"
+        // a picture that may be kept says so; anything else is never kept, and is never told both
+        let keeps = extra.contains { $0.lowercased().hasPrefix("cache-control:") }
+        var h = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n" + (keeps ? "" : "Cache-Control: no-store\r\n")
         h += "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n"
         for e in extra { h += e + "\r\n" }
         _ = tcpWrite(r.fd, Data((h + "\r\n").utf8) + body)
@@ -828,6 +838,15 @@ final class Server {
             json(r, hooksJSON())
         case ("POST", "/api/hooks"):
             hooksPOST(r)
+        case ("GET", "/api/snapshots"):
+            snapshotsGET(r)
+        case ("POST", "/api/snapshots"):
+            snapshotsPOST(r)
+        case ("GET", _) where r.path.hasPrefix("/snapshot/") && r.path.hasSuffix(".jpg"):
+            // only a name that is exactly one of the library's, and in it now, is ever looked up on disk
+            let id = String(r.path.dropFirst(10).dropLast(4))
+            guard let u = snaps.file(id), let d = try? Data(contentsOf: u) else { fail(r, "404 Not Found", "There is no picture for that."); return }
+            send(r, type: "image/jpeg", extra: ["Cache-Control: private, max-age=86400"], d)
         case ("GET", "/api/events"):
             let now = Date().timeIntervalSince1970
             let from = Double(r.query["from"] ?? "") ?? now - 86_400, to = Double(r.query["to"] ?? "") ?? now + 60

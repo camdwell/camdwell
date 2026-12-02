@@ -259,13 +259,27 @@ function hookSection(k,note){
       '<label><input type="checkbox" data-hk-pic="'+esc(r.id)+'" '+(r.snapshot?'checked':'')+'> picture</label>'+
       '<input type="text" data-hk-hook="'+esc(r.id)+'" placeholder="Also tell http://…" value="'+esc(r.webhook||'')+'" style="flex:1;min-width:10em">'+
       '<button data-hk-copy="'+esc(base+'?token='+r.token)+'">Copy address</button><button data-hk-new="'+esc(r.id)+'">New address</button><button data-hk-del="'+esc(r.id)+'">Delete</button></div>'}).join('')+'</div>';
+  if(rules.length&&k.zone)h+='<p>Schedules follow this server\'s clock, in its time zone: '+esc(k.zone)+'.</p>';
   const hist=(k.history||[]).slice(0,8);
   if(hist.length)h+='<p>Lately: '+hist.map(x=>esc(new Date(x.time*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+' '+x.name+': '+x.what)).join(' · ')+'</p>';
   return h}
+// The library of those pictures, kept for a time of its own: how long and how much, and the newest few.
+function snapSection(p,note){
+  if(!p)return'';
+  const used=p.usedBytes<1e8?Math.round(p.usedBytes/1e6)+' MB':gb(p.usedBytes), gbs=[0.5,1,2,5,10,20,50,100];
+  const list=(p.snapshots||[]).slice(0,12);
+  return'<h3>Snapshots</h3><p>A copy of each picture a rule makes is kept here after its event has gone from the timeline, for as long as chosen and up to the size chosen, whichever comes first. The oldest go first.</p>'+
+    '<div class="field"><span>Keep for</span><select id="snDays">'+dayOpts([1,3,7,14,30,60,90,180,365],p.days)+'</select><select id="snGB" title="The most they may take">'+
+    (gbs.includes(+p.gb)?gbs:[...gbs,+p.gb].sort((a,b)=>a-b)).map(g=>'<option value="'+g+'" '+(g==p.gb?'selected':'')+'>up to '+g+' GB</option>').join('')+'</select></div>'+
+    (note?'<div class="note" id="snNote">'+esc(note)+'</div>':'')+
+    '<p>'+esc(p.count.toLocaleString()+(p.count==1?' picture, ':' pictures, ')+used)+'</p>'+
+    (list.length?'<div style="display:flex;flex-wrap:wrap;gap:6px">'+list.map(x=>'<a href="/snapshot/'+esc(encodeURIComponent(x.id))+'.jpg" target="_blank" rel="noopener" title="'+
+      esc(camName(x.camera)+' · '+x.label+' · '+new Date(x.time*1000).toLocaleString())+'"><img src="/snapshot/'+esc(encodeURIComponent(x.id))+'.jpg" loading="lazy" alt="'+esc(x.label)+'" style="width:128px;height:72px;object-fit:cover;border-radius:6px;background:#000"></a>').join('')+'</div>':'')}
 async function settings(note,where){
   dlg.showModal(); let r,d,f; try{r=await api('/api/recording')}catch(e){r={on:false,days:3,path:''}} try{d=await api('/api/detection')}catch(e){d={available:false}}
   try{f=await api('/api/full')}catch(e){f={on:false,cameras:[]}}
   let k; try{k=await api('/api/hooks')}catch(e){k={rules:[],history:[]}}
+  let p; try{p=await api('/api/snapshots?limit=12')}catch(e){p=null}
   const v=r.on?verdict(r):['',false];
   dlg.innerHTML='<h2>Settings</h2><h3>Recording</h3>'+
     '<div class="field"><span>Keep a recording</span><label><input type="checkbox" id="recOn" '+(r.on?'checked':'')+'> '+(r.on?'on':'off')+'</label></div>'+
@@ -274,14 +288,14 @@ async function settings(note,where){
     '<div class="field"><span>Keep for</span><select id="recDays">'+[1,2,3,7,14,30,60,90].map(d=>'<option value="'+d+'" '+(d==r.days?'selected':'')+'>'+d+(d==1?' day':' days')+'</option>').join('')+'</select></div>'+
     (r.on?'<p style="color:'+(v[1]?'var(--warn)':'var(--dim)')+'">'+esc(v[0])+'</p><div class="field"><span>Recorded so far</span><b>'+gb(r.usedBytes||0)+'</b><button id="recDel" '+(r.usedBytes?'':'disabled')+'>Delete the recording…</button></div>'+healthBlock(r.health||[],0):'')+
     fullSection(f,where&&where.full?note:'',where&&where.full?where.typed:null)+
-    hookSection(k,where&&where.hooks?note:'')+
+    hookSection(k,where&&where.hooks?note:'')+snapSection(p,where&&where.snaps?note:'')+
     '<h3>Movement and objects</h3>'+(!d.available?'<p>Camdwell can mark the moments when something moved, so you do not have to search the recording. It needs FFmpeg for that, and FFmpeg is not installed on this machine. Install it with <b>sudo apt install ffmpeg</b>, then restart Camdwell.</p>':
       '<div class="field"><span>Notice movement</span><label><input type="checkbox" id="detOn" '+(d.on?'checked':'')+'> '+(d.on?'on':'off')+'</label><select id="detSens" title="How easily movement is noticed"><option value="low">Only large movement</option><option value="medium">Normal</option><option value="high">Small movement too</option></select></div>'+
       '<p>Each camera is checked about once a second. Movement shows as marks on the timeline and in Events.'+(d.on&&d.looked?' '+d.looked.toLocaleString()+' pictures checked since Camdwell started.':'')+'</p>'+
       '<div class="field"><span>Recognise objects</span><input type="text" id="detAddr" placeholder="http://192.168.1.50:32168" value="'+esc(d.detector||'')+'" style="flex:1"><button id="detSave">Save and test</button></div>'+
       '<p>Optional. To tell people and cars from swaying trees, give the address of an object-detection service on your network that answers the DeepStack request (CodeProject.AI Server is one). Run it on a machine with a graphics card for speed. Camdwell sends it one small picture when movement starts.'+(d.problem?' <span style="color:var(--warn)">'+esc(d.problem)+'</span>':'')+'</p>')+
     '<h3>Password</h3><div class="field"><span>Change it</span><input type="password" id="pwOld" placeholder="Current password"><input type="password" id="pwNew" placeholder="New password (8 or more)"><button id="pwGo">Change</button></div><p>Changing the password signs out every other browser.</p>'+
-    '<div class="note">'+esc(where&&(where.full||where.hooks)?'':note||'')+'</div><div class="line"><span class="sp"></span><button id="close">Done</button></div>';
+    '<div class="note">'+esc(where&&(where.full||where.hooks||where.snaps)?'':note||'')+'</div><div class="line"><span class="sp"></span><button id="close">Done</button></div>';
   const post=async(body,msg)=>{try{const x=await api('/api/recording',body);settings(x.restartNeeded?'Restart Camdwell for this to take effect (systemctl restart camdwell).':msg||'')}catch(e){settings(e.message)}};
   const det=async(body,msg)=>{try{const x=await api('/api/detection',body);settings(body.test?(x.test==='ok'?'The detector answered.':x.test):msg||'Saved.')}catch(e){settings(e.message)}};
   if($('#detOn')){$('#detSens').value=d.sensitivity;$('#detOn').onchange=e=>det({on:e.target.checked});$('#detSens').onchange=e=>det({sensitivity:e.target.value});
@@ -310,6 +324,9 @@ async function settings(note,where){
   dlg.querySelectorAll('[data-hk-new]').forEach(b=>b.onclick=()=>{if(confirm('Give this rule a new address? The old one stops working at once.'))hk({newToken:b.dataset.hkNew},'The rule has a new address. Copy it into the program that sends detections.')});
   dlg.querySelectorAll('[data-hk-del]').forEach(b=>b.onclick=()=>{if(confirm('Delete this rule? Its address stops working.'))hk({delete:b.dataset.hkDel},'Rule deleted.')});
   dlg.querySelectorAll('[data-hk-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.hkCopy);b.textContent='Copied'}catch(e){prompt('Copy this address:',b.dataset.hkCopy)}});
+  const sn=async body=>{dlg.querySelectorAll('#snDays,#snGB').forEach(e=>e.disabled=true);
+    try{await api('/api/snapshots',body);settings('Saved. Pictures beyond the new limits are deleted within a minute.',{snaps:true})}catch(e){settings(e.message,{snaps:true})}};
+  if($('#snDays')){$('#snDays').onchange=e=>sn({days:parseFloat(e.target.value)});$('#snGB').onchange=e=>sn({gb:parseFloat(e.target.value)})}
   $('#pwGo').onclick=async()=>{try{await api('/api/password',{old:$('#pwOld').value,new:$('#pwNew').value});settings('The password was changed.')}catch(e){settings(e.message)}};
   $('#close').onclick=()=>{dlg.close();refresh()};
 }

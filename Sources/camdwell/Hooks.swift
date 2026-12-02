@@ -157,18 +157,21 @@ extension Server {
         }
         hooks.made(rule, event: e.id, at: now)
         hooks.note(rule, "event", at: now, event: e.id, counts: true)
-        if (rule.snapshot ?? true) && !e.hasPicture { hookPicture(e.id, camera: cam.id) }
+        if (rule.snapshot ?? true) && !e.hasPicture { hookPicture(e.id, camera: cam.id, label: rule.label, at: now) }
         if let w = rule.webhook, !w.isEmpty { hookTell(w, rule: rule, camera: cam, event: e, at: now) }
     }
 
     /// A still picture of the moment, from the best stream there is: the full-quality one when it is being recorded.
-    private func hookPicture(_ id: String, camera: String) {
+    /// A copy goes into the snapshot library, which keeps it after the event has gone.
+    private func hookPicture(_ id: String, camera: String, label: String, at t: Double) {
         guard let k = keyframe(for: camera) else { return }
         guard hooks.pictures.wait(timeout: .now()) == .success else { return }      // already two being made: this one goes without
-        let desk = hooks, log = events
+        let desk = hooks, log = events, library = snaps
         DispatchQueue.global(qos: .utility).async {
             defer { desk.pictures.signal() }
-            guard let j = FFmpeg.jpeg(codec: k.codec, sets: k.sets, nals: k.nals), log.picture(id, j) else { return }
+            guard let j = FFmpeg.jpeg(codec: k.codec, sets: k.sets, nals: k.nals) else { return }
+            library.save(j, camera: camera, label: label, event: id, at: t)
+            guard log.picture(id, j) else { return }
             // the event may have aged out meanwhile: then its picture goes too, rather than lie about on disk
             if log.update(id, { $0.hasPicture = true }) == nil { try? FileManager.default.removeItem(at: log.pictureURL(id)) }
         }
@@ -200,7 +203,38 @@ extension Server {
         let rules = store.current().hooks ?? []
         return ["rules": rules.map { var o = $0.json; o["fired"] = hooks.fired($0.id); return o },
                 "history": Array(hooks.history.suffix(100).reversed()),
-                "path": Server.hookPath]
+                "path": Server.hookPath, "zone": TimeZone.current.identifier]
+    }
+
+    func snapshotsJSON(camera: String? = nil, from: Double? = nil, to: Double? = nil, limit: Int = 100) -> [String: Any] {
+        let s = store.current(), all = snaps.totals
+        return ["snapshots": snaps.list(camera: camera, from: from, to: to, limit: limit).map { i in
+                    ["id": i.id, "camera": i.camera, "label": i.label, "time": i.time, "event": i.event, "bytes": i.bytes] as [String: Any] },
+                "days": s.snapDays ?? 30, "gb": s.snapGB ?? 2, "usedBytes": all.bytes, "count": all.count]
+    }
+
+    /// The library, newest first: `camera`, `from` and `to` (seconds since 1970) narrow it, `limit` is 1 to 500.
+    func snapshotsGET(_ r: Request) {
+        func moment(_ k: String) -> Double? { Double(r.query[k] ?? "").flatMap { $0.isFinite ? $0 : nil } }
+        let cam = r.query["camera"].flatMap { $0.isEmpty ? nil : $0 }
+        let limit = min(max(Int(r.query["limit"] ?? "") ?? 100, 1), 500)
+        json(r, snapshotsJSON(camera: cam, from: moment("from"), to: moment("to"), limit: limit))
+    }
+
+    /// How long the library is kept, and how much of the disk it may take: {"days": n} and/or {"gb": n}.
+    func snapshotsPOST(_ r: Request) {
+        let b = body(r)
+        // each is checked if it is there at all: a number out of range, or something that is not a number, is refused
+        var days: Double?, gb: Double?
+        if let v = b["days"] { guard let n = v as? Double, (1...365).contains(n) else { fail(r, "400 Bad Request", "Pictures are kept for 1 to 365 days."); return }; days = n }
+        if let v = b["gb"] { guard let n = v as? Double, (0.1...1000).contains(n) else { fail(r, "400 Bad Request", "The pictures may take 0.1 to 1000 GB."); return }; gb = n }
+        guard days != nil || gb != nil else { fail(r, "400 Bad Request", "Say how many days to keep the pictures, or how many GB they may take."); return }
+        store.updateSettings { s in
+            if let days { s.snapDays = days }
+            if let gb { s.snapGB = gb }
+        }
+        snaps.sweepSoon()                                  // a shorter time or a smaller size applies now, not in ten minutes
+        json(r, snapshotsJSON())
     }
 
     /// Changes to the rules: {"add": {...}}, {"update": {...with id}}, {"delete": id} or {"newToken": id}.
