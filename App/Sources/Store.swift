@@ -291,8 +291,16 @@ final class Library: ObservableObject {
             if new { cameras.append(c); added += 1 } else if let i = cameras.firstIndex(where: { $0.id == c.id }) { cameras[i] = c }
         }
         // A camera this device also reaches directly gets its look-back from the server's recording of it.
-        for i in cameras.indices where cameras[i].server == nil && cameras[i].mainURL == nil {
-            let match = list.first { ($0["ip"] as? String) == cameras[i].ip && !($0["liveOnly"] as? Bool ?? false) }
+        // A camera found on the network is known by its address. One added by its stream address (through a relay,
+        // where many cameras share one address) is known by its address and its name together, and takes the server's
+        // look-back whatever the server does with that camera itself (it may only show it, and look back through
+        // another recorder's files).
+        func plain(_ s: String) -> String { s.lowercased().split(separator: " ").joined(separator: " ") }
+        for i in cameras.indices where cameras[i].server == nil {
+            let mine = cameras[i]
+            let match = mine.mainURL == nil
+                ? list.first { ($0["ip"] as? String) == mine.ip && !($0["liveOnly"] as? Bool ?? false) }
+                : list.first { ($0["ip"] as? String) == mine.ip && ($0["lookBack"] as? Bool ?? false) && plain($0["name"] as? String ?? "") == plain(mine.name) }
             if let id = match?["id"] as? String { cameras[i].recServer = base; cameras[i].recID = id }
             else if cameras[i].recServer == base { cameras[i].recServer = nil; cameras[i].recID = nil }
         }
