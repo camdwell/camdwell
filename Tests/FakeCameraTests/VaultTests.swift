@@ -197,6 +197,45 @@ struct VaultTests {
         #expect((v.files("cam").last?.bytes ?? 0) > 1000)
     }
 
+    @Test("a camera that sends a picture a second keeps its true pace in the file")
+    func slowCamera() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        Self.start(v)
+        var n = 0
+        while !Rig.isKey(Rig.clip.frames[n]) { n += 1 }
+        for i in 0..<30 {
+            let au = Rig.clip.frames[(n + i) % Rig.clip.frames.count]
+            v.append("cam", au, key: Rig.isKey(au), rtp: rig.rtp)
+            rig.rtp &+= 90_000; rig.advance(1)
+        }
+        v.close()
+        let f = try #require(v.files("cam").first)
+        guard let p = MP4WriterTests.probe(f.url) else { return }
+        #expect(p.errors == "", "ffprobe complained: \(p.errors)")
+        #expect(p.packets.first == 30)
+        #expect(abs(p.seconds - 30) < 1.5)
+    }
+
+    @Test("the file being written is never cleared out, however long the disk has kept it waiting")
+    func openFileStays() {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        Self.start(v, keep: Vault.Keep(days: 0, bytes: 1))
+        rig.feed(v, count: 50); v.drain()
+        #expect(rig.files("Garden").count == 1)
+        rig.advance(2000)                                                  // nothing written for over half an hour
+        v.housekeepNow(); v.drain()
+        #expect(rig.files("Garden").count == 1)
+    }
+
+    @Test("a long camera name is shortened to a folder name with no space or dot at its end")
+    func longNames() {
+        let n = Vault.safe(String(repeating: "a", count: 39) + " " + String(repeating: "b", count: 60))
+        #expect(n == String(repeating: "a", count: 39))
+        #expect(Vault.safe(String(repeating: "a", count: 39) + "." + String(repeating: "b", count: 60)) == String(repeating: "a", count: 39))
+    }
+
     @Test("each camera keeps what it was asked to: by days, by size; a camera that has gone is cleared out too")
     func retention() {
         let rig = Rig(); defer { rig.clean() }

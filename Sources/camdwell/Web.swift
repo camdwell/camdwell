@@ -236,6 +236,7 @@ function fullSection(f,note,typed){
     '<div class="field"><span>Record to</span><input type="text" id="fullPath" placeholder="/mnt/recordings" value="'+esc(typed!=null?typed:(f.path||''))+'" style="flex:1"><button id="fullUse">Use this folder</button>'+(f.on?'<button id="fullOff">Switch off</button>':'')+'</div>'+
     (note?'<div class="note" id="fullNote">'+esc(note)+'</div>':'');
   if(!f.on)return h+'<p>Off.</p>';
+  if(f.sameDisk)h+='<p style="color:var(--warn)">This folder is on the same disk as Camdwell itself. If you meant a network share or another disk, it is not connected: switch this off, connect it, and choose the folder again.</p>';
   if(f.notice)h+='<p style="color:var(--warn)">'+esc(f.notice)+'</p>';
   else if(f.available===false)h+='<p style="color:var(--warn)">Looking for the folder…</p>';
   h+='<div class="field"><span>Keep for</span><select id="fullDays">'+dayOpts([1,2,3,5,7,14,30,60,90],f.days)+'</select><span style="color:var(--dim)">unless a camera below says otherwise</span></div>';

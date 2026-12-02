@@ -45,6 +45,9 @@ public final class Vault {
     }
 
     public static let fileLength = 600.0
+    /// The longest one picture is taken to last, by the camera's own clock (1/90000 s): five seconds, which lets a camera
+    /// that sends a picture a second, or one every few, keep its true pace. A longer step is a jump, not a pace.
+    static let longestPicture: UInt32 = 450_000
     static let markerName = ".camdwell-recordings"
 
     /// One camera's writer. The open file and what is being gathered for it belong to `q` alone; what others read
@@ -55,6 +58,7 @@ public final class Vault {
         let q: DispatchQueue
         let lock = NSLock()
         var files = [File]()                      // closed and open, oldest first
+        var openURL: URL?                         // the file being written, if any: never cleared out
         var errors = 0
         var lastError = ""
         var lastErrorAt = 0.0
@@ -141,6 +145,13 @@ public final class Vault {
     /// Free and total space where the recording goes, as last measured (every half minute): asking never waits on the disk.
     public var space: (free: Int64, total: Int64) { sl.lock(); defer { sl.unlock() }; return measured }
     private var measured: (free: Int64, total: Int64) = (0, 0)
+    /// The number the system gives the disk the folder is on, as last measured (0: not known). Two folders with the
+    /// same number are on one disk: a folder meant for a share that is not connected has the number of the disk under it.
+    public var disk: Int { sl.lock(); defer { sl.unlock() }; return device }
+    private var device = 0
+    public static func disk(of u: URL) -> Int {
+        ((try? FileManager.default.attributesOfFileSystem(forPath: u.path))?[.systemNumber] as? NSNumber)?.intValue ?? 0
+    }
 
     /// `usedBefore`: this folder has held the recording before, so its marker must be there, or the disk is not.
     /// The folder is looked at in the background: a share that is slow to answer, or not mounted yet, never holds up
@@ -189,10 +200,11 @@ public final class Vault {
         if ok, !was {
             scan()
             let sp = Vault.space(folder)
-            sl.lock(); measured = sp; sl.unlock()
+            let dev = Vault.disk(of: folder)
+            sl.lock(); measured = sp; device = dev; sl.unlock()
         }
         if !ok, was {
-            sl.lock(); measured = (0, 0); sl.unlock()            // nothing is known about a disk that is not there
+            sl.lock(); measured = (0, 0); device = 0; sl.unlock()            // nothing is known about a disk that is not there
             tl.lock(); let all = Array(tracks.values); tl.unlock()
             for t in all { t.q.async { self.shut(t) } }
         }
@@ -256,10 +268,10 @@ public final class Vault {
         for ch in name.unicodeScalars {
             if "/\\:*?\"<>|".unicodeScalars.contains(ch) || ch.value < 32 || ch.value == 127 { out.append("-") } else { out.unicodeScalars.append(ch) }
         }
+        if out.utf8.count > 80 { out = String(out.prefix(40)) }           // shortened first: the cut must not leave a space or a dot at the end
         out = out.trimmingCharacters(in: .whitespaces)
         while out.hasPrefix(".") { out.removeFirst() }
         while out.hasSuffix(".") || out.hasSuffix(" ") { out.removeLast() }
-        if out.utf8.count > 80 { out = String(out.prefix(40)) }
         return out.isEmpty ? "camera" : out
     }
 
@@ -466,7 +478,7 @@ public final class Vault {
         }
         if let last = t.lastRTP, !t.group.isEmpty {
             let d = rtp &- last
-            t.group[t.group.count - 1].duration = d > 0 && d < 90_000 ? d : 3600
+            t.group[t.group.count - 1].duration = d > 0 && d <= Vault.longestPicture ? d : 3600
         }
         t.lastRTP = rtp
         t.group.append(FMP4.Picture(nals: nals, key: key, duration: 3600))
@@ -490,7 +502,7 @@ public final class Vault {
         guard let fh = t.fh, !t.group.isEmpty else { t.group = []; t.packets = []; t.groupBytes = 0; return }
         if let n = nextRTP, let last = t.lastRTP {
             let d = n &- last
-            t.group[t.group.count - 1].duration = d > 0 && d < 90_000 ? d : 3600
+            t.group[t.group.count - 1].duration = d > 0 && d <= Vault.longestPicture ? d : 3600
         }
         var soundTime = t.soundTime
         var samples: UInt64 = 0
@@ -556,7 +568,7 @@ public final class Vault {
             t.video = v; t.sound = t.wantSound
             t.fileStart = now; t.size = Int64(head.count)
             t.seq = 1; t.videoTime = 0; t.soundTime = 0; t.lastRTP = nil; t.synced = now
-            t.lock.lock(); t.files.append(File(camera: t.name, start: now, url: u, bytes: t.size)); t.lock.unlock()
+            t.lock.lock(); t.files.append(File(camera: t.name, start: now, url: u, bytes: t.size)); t.openURL = u; t.lock.unlock()
         } catch { t.fh = nil; t.url = nil; t.retryAt = now + 10; failed(t, "open", error) }
     }
 
@@ -566,6 +578,7 @@ public final class Vault {
         t.group = []; t.packets = []; t.groupBytes = 0; t.mid = false
         guard let fh = t.fh else { return }
         t.fh = nil; t.url = nil; t.video = nil
+        t.lock.lock(); t.openURL = nil; t.lock.unlock()
         // after a failure that has already been counted the file is only let go of: the disk is not asked again
         if failing { try? fh.close(); return }
         // a network disk often only owns up to a failed write here
@@ -634,7 +647,9 @@ public final class Vault {
         tl.unlock()
         var stuck = Set<URL>()
         var slow = false
-        func current(_ t: Track) -> URL? { t.lock.lock(); defer { t.lock.unlock() }; return now - t.lastWrite < Vault.fileLength * 2 ? t.files.last?.url : nil }
+        // the open file is known exactly, however long the disk has kept it waiting; the newest file of a camera that
+        // wrote lately is left alone as well
+        func current(_ t: Track) -> URL? { t.lock.lock(); defer { t.lock.unlock() }; return t.openURL ?? (now - t.lastWrite < Vault.fileLength * 2 ? t.files.last?.url : nil) }
         func clear(_ t: Track, _ keep: Keep) {
             t.pl.lock(); if t.skipping { slow = true }; t.pl.unlock()
             let current = current(t)

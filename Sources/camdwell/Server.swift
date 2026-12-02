@@ -511,6 +511,10 @@ final class Server {
             out["available"] = v.available; out["notice"] = v.notice; out["usedBytes"] = v.bytesOnDisk
             let sp = v.space
             out["freeBytes"] = sp.free; out["totalBytes"] = sp.total; out["reserve"] = Recording.reserve(total: sp.total)
+            // On the disk Camdwell itself lives on: fine when that is what was meant, and the one sign there is that a
+            // share's folder was chosen while the share was not connected (the folder then belongs to the disk under it).
+            let d = v.disk
+            if d != 0, d == Vault.disk(of: store.dir) { out["sameDisk"] = true }
         }
         return out
     }
