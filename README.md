@@ -51,9 +51,9 @@ More help is in the [wiki](https://github.com/camdwell/camdwell/wiki): camera se
 
 ### Linux
 
-Download `camdwell-<version>-linux-x86_64.tar.gz` from the [releases page](https://github.com/camdwell/camdwell/releases).
-The newest Linux build is [0.4.3](https://github.com/camdwell/camdwell/releases/tag/v0.4.3); release 0.4.4 is for the
-Mac only (it fixes a fault Linux does not have). Then:
+Download `camdwell-<version>-linux-x86_64.tar.gz` from the
+[latest release](https://github.com/camdwell/camdwell/releases/latest). The Linux server is at version 0.4.3 (release
+0.4.4 changed only the Mac app), so the file is named `camdwell-0.4.3-linux-x86_64.tar.gz`. Then:
 
     tar xzf camdwell-*-linux-x86_64.tar.gz
     cd camdwell-*-linux-x86_64
