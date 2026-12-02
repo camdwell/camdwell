@@ -12,6 +12,9 @@ public final class RTSPClient {
     public var onBytes: ((Int) -> Void)?
     /// Set to false before `start()` to leave the camera's sound alone.
     public var wantAudio = true
+    /// What was said while the stream was being set up, in a few words each (the tracks offered, what became of the
+    /// sound track), for working out why a stream has no picture or no sound. Read on the client's queue.
+    public private(set) var trail = [String]()
     /// Called once, before the first sound, when the camera sends sound in a form that is understood.
     public var onAudioFormat: ((AudioFormat) -> Void)?
     /// One packet of sound as the camera sent it (G.711 bytes, or one AAC frame), with the camera's clock reading.
@@ -247,6 +250,7 @@ public final class RTSPClient {
         if step == .playing { return } // keepalive replies
         if step == .setupAudio, code != 200, code != 401 {
             // the camera will not hand over its sound this way: carry on with the picture alone
+            trail.append("sound refused (\(code))")
             audio = nil
             step = .play
             send("PLAY", base, ["Range: npt=0.000-"])
@@ -279,6 +283,7 @@ public final class RTSPClient {
         switch step {
         case .describe:
             if let cb = hdr["content-base"], !cb.isEmpty { base = cb.hasSuffix("/") ? String(cb.dropLast()) : cb }
+            trail.append("offered: " + body.components(separatedBy: .newlines).filter { $0.hasPrefix("m=") || $0.hasPrefix("a=rtpmap") }.map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " | "))
             guard parseSDP(body) else { fail("no H.264/H.265 video track in SDP"); return }
             step = .setup
             let target = control.hasPrefix("rtsp://") ? control : (control.isEmpty ? base : base + "/" + control)
@@ -293,15 +298,18 @@ public final class RTSPClient {
                 }
             }
             if wantAudio, audio != nil, !audioControl.isEmpty {
+                trail.append("sound asked for")
                 step = .setupAudio
                 let target = audioControl.hasPrefix("rtsp://") ? audioControl : base + "/" + audioControl
                 send("SETUP", target, ["Transport: RTP/AVP/TCP;unicast;interleaved=2-3"])
             } else {
+                trail.append(audio == nil ? "no sound this client can play" : "sound track has no address")
                 audio = nil
                 step = .play
                 send("PLAY", base, ["Range: npt=0.000-"])
             }
         case .setupAudio:
+            trail.append("sound agreed" + (hdr["transport"].map { " (" + $0 + ")" } ?? ""))
             if let a = audio { onAudioFormat?(a) }
             step = .play
             send("PLAY", base, ["Range: npt=0.000-"])

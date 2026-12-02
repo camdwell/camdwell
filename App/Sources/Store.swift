@@ -526,7 +526,10 @@ final class Library: ObservableObject {
 
     /// The recorded-video stream for a time, straight from the camera's recorder. `span` seconds are asked for.
     func lookBack(_ cam: SavedCamera, from: Date, span: TimeInterval = 7200) -> (URL, Credentials)? {
-        if let base = cam.server ?? cam.recServer, let id = cam.server != nil ? cam.serverID : cam.recID {
+        // A camera this device reaches itself, with a recorder whose login is saved here, is looked back through that
+        // recorder directly: its footage comes with its sound, which a server passing the footage on does not carry.
+        let direct = cam.server == nil && cam.nvrHost != nil && cam.nvrTrack != nil && cam.nvrHost.flatMap({ nvrSecret($0) }) != nil
+        if !direct, let base = cam.server ?? cam.recServer, let id = cam.server != nil ? cam.serverID : cam.recID {
             // the server's own recording, from the nearest complete picture at or before that moment
             guard let u = URL(string: "\(base)/play/\(id).mp4?t=\(Int(from.timeIntervalSince1970))&tz=\(TimeZone.current.secondsFromGMT(for: from))") else { return nil }
             return (u, Credentials(user: "", password: ""))

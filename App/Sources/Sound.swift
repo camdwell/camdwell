@@ -15,7 +15,7 @@ final class SoundPlayer {
     /// Sample frames that have finished playing since launch, over every player (for the tests).
     static var played = 0
     /// For the tests: packets handed in, packets that would not decode, and sample frames let go for being late.
-    static var packets = 0, undecoded = 0, late = 0, lastFormat = ""
+    static var packets = 0, undecoded = 0, late = 0, lastFormat = "", arrived = 0, unwanted = 0, starts = 0, startFails = 0
     /// Set by the tests: everything is decoded and played as usual, at no volume.
     static var silent = false
     private let lock = NSLock()
@@ -27,7 +27,7 @@ final class SoundPlayer {
     /// One packet of sound as the camera sent it.
     func feed(_ f: AudioFormat, _ d: Data) {
         q.async { [self] in
-            if f != format || engine == nil { guard start(f) else { return } }
+            if f != format || engine == nil { SoundPlayer.starts += 1; guard start(f) else { SoundPlayer.startFails += 1; return } }
             guard let node, let pcm else { return }
             SoundPlayer.packets += 1; SoundPlayer.lastFormat = "\(f.kind) \(f.rate) Hz x\(f.channels), \(d.count) bytes"
             guard let buf = f.kind == .aac ? decodeAAC(d) : decodeG711(f, d, pcm), buf.frameLength > 0 else { SoundPlayer.undecoded += 1; return }

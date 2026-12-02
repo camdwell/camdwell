@@ -82,7 +82,7 @@ enum DevTest {
                 let on = lib.visible.compactMap { c in Players.wall[c.id].map { (c.name, $0) } }
                 say("tiles connected \(on.count) of \(lib.visible.count) on the wall · live \(on.filter { $0.1.live }.count) · not connected \(lib.offline)")
                 for (n, p) in on where !p.live { say("  not live: \(n): \(p.status)") }
-                if let e = Players.enlarged?() { say("enlarged live=\(e.live) drawn=\(e.drawn) sound=\(e.hasSound) played=\(SoundPlayer.played) packets=\(SoundPlayer.packets) undecoded=\(SoundPlayer.undecoded) late=\(SoundPlayer.late) format=\(SoundPlayer.lastFormat) status=\(e.status)") }
+                if let e = Players.enlarged?() { say("enlarged live=\(e.live) drawn=\(e.drawn) sound=\(e.hasSound) played=\(SoundPlayer.played) packets=\(SoundPlayer.packets) undecoded=\(SoundPlayer.undecoded) late=\(SoundPlayer.late) arrived=\(SoundPlayer.arrived) unwanted=\(SoundPlayer.unwanted) starts=\(SoundPlayer.starts) startFails=\(SoundPlayer.startFails) heard=\((0..<34).map { String(e.heard[$0] ?? 0) }.joined(separator: ",")) notPlayed=\(e.notPlayed) trail=\(e.trail) format=\(SoundPlayer.lastFormat) status=\(e.status)") }
             }
         }
         // `--dev-scan`: looks for cameras as the Find screen does and says what it found (no sign-in)

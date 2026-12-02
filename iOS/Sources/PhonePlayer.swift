@@ -22,6 +22,9 @@ final class LivePlayer: ObservableObject {
     /// What a server said about this camera's sound, from its address or asked once the picture is up.
     private var serverSoundKind = ""
     private var serverSoundRate = 8000
+    var heard = [Int: Int](), notPlayed = [String: Int]()
+    /// For the tests: what the camera or recorder said while the stream was set up.
+    var trail: [String] { q.sync { client?.trail ?? [] } }
     let layer = AVSampleBufferDisplayLayer()
     /// Switched on by the enlarged view's speaker button (main thread); read on the player's queue.
     var soundOn = false { didSet { if soundOn { LivePlayer.speakers() }; q.async { self.sound.audible = self.soundOn || self.clip == nil; if !self.soundOn, self.clip == nil { self.sound.stop() }; self.serverSound() } } }
@@ -134,8 +137,16 @@ final class LivePlayer: ObservableObject {
             self.audioFormat = f
             DispatchQueue.main.async { if !self.hasSound { self.hasSound = true } }
         }
+        let began = Date()
         c.onAudio = { [weak self] d, _ in
-            guard let self, g == self.gen, let f = self.audioFormat, self.soundOn || self.clip != nil else { return }
+            SoundPlayer.arrived += 1
+            guard let self else { return }
+            // for the tests: this player's own sound, second by second, and why any of it was not played
+            self.heard[Int(Date().timeIntervalSince(began)), default: 0] += 1
+            if g != self.gen { self.notPlayed["old connection", default: 0] += 1 }
+            else if self.audioFormat == nil { self.notPlayed["no format", default: 0] += 1 }
+            else if !(self.soundOn || self.clip != nil) { self.notPlayed["speaker off", default: 0] += 1 }
+            guard g == self.gen, let f = self.audioFormat, self.soundOn || self.clip != nil else { SoundPlayer.unwanted += 1; return }
             self.sound.feed(f, d)
         }
         c.onAU = { [weak self] nals, key in
