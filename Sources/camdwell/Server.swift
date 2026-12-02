@@ -804,6 +804,19 @@ final class Server {
             var out = detectionJSON()
             if b["test"] as? Bool == true { out["test"] = testDetector() }
             json(r, out)
+        case ("GET", "/api/footage"):
+            // where there is full-quality footage to look back at: for each camera, the stretches recorded
+            let now = Date().timeIntervalSince1970
+            let from = Double(r.query["from"] ?? "") ?? now - 86_400, to = Double(r.query["to"] ?? "") ?? now + 60
+            lock.lock(); let v = vault; lock.unlock()
+            var cams = [[String: Any]]()
+            if let v, from.isFinite, to.isFinite {
+                for c in store.all() {
+                    let s = v.spans(c.id, from: from, to: to)
+                    if !s.isEmpty { cams.append(["id": c.id, "full": s.suffix(2000).map { [$0.start, $0.end] }]) }
+                }
+            }
+            json(r, ["now": now, "cameras": cams])
         case ("GET", "/api/events"):
             let now = Date().timeIntervalSince1970
             let from = Double(r.query["from"] ?? "") ?? now - 86_400, to = Double(r.query["to"] ?? "") ?? now + 60
@@ -1028,8 +1041,17 @@ final class Server {
     /// A place in Camdwell's own full-quality recording of a camera, when it holds that moment.
     private func fullAt(_ id: String, _ t: Double) -> VaultCursor? {
         lock.lock(); let v = vault; lock.unlock()
-        guard let c = v?.cursor(id, at: t), t - c.t <= 15 else { return nil }
+        guard let c = v?.cursor(id, at: t), t - c.reach <= 15 else { return nil }
         return c
+    }
+
+    /// On to the next picture. Full-quality recording reaches its files a run of pictures at a time, so a viewer who
+    /// has caught up with the present waits a little for the next run rather than being told that is the end.
+    private func step(_ cur: FootageCursor) -> Bool {
+        if cur.advance() { return true }
+        guard cur is VaultCursor, Date().timeIntervalSince1970 - cur.t < 120 else { return false }
+        for _ in 0..<60 { usleep(100_000); if cur.advance() { return true } }
+        return false
     }
 
     /// A place in the archived recording of a camera, when the archive has that camera and that moment.
@@ -1049,7 +1071,7 @@ final class Server {
         while true {
             guard let nals = cur.read() else { return }
             let was = cur.t, key = cur.key
-            let more = cur.advance()
+            let more = step(cur)
             let dur = more ? UInt32(min(max((cur.t - was) * 90_000, 1), 90_000)) : 3600
             guard tcpWrite(r.fd, FMP4.fragment(sequence: seq, time: time, duration: dur, nals: nals, key: key)) else { return }
             seq &+= 1; time += UInt64(dur)
@@ -1203,7 +1225,7 @@ final class Server {
             while true {
                 guard let nals = cur.read() else { break }
                 let was = cur.t, key = cur.key
-                let more = cur.advance()
+                let more = step(cur)
                 let dur = more ? UInt32(min(max((cur.t - was) * 90_000, 1), 90_000)) : 3600
                 guard emit(0, FMP4.fragment(sequence: seq, time: time, duration: dur, nals: nals, key: key)) else { return }
                 seq &+= 1; time += UInt64(dur)

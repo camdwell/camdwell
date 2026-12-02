@@ -29,7 +29,7 @@ select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--
 #banner{background:var(--warn);color:#000;padding:7px 14px;font-size:14px}
 .pad{display:inline-grid;grid-template-columns:repeat(3,42px);gap:4px;vertical-align:middle}.pad button,.zoom button{width:42px;height:38px;padding:0;font-size:17px}.zoom{display:inline-flex;flex-direction:column;gap:4px;vertical-align:middle;margin:0 10px}
 .field{display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap}.field>span:first-child{width:120px;color:var(--dim)}h3{margin:18px 0 4px;font-size:15px}
-#scrubwrap{flex:1;min-width:60px;position:relative;display:flex}#marks{position:absolute;left:8px;right:8px;top:-7px;height:5px;pointer-events:none}#marks i{position:absolute;top:0;height:5px;min-width:2px;border-radius:2px;background:var(--warn);opacity:.85}#marks i.k{background:var(--accent);opacity:1}
+#scrubwrap{flex:1;min-width:60px;position:relative;display:flex}#marks{position:absolute;left:8px;right:8px;top:-7px;height:5px;pointer-events:none}#marks i{position:absolute;top:0;height:5px;min-width:2px;border-radius:2px;background:var(--warn);opacity:.85}#marks i.k{background:var(--accent);opacity:1}#have{position:absolute;left:8px;right:8px;bottom:-5px;height:3px;pointer-events:none}#have i{position:absolute;top:0;height:3px;min-width:1px;border-radius:2px;background:var(--accent);opacity:.55}
 .ev{display:flex;gap:12px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}.ev:last-child{border:0}.ev:hover{background:#ffffff0d}.ev img,.ev .noimg{width:128px;height:72px;object-fit:cover;border-radius:6px;background:#000;flex:none}.ev small{color:var(--dim);display:block}
 .tag{display:inline-block;background:var(--accent);color:#0b0c0e;border-radius:99px;padding:0 8px;font-size:12px;font-weight:600;margin-right:4px}.tag.m{background:var(--warn)}
 @media(max-width:620px){header{flex-wrap:wrap;gap:8px;padding:8px 10px}header .sp{display:none}header b{margin-right:auto}header button{padding:6px 10px;font-size:14px}header>span{display:none}
@@ -146,10 +146,13 @@ async function timeline(){
   const bar=$('#bar'); if(!bar)return;
   try{recInfo=await api('/api/recording')}catch(e){recInfo=null}
   const b=$('#banner'); if(b){const n=recInfo&&recInfo.on&&recInfo.notice;b.style.display=n?'block':'none';b.textContent=n||''}
-  if(!recInfo||!recInfo.on){bar.innerHTML='<span class="t">Recording is switched off, so there is nothing to look back at. Turn it on in Settings.</span>';return}
+  // full-quality footage can reach further back than the small recording, and can be there when that is switched off
+  let have=[]; try{const f=await api('/api/footage?from='+(Date.now()/1000-400*86400));have=[].concat(...f.cameras.map(c=>c.full)).sort((a,b)=>a[0]-b[0]);if(recInfo&&!recInfo.now)recInfo.now=f.now}catch(e){}
+  if(!recInfo||(!recInfo.on&&!have.length)){bar.innerHTML='<span class="t">Recording is switched off, so there is nothing to look back at. Turn it on in Settings.</span>';return}
+  if(have.length)recInfo.start=Math.min(recInfo.on?recInfo.start:have[0][0],have[0][0]);
   const start=Math.min(recInfo.start,recInfo.now-60);
   bar.innerHTML='<button id="pp" title="Pause or play">'+(mode.paused?'▶':'❚❚')+'</button><button id="b10" title="Back 10 seconds">−10 s</button><span class="t">'+hm(start)+'</span>'+
-    '<span id="scrubwrap"><span id="marks"></span><input type="range" id="scrub" style="flex:1" min="'+start+'" max="'+recInfo.now+'" step="1" value="'+(mode.past?mode.t:recInfo.now)+'"></span>'+
+    '<span id="scrubwrap"><span id="marks"></span><span id="have" title="Where there is full-quality footage"></span><input type="range" id="scrub" style="flex:1" min="'+start+'" max="'+recInfo.now+'" step="1" value="'+(mode.past?mode.t:recInfo.now)+'"></span>'+
     (mode.past?'<span class="t" id="clk"></span><select id="rate"><option value="1">1×</option><option value="4">4×</option><option value="16">16×</option></select><button id="golive" class="primary">Live</button>':'<span class="live">● LIVE</span>');
   const go=(t)=>{mode={past:true,t:Math.max(start,Math.min(t,Date.now()/1000-3)),rate:mode.rate||1,paused:false};wall()};
   $('#scrub').onchange=e=>go(parseFloat(e.target.value));
@@ -157,6 +160,7 @@ async function timeline(){
   $('#b10').onclick=()=>go(nowShown()-10);
   $('#pp').onclick=()=>{if(!mode.past){go(Date.now()/1000-10);return} if(mode.paused){mode.paused=false;wall()}else{mode.t=nowShown();mode.paused=true;Object.values(players).forEach(p=>p.stop());players={};timeline()}};
   if(mode.past){$('#rate').value=String(mode.rate);$('#rate').onchange=e=>{mode.t=nowShown();mode.rate=parseFloat(e.target.value);wall()};$('#golive').onclick=()=>{mode={past:false,t:0,rate:1,paused:false};wall()}}
+  {const h=$('#have'),span=recInfo.now-start;if(h&&span>0)h.innerHTML=have.filter(x=>x[1]>start).map(x=>{const a=Math.max(x[0],start);return '<i style="left:'+(100*(a-start)/span).toFixed(3)+'%;width:'+Math.max(100*(Math.min(x[1],recInfo.now)-a)/span,.1).toFixed(3)+'%"></i>'}).join('')}
   api('/api/events?from='+start+'&to='+recInfo.now).then(r=>{const m=$('#marks');if(!m)return;const span=recInfo.now-start;if(span<=0)return;
     m.innerHTML=r.events.map(e=>'<i class="'+(Object.keys(e.labels).length?'k':'')+'" style="left:'+(100*(e.start-start)/span).toFixed(3)+'%;width:'+Math.max(100*(e.end-e.start)/span,.15).toFixed(3)+'%"></i>').join('')}).catch(()=>{});
   clearInterval(clock); clock=setInterval(()=>{const c=$('#clk'),s=$('#scrub');if(!mode.past||!c)return;const t=nowShown();c.textContent=hms(t);if(s&&document.activeElement!==s)s.value=t;if(t>Date.now()/1000-4){mode={past:false,t:0,rate:1,paused:false};wall()}},500);

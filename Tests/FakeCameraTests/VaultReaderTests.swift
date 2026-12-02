@@ -132,6 +132,60 @@ struct VaultReaderTests {
         }
         #expect(with(good).map { Self.all($0).count } == 100)
     }
+
+    @Test("the stretches recorded are told apart: a break in the recording shows as a break, and the file being written counts as far as it has got")
+    func stretches() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        VaultTests.start(v)
+        let began = rig.time
+        rig.feed(v, count: 250)                       // ten seconds
+        rig.advance(1000)                             // the camera is away
+        let again = rig.time
+        rig.feed(v, count: 250); v.drain()
+        let s = v.spans("cam", from: began - 1, to: rig.time + 1)
+        try #require(s.count == 2)
+        #expect(abs(s[0].start - began) < 0.5 && abs(s[0].end - (began + 10)) < 1)
+        #expect(abs(s[1].start - again) < 0.5 && abs(s[1].end - (again + 10)) < 1)
+        // only what lies in the time asked about
+        #expect(v.spans("cam", from: again - 5, to: rig.time + 1).count == 1)
+        #expect(v.spans("cam", from: began - 100, to: began - 1).isEmpty)
+        #expect(v.spans("nobody", from: 0, to: rig.time + 1).isEmpty)
+        v.close()
+        #expect(v.spans("cam", from: began - 1, to: rig.time + 1).count == 2)
+    }
+
+    @Test("a file that was begun and holds no pictures is passed over, looking back and playing on; the reach of the recording is told")
+    func emptyFile() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        VaultTests.start(v)
+        let began = rig.time
+        rig.feed(v, count: 100)                       // four seconds
+        v.close()
+        let f = try #require(v.files("cam").first)
+        let whole = try Data(contentsOf: f.url)
+        let fh = try FileHandle(forReadingFrom: f.url)
+        let head = Int(try #require(VaultCursor.header(fh)).end)
+        try fh.close()
+        let dir = f.url.deletingLastPathComponent()
+        let empty = dir.appendingPathComponent("empty.mp4"), later = dir.appendingPathComponent("later.mp4")
+        try whole.prefix(head).write(to: empty)
+        try whole.write(to: later)
+        let files = [f, Vault.File(camera: f.camera, start: f.start + 100, url: empty, bytes: Int64(head)),
+                     Vault.File(camera: f.camera, start: f.start + 200, url: later, bytes: f.bytes)]
+        // a moment inside the empty file is answered from the file before it, and is known to lie well past its end
+        let c = try #require(VaultCursor(files: Array(files.prefix(2)), at: f.start + 101))
+        #expect(c.key && c.t < began + 4)
+        #expect(abs(c.reach - (began + 4)) < 0.1)
+        while c.advance() {}                          // the empty file is the newest: the end, quietly
+        // playing on from the first file steps over the empty one into the one after
+        let all = Self.all(try #require(VaultCursor(files: files, at: began)))
+        #expect(all.count == 200)
+        #expect((all.last?.t ?? 0) > f.start + 200)
+        // an empty file alone gives nothing
+        #expect(VaultCursor(files: [files[1]], at: f.start + 500) == nil)
+    }
 }
 
 extension VaultCursor: Equatable {

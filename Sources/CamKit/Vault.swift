@@ -109,6 +109,8 @@ public final class Vault {
     private var trouble = ""
     private var troubleAt = 0.0
     private let tl = NSLock()
+    private let el = NSLock()
+    private var ends = [URL: Double]()            // where closed files end; guarded by `el`
     private var tracks = [String: Track]()        // by camera id
     private var names = [String: String]()        // camera id -> folder name
     private var keeps = [String: Keep]()
@@ -595,6 +597,23 @@ public final class Vault {
         guard let t else { return found ?? [] }
         t.lock.lock(); defer { t.lock.unlock() }
         return t.files
+    }
+
+    /// The file a camera is being written to now, and when the last picture went into it.
+    func writing(_ id: String) -> (open: URL?, last: Double) {
+        tl.lock(); let t = tracks[id]; tl.unlock()
+        guard let t else { return (nil, 0) }
+        t.lock.lock(); defer { t.lock.unlock() }
+        return (t.openURL, t.lastWrite)
+    }
+
+    /// Where a closed file's last picture ends: worked out once, since a closed file does not change.
+    func measured(_ f: File) -> Double {
+        el.lock(); let known = ends[f.url]; el.unlock()
+        if let known { return known }
+        let end = VaultCursor.end(of: f) ?? f.start
+        el.lock(); if ends.count > 20_000 { ends.removeAll() }; ends[f.url] = end; el.unlock()
+        return end
     }
 
     public func health() -> [Health] {

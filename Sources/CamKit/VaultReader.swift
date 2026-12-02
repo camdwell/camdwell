@@ -23,6 +23,10 @@ public final class VaultCursor: FootageCursor {
     /// When the picture in hand was taken (seconds since 1970, by the recording machine's clock).
     public private(set) var t: Double
     public private(set) var key: Bool
+    /// How far the recording was found to run towards the moment asked for: the end of the last run of pictures
+    /// that begins at or before it. A camera that sends a complete picture only now and then is still covered
+    /// long after that picture.
+    public private(set) var reach: Double
 
     private var files: [Vault.File]
     private let more: () -> [Vault.File]
@@ -36,35 +40,41 @@ public final class VaultCursor: FootageCursor {
 
     static let largestHeader = 1_000_000
     static let largestPicture = 48_000_000
+    static let mostPieces = 20_000                // more than any file of ours holds; a file made to waste time ends here
 
     /// The picture a viewer asking for the moment `t` starts from: the complete picture at or before it. nil when
     /// nothing of the camera was recorded before `t`. `more` is asked for the list again when the end is reached,
     /// so that a viewer who catches up with the present carries on into files made since.
     public init?(files list: [Vault.File], at t: Double, more: @escaping () -> [Vault.File] = { [] }) {
         let sorted = list.sorted { $0.start < $1.start }
-        // the newest file that starts at or before the moment; one that turns out to hold nothing gives way to the one before
+        // the newest file that starts at or before the moment; one that turns out to hold nothing (it is not one of
+        // ours, or it was only just begun and has no pictures yet) gives way to the one before
         var i = (sorted.lastIndex { $0.start <= t }) ?? -1
-        var found: (Vault.File, FileHandle, RTSPClient.Codec, [Data], UInt64)?
+        var found: (Vault.File, FileHandle, RTSPClient.Codec, [Data], UInt64, UInt64, Double)?
         var tried = 0
         while i >= 0, tried < 3, found == nil {
             if let fh = try? FileHandle(forReadingFrom: sorted[i].url) {
-                if let h = VaultCursor.header(fh) { found = (sorted[i], fh, h.codec, h.sets, h.end) } else { try? fh.close() }
+                if let h = VaultCursor.header(fh) {
+                    // the last piece that starts on a complete picture at or before the moment
+                    var offset = h.end, best: UInt64?, walked = 0, far = sorted[i].start
+                    while walked < VaultCursor.mostPieces, let p = VaultCursor.piece(fh, offset, start: sorted[i].start) {
+                        if p.start > t, best != nil { break }
+                        if p.entries.first?.key == true { best = offset }
+                        far = p.start + Double(p.entries.reduce(UInt64(0)) { $0 + UInt64($1.duration) }) / 90_000
+                        if p.start > t { break }
+                        offset = p.following; walked += 1
+                    }
+                    if let b = best { found = (sorted[i], fh, h.codec, h.sets, h.end, b, far) }
+                }
+                if found == nil { try? fh.close() }
             }
             if found == nil { i -= 1; tried += 1 }
         }
         guard let f = found else { return nil }
         files = sorted; self.more = more
-        file = f.0; fh = f.1; codec = f.2; sets = f.3; first = f.4
+        file = f.0; fh = f.1; codec = f.2; sets = f.3; first = f.4; reach = f.6
         self.t = f.0.start; key = false
-        // the last piece that starts on a complete picture at or before the moment
-        var offset = first, best: UInt64?
-        while let p = piece(offset) {
-            if p.start > t, best != nil { break }
-            if p.entries.first?.key == true { best = offset }
-            if p.start > t { break }
-            offset = p.following
-        }
-        guard let b = best, take(b) else { return nil }
+        guard take(f.5) else { return nil }
     }
 
     deinit { try? fh.close() }
@@ -95,23 +105,32 @@ public final class VaultCursor: FootageCursor {
             return true
         }
         if take(following) { return true }
-        // the end of this file: on to the next one, if there is one
+        // the end of this file: on to the next one, if there is one. A file with no pictures in it (the server
+        // stopped as it was begun) is stepped over, unless it is the newest, which may yet get some.
         var list = files
         if list.last?.url == file.url { list = more().sorted { $0.start < $1.start }; files = list }
-        guard let next = list.first(where: { $0.start > file.start }), let nfh = try? FileHandle(forReadingFrom: next.url),
-              let h = VaultCursor.header(nfh) else { return false }
-        guard h.codec == codec, h.sets == sets else { try? nfh.close(); return false }
-        let old = (file, fh, first)
-        file = next; fh = nfh; first = h.end
-        if take(first) { try? old.1.close(); return true }
-        try? nfh.close()
-        (file, fh, first) = old
+        let after: [Vault.File]
+        if let k = list.firstIndex(where: { $0.url == file.url }) { after = Array(list[(k + 1)...]) } else { after = list.filter { $0.start > file.start } }
+        for next in after.prefix(3) {
+            let newest = next.url == list.last?.url
+            guard let nfh = try? FileHandle(forReadingFrom: next.url) else { if newest { return false }; continue }
+            guard let h = VaultCursor.header(nfh) else { try? nfh.close(); if newest { return false }; continue }
+            guard h.codec == codec, h.sets == sets else { try? nfh.close(); return false }
+            let old = (file, fh, first)
+            file = next; fh = nfh; first = h.end
+            if take(first) { try? old.1.close(); return true }
+            try? nfh.close()
+            (file, fh, first) = old
+            if newest { return false }
+        }
         return false
     }
 
     // MARK: the file
 
-    private func bytes(_ offset: UInt64, _ count: Int) -> Data? {
+    private func bytes(_ offset: UInt64, _ count: Int) -> Data? { VaultCursor.bytes(fh, offset, count) }
+
+    private static func bytes(_ fh: FileHandle, _ offset: UInt64, _ count: Int) -> Data? {
         guard count >= 0, count <= VaultCursor.largestPicture, (try? fh.seek(toOffset: offset)) != nil,
               let d = try? fh.read(upToCount: count), d.count == count else { return nil }
         return d
@@ -179,11 +198,18 @@ public final class VaultCursor: FootageCursor {
 
     /// Reads the piece that begins at `offset`: its pictures' sizes and where they lie. nil at the end of the file,
     /// at a piece that was cut short, and at anything that is not a piece.
-    private func piece(_ offset: UInt64) -> Piece? {
-        guard let size = try? fh.seekToEnd(), offset + 16 <= size, let h = bytes(offset, 8),
-              VaultCursor.name(h, 4) == "moof", let n = VaultCursor.u32(h, 0), n >= 16, n <= VaultCursor.largestHeader,
-              offset + UInt64(n) + 8 <= size, let moof = bytes(offset + 8, n - 8),
-              let mh = bytes(offset + UInt64(n), 8), VaultCursor.name(mh, 4) == "mdat", let mn = VaultCursor.u32(mh, 0), mn >= 8,
+    private func piece(_ offset: UInt64) -> Piece? { VaultCursor.piece(fh, offset, start: file.start) }
+
+    private static func piece(_ fh: FileHandle, _ offset: UInt64, start: Double) -> Piece? {
+        // one read fetches the whole of an ordinary piece's list (a share is asked once per piece, not three times)
+        guard let size = try? fh.seekToEnd(), offset + 16 <= size, (try? fh.seek(toOffset: offset)) != nil,
+              var block = try? fh.read(upToCount: 4096), block.count >= 16,
+              VaultCursor.name(block, 4) == "moof", let n = VaultCursor.u32(block, 0), n >= 16, n <= VaultCursor.largestHeader,
+              offset + UInt64(n) + 8 <= size else { return nil }
+        if block.count < n + 8 { guard let whole = bytes(fh, offset, n + 8) else { return nil }; block = whole }
+        let moof = block.subdata(in: (block.startIndex + 8)..<(block.startIndex + n))
+        let mh = block.subdata(in: (block.startIndex + n)..<(block.startIndex + n + 8))
+        guard VaultCursor.name(mh, 4) == "mdat", let mn = VaultCursor.u32(mh, 0), mn >= 8,
               offset + UInt64(n) + UInt64(mn) <= size else { return nil }
         let following = offset + UInt64(n) + UInt64(mn)
         // the boxes inside: the picture track's is the one numbered 1
@@ -215,7 +241,7 @@ public final class VaultCursor: FootageCursor {
                 }
             }
             if track == 1, !entries.isEmpty {
-                return Piece(start: file.start + Double(time) / 90_000, entries: entries, data: data, following: following)
+                return Piece(start: start + Double(time) / 90_000, entries: entries, data: data, following: following)
             }
         }
         return nil
@@ -230,7 +256,38 @@ public final class VaultCursor: FootageCursor {
     }
 }
 
+extension VaultCursor {
+    /// When the last picture in a file ends, found by walking the file's pieces (their sizes only, not the pictures).
+    /// nil for a file that holds no complete picture.
+    public static func end(of f: Vault.File) -> Double? {
+        guard let c = VaultCursor(files: [f], at: .greatestFiniteMagnitude) else { return nil }
+        var n = 0
+        while n < 5_000_000, c.advance() { n += 1 }
+        return c.t + Double(c.entries[c.index].duration) / 90_000
+    }
+}
+
 extension Vault {
+    /// The stretches of a camera's full-quality recording that lie between two moments, oldest first.
+    ///
+    /// A file that ran its full length and was followed at once by the next is taken to reach it; the file being
+    /// written reaches the last picture written; any other file (the camera went away, the server stopped) is
+    /// measured once and remembered, so that a break in the recording shows as a break.
+    public func spans(_ id: String, from: Double, to: Double) -> [(start: Double, end: Double)] {
+        let list = files(id), state = writing(id)
+        var out = [(start: Double, end: Double)]()
+        for (i, f) in list.enumerated() where f.start < to && f.start + Vault.fileLength * 3 + 60 > from {
+            var end: Double
+            if f.url == state.open { end = max(f.start, state.last) }
+            else if i + 1 < list.count, list[i + 1].start - f.start >= Vault.fileLength, list[i + 1].start - f.start <= Vault.fileLength + 30 { end = list[i + 1].start }
+            else { end = measured(f) }
+            if i + 1 < list.count { end = min(end, list[i + 1].start) }
+            guard end > f.start, end > from else { continue }
+            if let l = out.last, f.start - l.end <= 5 { out[out.count - 1].end = max(l.end, end) } else { out.append((f.start, end)) }
+        }
+        return out
+    }
+
     /// A place in a camera's full-quality recording at or just before the moment `t`. nil when there is nothing
     /// from before then.
     public func cursor(_ id: String, at t: Double) -> VaultCursor? {

@@ -110,7 +110,7 @@ struct ServerTests {
         let first = s.get("/api/state")
         #expect(first.json["needsSetup"] as? Bool == true)
         #expect(first.head.contains("X-Content-Type-Options: nosniff") && first.head.contains("X-Frame-Options: DENY"))
-        for path in ["/api/recording", "/api/full", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/event/x.jpg", "/api/ptz?id=x"] {
+        for path in ["/api/recording", "/api/full", "/api/footage", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/event/x.jpg", "/api/ptz?id=x"] {
             #expect(s.get(path).status == 401, "\(path) answered without a password")
         }
         for path in ["/api/remove", "/api/recording", "/api/full", "/api/recording/delete", "/api/add-address", "/api/password", "/api/import-list", "/api/scan"] {
@@ -289,6 +289,11 @@ struct ServerTests {
         #expect(look.status == 200, "\(String(decoding: look.body.prefix(200), as: UTF8.self))")
         #expect(look.body.count > 8 && String(decoding: look.body.dropFirst(4).prefix(4), as: UTF8.self) == "ftyp")
         #expect(look.body.range(of: Data("moof".utf8)) != nil)
+        // and the page is told where there is footage to look back at
+        let foot = s.get("/api/footage").json["cameras"] as? [[String: Any]] ?? []
+        let mine = foot.first { $0["id"] as? String == id }?["full"] as? [[Double]] ?? []
+        #expect(mine.count == 1 && (mine.first?.count == 2) && (mine.first?[1] ?? 0) > (mine.first?[0] ?? 0))
+        #expect(page.contains("/api/footage"))
         // once found, the folder is remembered as used: an empty folder at that path later is not taken for it
         let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: s.data.appendingPathComponent("settings.json"))) as? [String: Any]
         #expect((saved?["fullFoldersUsed"] as? [String])?.contains(folder.path) == true)
