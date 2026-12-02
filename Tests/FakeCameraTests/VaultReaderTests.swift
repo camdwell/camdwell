@@ -218,7 +218,7 @@ struct VaultReaderTests {
         #expect(VaultCursor.soundScale(Data(begin.prefix(200))) == 0)
     }
 
-    @Test("a camera whose clock runs slow or fast stays with the true time: its pictures are never far from when they came", arguments: [3564, 3636] as [UInt32])
+    @Test("a camera whose clock runs slow or fast stays with the true time: its pictures are never far from when they came", arguments: [3564, 3636, 2647, 5000] as [UInt32])
     func cameraClock(step: UInt32) throws {
         let rig = Rig(); defer { rig.clean() }
         let v = rig.vault()
@@ -226,7 +226,7 @@ struct VaultReaderTests {
         var n = 0
         while !Rig.isKey(Rig.clip.frames[n]) { n += 1 }
         var came = [Double]()                         // when each complete picture came
-        for i in 0..<3000 {                           // two minutes, the camera's clock a hundredth out
+        for i in 0..<4500 {                           // three minutes; the camera's clock a hundredth out, or far out
             let au = Rig.clip.frames[(n + i) % Rig.clip.frames.count]
             if Rig.isKey(au) { came.append(rig.time) }
             v.append("cam", au, key: Rig.isKey(au), rtp: rig.rtp)
@@ -236,7 +236,10 @@ struct VaultReaderTests {
         let keys = Self.all(try #require(v.cursor("cam", at: came[0]))).filter { $0.key }.map { $0.t }
         try #require(keys.count == came.count && keys.count > 20)
         let off = zip(keys, came).map { abs($0 - $1) }
-        #expect((off.max() ?? 9) < 0.15, "furthest from the true time: \(off.max() ?? 9) s")
+        // once the recorder has the measure of the camera's clock (and never a second out, even before)
+        let settled = off.dropFirst(off.count / 3)
+        #expect((settled.max() ?? 9) < 0.15, "furthest from the true time: \(settled.max() ?? 9) s")
+        #expect((off.max() ?? 9) < 1.05)
         #expect(zip(keys, keys.dropFirst()).allSatisfy { $1 > $0 })
     }
 }

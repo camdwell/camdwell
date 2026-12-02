@@ -83,6 +83,7 @@ public final class Vault {
         var soundTime: UInt64 = 0                 // samples from the start of the file
         var group = [FMP4.Picture]()              // the piece being gathered: a complete picture and what follows
         var groupAt = 0.0
+        var pace = 1.0                            // this machine's seconds for each second of the camera's clock
         var groupBytes = 0
         var packets = [Data]()
         var lastRTP: UInt32?
@@ -505,20 +506,28 @@ public final class Vault {
             let d = n &- last
             t.group[t.group.count - 1].duration = d > 0 && d <= Vault.longestPicture ? d : 3600
         }
-        // A camera's clock is never quite this machine's: left alone, the pictures of a camera whose clock runs a
-        // little slow fall behind the true time (and behind the sound, which is counted in samples) until they are a
-        // second out. So each piece is made a touch longer or shorter, every picture alike and by a fiftieth at the
-        // most, taking up an eighth of the difference each time: too little to see, enough to stay together. The
-        // moment a picture arrives wanders with the network, which is why the difference is not taken up at once.
+        // A camera's clock is never this machine's, and some cameras do not keep one at all: they number their
+        // pictures as if they sent 25 a second whatever they really send. Left alone, the pictures fall behind the
+        // true time (and behind the sound, which is counted in samples) until they are a second out, over and over.
+        // So the recorder learns how fast the camera's clock really runs (`pace`: this machine's seconds per second
+        // of the camera's, settled over many pieces because the moment a picture arrives wanders with the network),
+        // makes every picture of a piece that much longer or shorter, and takes up an eighth of whatever difference
+        // is left each time, a tenth of the piece at most.
         if let now, now >= t.fileStart {
-            let natural = Int64(t.group.reduce(UInt64(0)) { $0 + UInt64($1.duration) })
-            let apart = Int64(min((now - t.fileStart) * 90_000, 9e15)) - (Int64(clamping: t.videoTime) + natural)
-            let by = max(-natural / 50, min(natural / 50, apart / 8))
-            if by != 0, natural > 0, abs(apart) < 90_000 {
-                var given: Int64 = 0
+            let natural = Double(t.group.reduce(UInt64(0)) { $0 + UInt64($1.duration) })
+            if !t.mid, natural > 9000, now > t.groupAt, t.groupAt >= t.fileStart {
+                let seen = (now - t.groupAt) * 90_000 / natural
+                if seen > 0.5, seen < 2 { t.pace += (seen - t.pace) / 8 }
+            }
+            var wanted = natural * t.pace
+            let apart = (now - t.fileStart) * 90_000 - (Double(t.videoTime) + wanted)
+            if abs(apart) < 90_000 { wanted += max(-natural / 10, min(natural / 10, apart / 8)) }
+            if natural > 0, abs(wanted - natural) >= 1 {
+                var given = 0.0
                 for i in t.group.indices {
-                    let d = Int64(t.group[i].duration), share = i == t.group.count - 1 ? by - given : by * d / natural
-                    t.group[i].duration = UInt32(clamping: max(1, d + share)); given += share
+                    let d = Double(t.group[i].duration)
+                    let to = i == t.group.count - 1 ? wanted - given : (d * wanted / natural).rounded()
+                    t.group[i].duration = UInt32(max(1, min(to, Double(Vault.longestPicture)))); given += to
                 }
             }
         }
