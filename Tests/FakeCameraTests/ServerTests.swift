@@ -342,6 +342,7 @@ struct ServerTests {
         #expect(s.post("/api/hooks", ["add": ["camera": "nobody", "label": "person"]]).status == 400)
         #expect(s.post("/api/hooks", ["add": ["camera": id, "label": "<script>"]]).status == 400)
         #expect(s.post("/api/hooks", ["add": ["camera": id, "label": "person", "webhook": "ftp://x"]]).status == 400)
+        #expect(s.post("/api/hooks", ["add": ["camera": id, "label": "person", "webhook": "http://127.0.0.1:\(s.port)/webapi/SurveillanceStation/Webhook/Incoming/v1?token=x"]]).status == 400)
         let made = s.post("/api/hooks", ["add": ["camera": id, "label": "Person", "webhook": "http://127.0.0.1:\(listener.port)/hook"]])
         #expect(made.status == 200, "\(String(decoding: made.body, as: UTF8.self))")
         let rule = try #require((made.json["rules"] as? [[String: Any]])?.first)
@@ -374,9 +375,12 @@ struct ServerTests {
         // and the other address was told
         #expect(told.wait(10) { $0.contains { $0.contains("\"label\":\"person\"") && $0.contains("\"camera\":\"Fake\"") } }, "the webhook was not called: \(told.all)")
 
-        // a second firing within the cooldown joins the same event
+        // a second firing within the cooldown joins the same event; so does a flood of them, answered at once
         s.cookie = ""
         #expect(s.get(path + "?token=" + token).json["success"] as? Bool == true)
+        let began = Date()
+        for _ in 0..<60 { #expect(s.get(path + "?token=" + token).json["success"] as? Bool == true) }
+        #expect(Date().timeIntervalSince(began) < 15)
         s.cookie = mine
         usleep(500_000)
         let people = (s.get("/api/events").json["events"] as? [[String: Any]] ?? []).filter { ($0["labels"] as? [String: Any])?["person"] != nil }

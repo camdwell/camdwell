@@ -706,6 +706,24 @@ struct RecordingTests {
         #expect(before - after > 250_000_000, "free space went from \(before) to \(after) after writing 384 MB")
     }
 
+    @Test("movement and a detection from outside working on one event do not undo each other")
+    func eventsMerge() {
+        let rig = Rig(); defer { rig.clean() }
+        let log = EventLog(folder: rig.dir.appendingPathComponent("events"))
+        // the movement detector's copy, made when the event began
+        var moving = CamEvent(id: "aaaaaaaaaaaaaaaa", camera: "cam", start: 100, end: 100, peak: 0.1)
+        log.merge(moving)
+        // a detection from outside adds its label and keeps the event going, then a picture is made
+        log.update(moving.id) { $0.labels["person"] = 1; $0.end = 130 }
+        log.update(moving.id) { $0.hasPicture = true }
+        // the movement detector saves its own, older copy as the movement grows
+        moving.end = 120; moving.peak = 0.3
+        log.merge(moving)
+        let e = log.list(from: 0, to: 1000).first
+        #expect(e?.end == 130 && e?.peak == 0.3 && e?.labels["person"] == 1 && e?.hasPicture == true)
+        #expect(log.update("nobody") { $0.end = 1 } == nil)
+    }
+
     final class Counter: @unchecked Sendable {
         private let lock = NSLock(); private var n = 0
         func add() { lock.lock(); n += 1; lock.unlock() }

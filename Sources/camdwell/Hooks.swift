@@ -35,19 +35,29 @@ final class HookDesk {
     private var lastFire = [String: Double]()          // rule id -> when it last made or joined an event
     private var lastEvent = [String: String]()         // rule id -> that event
     private var log = [[String: Any]]()                // newest last
-    private var count = [String: Int]()                // rule id -> firings since start
+    private var count = [String: Int]()                // rule id -> events made or joined since start
+    private var queued = Set<String>()                 // rules with a firing waiting to be dealt with
+    private var telling = Set<String>()                // rules with a call to another address under way
     let work = DispatchQueue(label: "hooks", qos: .utility)
     /// At most two pictures are being made at once: a burst of detections must not start a crowd of decoders.
     let pictures = DispatchSemaphore(value: 2)
 
-    func note(_ rule: HookRule, _ what: String, at t: Double, event: String? = nil) {
+    func note(_ rule: HookRule, _ what: String, at t: Double, event: String? = nil, counts: Bool = false) {
         lock.lock(); defer { lock.unlock() }
         var e: [String: Any] = ["rule": rule.id, "name": rule.name, "camera": rule.camera, "label": rule.label, "time": t, "what": what]
         if let event { e["event"] = event }
         log.append(e)
         if log.count > 300 { log.removeFirst(log.count - 300) }
-        count[rule.id, default: 0] += 1
+        if counts { count[rule.id, default: 0] += 1 }
     }
+
+    /// A firing of this rule may be taken on only if none is already waiting: a flood of calls with a rule's token
+    /// (it travels in the address, so it can turn up in a proxy's log) costs one piece of work, not a queue of them.
+    func take(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return queued.insert(id).inserted }
+    func done(_ id: String) { lock.lock(); queued.remove(id); lock.unlock() }
+    /// Likewise one call to another address at a time per rule.
+    func startTelling(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return telling.insert(id).inserted }
+    func doneTelling(_ id: String) { lock.lock(); telling.remove(id); lock.unlock() }
 
     var history: [[String: Any]] { lock.lock(); defer { lock.unlock() }; return log }
     func fired(_ id: String) -> Int { lock.lock(); defer { lock.unlock() }; return count[id] ?? 0 }
@@ -88,6 +98,20 @@ extension HookRule {
     }
 }
 
+/// Calls to other addresses: no cookies kept, and no following a redirect to somewhere else.
+final class HookTell: NSObject, URLSessionTaskDelegate {
+    static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpCookieStorage = nil
+        c.httpMaximumConnectionsPerHost = 2
+        return URLSession(configuration: c, delegate: HookTell(), delegateQueue: nil)
+    }()
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 extension Server {
     static let hookPath = "/webapi/SurveillanceStation/Webhook/Incoming/v1"
 
@@ -101,7 +125,11 @@ extension Server {
         guard !token.isEmpty, let rule = match else { json(r, HookAnswer.unknownToken); return }
         json(r, HookAnswer.ok)
         let now = Date().timeIntervalSince1970
-        hooks.work.async { [weak self] in self?.hookFire(rule, at: now) }
+        guard hooks.take(rule.id) else { return }                     // one is waiting already: this one adds nothing
+        hooks.work.async { [weak self] in
+            self?.hooks.done(rule.id)
+            self?.hookFire(rule, at: now)
+        }
     }
 
     /// What a rule does. Hooks queue only.
@@ -109,27 +137,26 @@ extension Server {
         guard rule.on ?? true else { hooks.note(rule, "switched off", at: now); return }
         guard rule.active(at: now) else { hooks.note(rule, "outside its schedule", at: now); return }
         guard let cam = store.all().first(where: { $0.id == rule.camera }) else { hooks.note(rule, "its camera has been removed", at: now); return }
-        // another firing within the cooldown joins the event it made
-        if let id = hooks.recent(rule, at: now), var e = events.list(from: now - 3600, to: now + 1, camera: cam.id).last(where: { $0.id == id }) {
-            e.end = max(e.end, now)
-            e.labels[rule.label] = 1
-            events.put(e)
+        // Another firing within the cooldown joins the event it made, while that event is under ten minutes long (a
+        // tracker that keeps firing must not make one event without end).
+        if let id = hooks.recent(rule, at: now),
+           let e = events.update(id, { e in if now - e.start < 600 { e.end = max(e.end, now); e.labels[rule.label] = 1 } }), now - e.start < 600 {
             hooks.made(rule, event: e.id, at: now)
-            hooks.note(rule, "joined", at: now, event: e.id)
+            hooks.note(rule, "joined", at: now, event: e.id, counts: true)
             return
         }
-        // an event already going on that camera (movement, or another rule) gains the label; otherwise one begins
+        // An event already going on that camera (movement, or another rule) gains the label; otherwise one begins.
+        // Both are changed in one step, so the movement detector's own saving cannot undo it.
         var e: CamEvent
-        if var going = events.list(from: now - 15, to: now + 1, camera: cam.id).last(where: { $0.end >= now - 15 }) {
-            going.end = max(going.end, now)
-            going.labels[rule.label] = 1
-            e = going
+        if let going = events.list(from: now - 15, to: now + 1, camera: cam.id).last(where: { $0.end >= now - 15 && now - $0.start < 600 }),
+           let joined = events.update(going.id, { e in e.end = max(e.end, now); e.labels[rule.label] = 1 }) {
+            e = joined
         } else {
             e = CamEvent(id: randomHex(8), camera: cam.id, start: now, end: now, peak: 0, labels: [rule.label: 1])
+            events.merge(e)
         }
-        events.put(e)
         hooks.made(rule, event: e.id, at: now)
-        hooks.note(rule, "event", at: now, event: e.id)
+        hooks.note(rule, "event", at: now, event: e.id, counts: true)
         if (rule.snapshot ?? true) && !e.hasPicture { hookPicture(e.id, camera: cam.id) }
         if let w = rule.webhook, !w.isEmpty { hookTell(w, rule: rule, camera: cam, event: e, at: now) }
     }
@@ -138,31 +165,35 @@ extension Server {
     private func hookPicture(_ id: String, camera: String) {
         guard let k = keyframe(for: camera) else { return }
         guard hooks.pictures.wait(timeout: .now()) == .success else { return }      // already two being made: this one goes without
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { return }
-            defer { self.hooks.pictures.signal() }
-            guard let j = FFmpeg.jpeg(codec: k.codec, sets: k.sets, nals: k.nals), self.events.picture(id, j) else { return }
-            self.hooks.work.async {
-                guard var e = self.events.list(from: 0, to: .greatestFiniteMagnitude, camera: camera).last(where: { $0.id == id }) else { return }
-                e.hasPicture = true
-                self.events.put(e)
-            }
+        let desk = hooks, log = events
+        DispatchQueue.global(qos: .utility).async {
+            defer { desk.pictures.signal() }
+            guard let j = FFmpeg.jpeg(codec: k.codec, sets: k.sets, nals: k.nals), log.picture(id, j) else { return }
+            // the event may have aged out meanwhile: then its picture goes too, rather than lie about on disk
+            if log.update(id, { $0.hasPicture = true }) == nil { try? FileManager.default.removeItem(at: log.pictureURL(id)) }
         }
     }
 
     /// Tells another address about a firing: a POST of JSON, five seconds to answer, never retried.
     private func hookTell(_ address: String, rule: HookRule, camera: Camera, event: CamEvent, at t: Double) {
         guard let u = URL(string: address), ["http", "https"].contains(u.scheme?.lowercased() ?? "") else { return }
+        guard hooks.startTelling(rule.id) else { hooks.note(rule, "not told: the last call is still waiting", at: t, event: event.id); return }
         var q = URLRequest(url: u, timeoutInterval: 5)
+        q.httpShouldHandleCookies = false
         q.httpMethod = "POST"
         q.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let body: [String: Any] = ["camera": camera.name, "cameraId": camera.id, "label": rule.label, "rule": rule.name,
                                    "time": t, "event": event.id, "picture": "/event/\(event.id).jpg"]
         q.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        URLSession.shared.dataTask(with: q) { [weak self] _, resp, err in
+        let desk = hooks
+        let task = HookTell.session.dataTask(with: q) { _, resp, err in
+            desk.doneTelling(rule.id)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            self?.hooks.note(rule, err != nil ? "could not tell \(u.host ?? "the address"): \(err!.localizedDescription)" : "told \(u.host ?? "the address") (\(code))", at: t, event: event.id)
-        }.resume()
+            desk.note(rule, err != nil ? "could not tell \(u.host ?? "the address"): \(err!.localizedDescription)" : "told \(u.host ?? "the address") (\(code))", at: Date().timeIntervalSince1970, event: event.id)
+        }
+        task.resume()
+        // five seconds in all, however slowly the other side answers
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { [weak task] in task?.cancel() }
     }
 
     func hooksJSON() -> [String: Any] {
@@ -191,6 +222,8 @@ extension Server {
                 if t.isEmpty { h.webhook = nil }
                 else {
                     guard t.count <= 500, let u = URL(string: t), ["http", "https"].contains(u.scheme?.lowercased() ?? ""), u.host != nil else { return "An address to tell starts with http:// or https://" }
+                    // a rule told to call a rule's own address would fire itself for ever
+                    guard !u.path.lowercased().hasPrefix(Server.hookPath.lowercased()) else { return "That is a detection address itself: telling it would make the rule fire itself." }
                     h.webhook = t
                 }
             }
@@ -202,25 +235,33 @@ extension Server {
             if let c = o["cooldown"] as? Double { guard c >= 0, c <= 3600 else { return "The cooldown is between 0 and 3600 seconds." }; h.cooldown = c }
             return nil
         }
-        var rules = store.current().hooks ?? []
+        // the whole change is made inside one update of the settings, so two changes at once cannot undo each other
+        var problem: String?
+        var forget: String?
+        let names = Dictionary(uniqueKeysWithValues: store.all().map { ($0.id, $0.name) })
+        store.updateSettings { settings in
+        var rules = settings.hooks ?? []
         if let o = b["add"] as? [String: Any] {
             var h = HookRule(id: randomHex(6), name: "", camera: "", label: "", token: randomHex(16))
-            if let why = check(o, into: &h) { fail(r, "400 Bad Request", why); return }
-            guard !h.camera.isEmpty, !h.label.isEmpty else { fail(r, "400 Bad Request", "A rule needs a camera and a label."); return }
-            guard rules.count < 200 else { fail(r, "400 Bad Request", "There are already 200 rules."); return }
-            if h.name.isEmpty { h.name = (store.all().first { $0.id == h.camera }?.name ?? "Camera") + " " + h.label }
+            if let why = check(o, into: &h) { problem = why; return }
+            guard !h.camera.isEmpty, !h.label.isEmpty else { problem = "A rule needs a camera and a label."; return }
+            guard rules.count < 200 else { problem = "There are already 200 rules."; return }
+            if h.name.isEmpty { h.name = (names[h.camera] ?? "Camera") + " " + h.label }
             rules.append(h)
         } else if let o = b["update"] as? [String: Any], let id = o["id"] as? String, let i = rules.firstIndex(where: { $0.id == id }) {
             var h = rules[i]
-            if let why = check(o, into: &h) { fail(r, "400 Bad Request", why); return }
+            if let why = check(o, into: &h) { problem = why; return }
             rules[i] = h
         } else if let id = b["delete"] as? String, rules.contains(where: { $0.id == id }) {
             rules.removeAll { $0.id == id }
-            hooks.forget(id)
+            forget = id
         } else if let id = b["newToken"] as? String, let i = rules.firstIndex(where: { $0.id == id }) {
             rules[i].token = randomHex(16)               // the old token stops working at once
-        } else { fail(r, "400 Bad Request", "Nothing to do."); return }
-        store.updateSettings { $0.hooks = rules }
+        } else { problem = "Nothing to do."; return }
+        settings.hooks = rules
+        }
+        if let problem { fail(r, "400 Bad Request", problem); return }
+        if let forget { hooks.forget(forget) }
         json(r, hooksJSON())
     }
 }

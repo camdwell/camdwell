@@ -201,14 +201,7 @@ final class Watcher {
     }
 
     /// Saves an event without losing what has been learned about it meanwhile (its picture, what was recognised).
-    private func keep(_ e: CamEvent) {
-        var e = e
-        if let old = events.list(from: e.start - 1, to: e.end + 1, camera: camera).last(where: { $0.id == e.id }) {
-            e.hasPicture = e.hasPicture || old.hasPicture
-            for (k, v) in old.labels { e.labels[k] = max(e.labels[k] ?? 0, v) }
-        }
-        events.put(e)
-    }
+    private func keep(_ e: CamEvent) { events.merge(e) }
 
     private func recognise(_ id: String, _ jpeg: Data, _ s: DetectionSettings) {
         guard !s.detector.isEmpty, !detecting else { return }
@@ -221,9 +214,8 @@ final class Watcher {
                 case .failed(let why): problem = why
                 case .ok(let found):
                     problem = ""
-                    guard !found.isEmpty, var e = events.list(from: 0, to: .greatestFiniteMagnitude, camera: camera).last(where: { $0.id == id }) else { return }
-                    for f in found { e.labels[f.label] = max(e.labels[f.label] ?? 0, f.confidence) }
-                    events.put(e)
+                    guard !found.isEmpty else { return }
+                    events.update(id) { e in for f in found { e.labels[f.label] = max(e.labels[f.label] ?? 0, f.confidence) } }
                 }
             }
         }

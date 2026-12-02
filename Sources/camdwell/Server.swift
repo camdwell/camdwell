@@ -140,10 +140,13 @@ final class Feed {
     private var lastDataAt = 0.0                       // anything at all from the camera, understood or not (for the watchdog)
     private var lastKeyAt = 0.0
     private var keyNals = [Data]()                     // the newest complete picture, for a still of the moment
-    /// The newest complete picture as the camera sent it, with what is needed to decode it.
+    private var keyAt = 0.0
+    /// The newest complete picture as the camera sent it, with what is needed to decode it; nil when there has been
+    /// none for half a minute (the camera is away), so that an old picture is never passed off as the moment.
     var lastKeyframe: (codec: RTSPClient.Codec, sets: [Data], nals: [Data])? {
         lock.lock(); defer { lock.unlock() }
-        return keyNals.isEmpty || sets.isEmpty ? nil : (codec, sets, keyNals)
+        let now = Date().timeIntervalSince1970
+        return keyNals.isEmpty || sets.isEmpty || now - keyAt > 30 || now < keyAt ? nil : (codec, sets, keyNals)
     }
     private var keyGap = 0.0
     private(set) var status = "Connecting…"
@@ -220,6 +223,7 @@ final class Feed {
             guard let t = FMP4.track(codec, sets) else { self.say("This camera's video could not be understood."); return }
             self.rec?.params(self.cam.id, codec, sets)
             self.lock.lock()
+            if self.sets != sets || self.codec != codec { self.keyNals = [] }     // a picture never goes with settings it was not sent with
             self.sets = sets; self.codec = codec               // under the lock: read by whoever asks for a still
             if self.track != t {
                 // the picture's size or settings changed: viewers must start again from a fresh header
@@ -241,7 +245,7 @@ final class Feed {
                 let now = Date().timeIntervalSince1970
                 if self.lastKeyAt > 0 { self.keyGap = now - self.lastKeyAt }
                 self.lastKeyAt = now
-                self.keyNals = nals
+                self.keyNals = nals; self.keyAt = now
             }
             guard self.track != nil, key || !self.gop.isEmpty else { self.lock.unlock(); return }
             // how long this picture lasts on screen, from the camera's own clock (guarding against jumps)
@@ -368,7 +372,7 @@ final class Server {
     let hooks = HookDesk()
 
     /// The newest complete picture of a camera as it was sent, from its full-quality stream when that is being
-    /// recorded, otherwise from the stream the wall shows. nil when neither is connected.
+    /// recorded and sending, otherwise from the stream the wall shows. nil when neither has sent one in half a minute.
     func keyframe(for id: String) -> (codec: RTSPClient.Codec, sets: [Data], nals: [Data])? {
         lock.lock(); let full = fullFeeds[id], small = feeds[id]; lock.unlock()
         return full?.lastKeyframe ?? small?.lastKeyframe
