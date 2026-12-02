@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Disk calculator — Camdwell</title>
+<meta name="description" content="Work out how much disk your cameras need: bit rate, cameras and days kept. Runs in your browser; nothing is sent anywhere.">
+<style>
+:root{--bg:#f6f4ef;--ink:#1c2321;--dim:#5b6663;--card:#fffdf8;--line:#dcd7cc;--accent:#0f6b5c;--accent-ink:#fff;--code:#ece8de;--warn:#a4500b}
+@media (prefers-color-scheme:dark){:root{--bg:#131817;--ink:#e9ece8;--dim:#9aa6a2;--card:#1b2220;--line:#2c3532;--accent:#4fc3ad;--accent-ink:#06211c;--code:#222b28;--warn:#f0a35a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.wrap{max-width:980px;margin:0 auto;padding:0 16px}
+header{display:flex;align-items:center;gap:18px;padding:22px 0}
+header b{font-size:20px;letter-spacing:.02em}
+header nav{margin-left:auto;display:flex;gap:18px;flex-wrap:wrap}
+a{color:var(--accent)}
+header nav a{color:var(--dim);text-decoration:none}
+header nav a:hover{color:var(--ink)}
+h1{font-size:clamp(30px,5vw,44px);line-height:1.08;margin:18px 0 10px;letter-spacing:-.02em}
+h2{font-size:22px;margin:0 0 12px}
+.lead{color:var(--dim);max-width:660px;margin:0 0 26px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin:0 0 18px}
+label{display:block;font-size:14px;color:var(--dim);margin:0 0 4px}
+input,select,button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;min-height:42px}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button{cursor:pointer;width:auto;font-weight:600}
+button.main{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button.x{min-width:42px;padding:8px 0;color:var(--dim)}
+.group{display:grid;grid-template-columns:70px 1.3fr 1fr 80px 1.2fr 110px 42px;gap:10px;align-items:end;padding:12px 0;border-top:1px solid var(--line)}
+.group:first-of-type{border-top:0;padding-top:0}
+.each{font-size:14px;color:var(--dim);grid-column:1/-1;margin-top:-4px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.out{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.fig{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--bg)}
+.fig b{display:block;font-size:28px;line-height:1.15;font-variant-numeric:tabular-nums}
+.fig span{color:var(--dim);font-size:14px}
+.note{color:var(--dim);font-size:15px;margin:12px 0 0}
+.warn{color:var(--warn)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:7px 8px;border-top:1px solid var(--line);font-size:15px}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--dim);font-weight:600;border-top:0}
+.scroll{overflow-x:auto}
+footer{padding:28px 0 48px;color:var(--dim);font-size:15px;border-top:1px solid var(--line);margin-top:22px}
+@media (max-width:760px){
+  .group{grid-template-columns:1fr 1fr}
+  .group .x{justify-self:end}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <b>Camdwell</b>
+  <nav><a href="/">Home</a><a href="/support.html">Support</a><a href="https://github.com/camdwell/camdwell/wiki/Camera-settings">Camera settings</a><a href="https://github.com/camdwell/camdwell">Source</a></nav>
+</header>
+
+<h1>Disk calculator</h1>
+<p class="lead">How much disk do your cameras need, or how many days will the disk you have hold? It runs in your browser; nothing you type is sent anywhere.</p>
+
+<div class="card">
+  <h2>Cameras</h2>
+  <div id="groups"></div>
+  <p style="margin:14px 0 0"><button id="add" type="button">Add another kind of camera</button></p>
+  <p class="note">The bit rate is filled in from the size, codec, frame rate and scene. If you know the figure set in the camera, choose "My own figure" under Scene and type it. Remember which stream is recorded: the Camdwell Linux server 0.4.x records the camera's second (small) stream.</p>
+</div>
+
+<div class="card">
+  <h2>Recording</h2>
+  <div class="row">
+    <div><label for="days">Days to keep</label><input id="days" type="number" min="1" max="3650" step="1" value="14" inputmode="numeric"></div>
+    <div><label for="hours">Hours recorded each day</label><input id="hours" type="number" min="1" max="24" step="1" value="24" inputmode="numeric"></div>
+    <div><label for="disk">Disk you have (optional)</label>
+      <select id="disk">
+        <option value="0">Not chosen yet</option>
+        <option value="0.5">500 GB</option><option value="1">1 TB</option><option value="2">2 TB</option><option value="4">4 TB</option>
+        <option value="6">6 TB</option><option value="8">8 TB</option><option value="10">10 TB</option><option value="12">12 TB</option>
+        <option value="16">16 TB</option><option value="20">20 TB</option>
+      </select></div>
+  </div>
+</div>
+
+<div class="card" aria-live="polite">
+  <h2>Result</h2>
+  <div class="out">
+    <div class="fig"><b id="oRate">–</b><span>from all cameras together</span></div>
+    <div class="fig"><b id="oDay">–</b><span>written each day</span></div>
+    <div class="fig"><b id="oNeed">–</b><span id="oNeedL">needed for the days you keep</span></div>
+    <div class="fig"><b id="oBuy">–</b><span id="oBuyL">smallest disk that fits</span></div>
+  </div>
+  <p class="note" id="oNote"></p>
+</div>
+
+<div class="card">
+  <h2>How long each disk lasts with these cameras</h2>
+  <div class="scroll"><table id="tbl"></table></div>
+  <p class="note">A disk sold as 4 TB holds 4,000 GB as counted here, and about 7% less once formatted. The figures leave 10% of the disk free: Camdwell deletes its oldest video first and never fills a disk to the last byte.</p>
+</div>
+
+<div class="card">
+  <h2>How it is worked out</h2>
+  <p style="margin:0">One megabit a second, kept for a whole day, is 10.8 GB (1,000,000 bits × 86,400 seconds ÷ 8). So:</p>
+  <p><b>disk = bit rate (Mbit/s) × 10.8 GB × hours ÷ 24 × days, for each camera</b></p>
+  <p class="note" style="margin-top:0">The suggested bit rates are starting points for a good picture at one complete picture (I-frame) a second, not promises: a camera in a quiet passage sends far less than one facing trees in wind. The surest figure is the one your camera reports, or the size of a day Camdwell has already recorded. Sound adds 0.06 Mbit/s or less per camera and is left out.</p>
+</div>
+
+<footer>Camdwell is open source. <a href="/privacy.html">Privacy</a> · <a href="/support.html">Support</a></footer>
+</div>
+
+<script>
+"use strict";
+// Starting bit rates in Mbit/s for H.264 at 20 frames a second, a busy scene.
+var SIZES = [
+  ["640 × 360 (small stream)", 0.5], ["1280 × 720", 2], ["1920 × 1080 (2 MP)", 4], ["2304 × 1296 (3 MP)", 5],
+  ["2560 × 1440 (4 MP)", 6], ["2592 × 1944 (5 MP)", 7], ["3072 × 2048 (6 MP)", 9], ["3840 × 2160 (8 MP, 4K)", 12], ["4000 × 3000 (12 MP)", 16]
+];
+var CODECS = [["H.264", 1], ["H.265", 0.5]];
+var SCENES = [["Quiet (passage, store room)", 0.5], ["Average (garden, driveway)", 0.75], ["Busy (street, trees, shop floor)", 1], ["My own figure", 0]];
+var DISKS = [0.5, 1, 2, 4, 6, 8, 10, 12, 16, 20];
+var KEEP_FREE = 0.10;
+
+// The suggested bit rate for one camera, Mbit/s.
+function suggest(size, codec, fps, scene) {
+  var f = Math.pow(Math.min(60, Math.max(1, fps)) / 20, 0.6);   // fewer frames save less than in proportion
+  return SIZES[size][1] * CODECS[codec][1] * SCENES[scene][1] * f;
+}
+// GB written a day by `mbit` Mbit/s recorded `hours` hours a day.
+function perDay(mbit, hours) { return mbit * 10.8 * hours / 24; }
+
+var groups = [{ n: 4, size: 2, codec: 0, fps: 15, scene: 1, own: 2 }];
+
+function num(v, lo, hi, dflt) { var x = parseFloat(v); if (!isFinite(x)) return dflt; return Math.min(hi, Math.max(lo, x)); }
+function show(x, unit) {
+  if (x >= 1000 && unit === "GB") return (x / 1000).toFixed(x >= 10000 ? 0 : 1) + " TB";
+  return (x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2)) + " " + unit;
+}
+function days(d) { return d >= 730 ? (d / 365).toFixed(1) + " years" : d >= 10 ? Math.floor(d) + " days" : d >= 1 ? d.toFixed(1) + " days" : Math.round(d * 24) + " hours"; }
+function rateOf(g) { return SCENES[g.scene][1] === 0 ? g.own : suggest(g.size, g.codec, g.fps, g.scene); }
+
+function el(tag, attrs, kids) {
+  var e = document.createElement(tag), k;
+  for (k in attrs) { if (k === "text") e.textContent = attrs[k]; else e.setAttribute(k, attrs[k]); }
+  (kids || []).forEach(function (c) { e.appendChild(c); });
+  return e;
+}
+function field(label, control, id) { control.id = id; return el("div", {}, [el("label", { for: id, text: label }), control]); }
+function pick(list, chosen) {
+  var s = el("select", {});
+  list.forEach(function (o, i) { var op = el("option", { value: i, text: o[0] }); if (i === chosen) op.selected = true; s.appendChild(op); });
+  return s;
+}
+
+function draw() {
+  var box = document.getElementById("groups");
+  box.textContent = "";
+  groups.forEach(function (g, i) {
+    var own = SCENES[g.scene][1] === 0;
+    var n = el("input", { type: "number", min: 1, max: 999, step: 1, value: g.n, inputmode: "numeric" });
+    var size = pick(SIZES, g.size), codec = pick(CODECS, g.codec), scene = pick(SCENES, g.scene);
+    var fps = el("input", { type: "number", min: 1, max: 60, step: 1, value: g.fps, inputmode: "numeric" });
+    var rate = el("input", { type: "number", min: 0.05, max: 100, step: 0.05, value: (+rateOf(g).toFixed(2)), inputmode: "decimal" });
+    if (!own) { rate.readOnly = true; rate.setAttribute("aria-readonly", "true"); rate.style.opacity = "0.75"; }
+    var x = el("button", { type: "button", class: "x", "aria-label": "Remove these cameras", title: "Remove", text: "×" });
+    if (groups.length === 1) x.disabled = true;
+    n.onchange = function () { g.n = Math.round(num(n.value, 1, 999, 1)); draw(); };
+    size.onchange = function () { g.size = +size.value; draw(); };
+    codec.onchange = function () { g.codec = +codec.value; draw(); };
+    fps.onchange = function () { g.fps = Math.round(num(fps.value, 1, 60, 15)); draw(); };
+    scene.onchange = function () { if (SCENES[+scene.value][1] === 0) g.own = +rateOf(g).toFixed(2); g.scene = +scene.value; draw(); };
+    rate.onchange = function () { g.own = num(rate.value, 0.05, 100, 2); draw(); };
+    x.onclick = function () { groups.splice(i, 1); draw(); };
+    var each = el("div", { class: "each", text: g.n + " × " + show(rateOf(g), "Mbit/s") + " = " + show(g.n * rateOf(g), "Mbit/s") });
+    box.appendChild(el("div", { class: "group" }, [
+      field("Cameras", n, "n" + i), field("Picture size", size, "s" + i), field("Codec", codec, "c" + i),
+      field("Frames/s", fps, "f" + i), field("Scene", scene, "a" + i), field("Mbit/s each", rate, "r" + i), x, each]));
+  });
+  work();
+}
+
+function work() {
+  var keep = Math.round(num(document.getElementById("days").value, 1, 3650, 14));
+  var hours = num(document.getElementById("hours").value, 1, 24, 24);
+  var have = +document.getElementById("disk").value;
+  var total = 0;
+  groups.forEach(function (g) { total += g.n * rateOf(g); });
+  var day = perDay(total, hours), need = day * keep;
+  document.getElementById("oRate").textContent = show(total, "Mbit/s");
+  document.getElementById("oDay").textContent = show(day, "GB");
+  document.getElementById("oNeed").textContent = show(need, "GB");
+  document.getElementById("oNeedL").textContent = "needed for " + keep + (keep === 1 ? " day" : " days");
+  var note = document.getElementById("oNote"), buy = document.getElementById("oBuy"), buyL = document.getElementById("oBuyL");
+  note.className = "note";
+  if (have > 0) {
+    var lasts = have * 1000 * (1 - KEEP_FREE) / day;
+    buy.textContent = days(lasts);
+    buyL.textContent = "on your " + (have < 1 ? have * 1000 + " GB" : have + " TB") + " disk";
+    if (lasts < keep) { note.textContent = "That disk holds less than the " + keep + " days you asked for. Camdwell will keep recording and delete the oldest video sooner."; note.className = "note warn"; }
+    else note.textContent = "That disk holds the " + keep + " days you asked for, with room to spare.";
+  } else {
+    var fit = DISKS.filter(function (d) { return d * 1000 * (1 - KEEP_FREE) >= need; })[0];
+    buy.textContent = fit ? (fit < 1 ? fit * 1000 + " GB" : fit + " TB") : "Over 20 TB";
+    buyL.textContent = "smallest disk that fits";
+    note.textContent = fit ? "" : "No single disk in the list is big enough: keep fewer days, lower the bit rate, or use several disks as one volume.";
+  }
+  var cams = 0; groups.forEach(function (g) { cams += g.n; });
+  var t = document.getElementById("tbl");
+  t.textContent = "";
+  t.appendChild(el("tr", {}, [el("th", { text: "Disk" }), el("th", { text: "Lasts" }), el("th", { text: "Enough for " + keep + (keep === 1 ? " day?" : " days?") })]));
+  DISKS.forEach(function (d) {
+    var l = d * 1000 * (1 - KEEP_FREE) / day;
+    t.appendChild(el("tr", {}, [el("td", { text: d < 1 ? d * 1000 + " GB" : d + " TB" }), el("td", { text: days(l) }), el("td", { text: l >= keep ? "Yes" : "No" })]));
+  });
+}
+
+document.getElementById("add").onclick = function () { groups.push({ n: 1, size: 2, codec: 0, fps: 15, scene: 1, own: 2 }); draw(); };
+["days", "hours", "disk"].forEach(function (id) { document.getElementById(id).addEventListener("input", work); });
+draw();
+</script>
+</body>
+</html>
