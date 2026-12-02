@@ -346,7 +346,7 @@ extension Vault {
             else { end = measured(f) }
             if i + 1 < list.count { end = min(end, list[i + 1].start) }
             guard end > f.start, end > from else { continue }
-            if let l = out.last, f.start - l.end <= 5 { out[out.count - 1].end = max(l.end, end) } else { out.append((f.start, end)) }
+            if let l = out.last, f.start - l.end <= 2 { out[out.count - 1].end = max(l.end, end) } else { out.append((f.start, end)) }
         }
         return out
     }
