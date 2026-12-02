@@ -15,6 +15,10 @@ public final class RTSPClient {
     /// What was said while the stream was being set up, in a few words each (the tracks offered, what became of the
     /// sound track), for working out why a stream has no picture or no sound. Read on the client's queue.
     public private(set) var trail = [String]()
+    /// Ask for the sound alone when the stream offers any (for the sound of footage whose picture is fetched elsewhere):
+    /// the picture is then never sent, which over a slow link is nearly all of the traffic. A stream with no sound, or
+    /// one that will not give its sound alone, is played whole as usual.
+    public var soundOnly = false
     /// Called once, before the first sound, when the camera sends sound in a form that is understood.
     public var onAudioFormat: ((AudioFormat) -> Void)?
     /// One packet of sound as the camera sent it (G.711 bytes, or one AAC frame), with the camera's clock reading.
@@ -52,6 +56,7 @@ public final class RTSPClient {
     private enum Step { case describe, setup, setupAudio, play, playing }
     private var audio: AudioFormat?
     private var audioControl = ""
+    private var alone = false                 // the sound was set up without the picture
     private var audioPT = -1
     private var aacSizeBits = 13, aacIndexBits = 3
     private var step = Step.describe
@@ -248,6 +253,14 @@ public final class RTSPClient {
 
     private func response(_ code: Int, _ hdr: [String: String], _ body: String) {
         if step == .playing { return } // keepalive replies
+        if step == .setupAudio, alone, code != 200, code != 401 {
+            // it will not give its sound alone: set up the picture first, as for any stream
+            alone = false
+            step = .setup
+            let target = control.hasPrefix("rtsp://") ? control : (control.isEmpty ? base : base + "/" + control)
+            send("SETUP", target, ["Transport: RTP/AVP/TCP;unicast;interleaved=0-1"])
+            return
+        }
         if step == .setupAudio, code != 200, code != 401 {
             // the camera will not hand over its sound this way: carry on with the picture alone
             trail.append("sound refused (\(code))")
@@ -285,6 +298,13 @@ public final class RTSPClient {
             if let cb = hdr["content-base"], !cb.isEmpty { base = cb.hasSuffix("/") ? String(cb.dropLast()) : cb }
             trail.append("offered: " + body.components(separatedBy: .newlines).filter { $0.hasPrefix("m=") || $0.hasPrefix("a=rtpmap") }.map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " | "))
             guard parseSDP(body) else { fail("no H.264/H.265 video track in SDP"); return }
+            if soundOnly, wantAudio, audio != nil, !audioControl.isEmpty {
+                alone = true
+                step = .setupAudio
+                let target = audioControl.hasPrefix("rtsp://") ? audioControl : base + "/" + audioControl
+                send("SETUP", target, ["Transport: RTP/AVP/TCP;unicast;interleaved=2-3"])
+                return
+            }
             step = .setup
             let target = control.hasPrefix("rtsp://") ? control : (control.isEmpty ? base : base + "/" + control)
             send("SETUP", target, ["Transport: RTP/AVP/TCP;unicast;interleaved=0-1"])
@@ -310,6 +330,14 @@ public final class RTSPClient {
             }
         case .setupAudio:
             trail.append("sound agreed" + (hdr["transport"].map { " (" + $0 + ")" } ?? ""))
+            if alone, let s = hdr["session"] {
+                // asked for alone, the sound's is the only answer that names the session
+                session = String(s.split(separator: ";").first ?? "")
+                for part in s.split(separator: ";").dropFirst() {
+                    let t = part.trimmingCharacters(in: .whitespaces).lowercased()
+                    if t.hasPrefix("timeout="), let v = Double(t.dropFirst("timeout=".count)), v > 0 { sessionTimeout = v }
+                }
+            }
             if let a = audio { onAudioFormat?(a) }
             step = .play
             send("PLAY", base, ["Range: npt=0.000-"])
