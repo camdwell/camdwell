@@ -291,8 +291,16 @@ final class Library: ObservableObject {
             if new { cameras.append(c); added += 1 } else if let i = cameras.firstIndex(where: { $0.id == c.id }) { cameras[i] = c }
         }
         // A camera this device also reaches directly gets its look-back from the server's recording of it.
-        for i in cameras.indices where cameras[i].server == nil && cameras[i].mainURL == nil {
-            let match = list.first { ($0["ip"] as? String) == cameras[i].ip && !($0["liveOnly"] as? Bool ?? false) }
+        // A camera found on the network is known by its address. One added by its stream address (through a relay,
+        // where many cameras share one address) is known by its address and its name together, and takes the server's
+        // look-back whatever the server does with that camera itself (it may only show it, and look back through
+        // another recorder's files).
+        func plain(_ s: String) -> String { s.lowercased().split(separator: " ").joined(separator: " ") }
+        for i in cameras.indices where cameras[i].server == nil {
+            let mine = cameras[i]
+            let match = mine.mainURL == nil
+                ? list.first { ($0["ip"] as? String) == mine.ip && !($0["liveOnly"] as? Bool ?? false) }
+                : list.first { ($0["ip"] as? String) == mine.ip && ($0["lookBack"] as? Bool ?? false) && plain($0["name"] as? String ?? "") == plain(mine.name) }
             if let id = match?["id"] as? String { cameras[i].recServer = base; cameras[i].recID = id }
             else if cameras[i].recServer == base { cameras[i].recServer = nil; cameras[i].recID = nil }
         }
@@ -518,7 +526,10 @@ final class Library: ObservableObject {
 
     /// The recorded-video stream for a time, straight from the camera's recorder. `span` seconds are asked for.
     func lookBack(_ cam: SavedCamera, from: Date, span: TimeInterval = 7200) -> (URL, Credentials)? {
-        if let base = cam.server ?? cam.recServer, let id = cam.server != nil ? cam.serverID : cam.recID {
+        // A camera this device reaches itself, with a recorder whose login is saved here, is looked back through that
+        // recorder directly: its footage comes with its sound, which a server passing the footage on does not carry.
+        let direct = cam.server == nil && cam.nvrHost != nil && cam.nvrTrack != nil && cam.nvrHost.flatMap({ nvrSecret($0) }) != nil
+        if !direct, let base = cam.server ?? cam.recServer, let id = cam.server != nil ? cam.serverID : cam.recID {
             // the server's own recording, from the nearest complete picture at or before that moment
             guard let u = URL(string: "\(base)/play/\(id).mp4?t=\(Int(from.timeIntervalSince1970))&tz=\(TimeZone.current.secondsFromGMT(for: from))") else { return nil }
             return (u, Credentials(user: "", password: ""))

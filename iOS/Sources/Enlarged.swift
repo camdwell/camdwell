@@ -220,6 +220,9 @@ struct EnlargedScreen: View {
             }
             if !player.soundNote.isEmpty {
                 Label(player.soundNote, systemImage: "speaker.slash").font(.footnote).foregroundStyle(.yellow)
+            } else if recorded, player.live, !player.hasSound {
+                // footage straight from a recorder that kept no sound for this camera: said, so that a silent phone is not blamed
+                Label("This recording has no sound.", systemImage: "speaker.slash").font(.footnote).foregroundStyle(.secondary)
             }
             CaptureRow(cam: cam, player: player)
             if lib.canLookBack(current) { lookBack }
@@ -248,8 +251,16 @@ struct EnlargedScreen: View {
         let flow = [GridItem(.adaptive(minimum: 92), spacing: 8)]
         return VStack(spacing: 12) {
             timeline
-            Picker("Time shown", selection: $hours) { Text("1 hour").tag(1); Text("6 hours").tag(6); Text("24 hours").tag(24) }
-                .pickerStyle(.segmented).accessibilityLabel("How much time the timeline shows")
+            // Each of these does two things at a touch: the timeline shows that much time, and the picture goes back
+            // that far and plays. (They are buttons, not a picker, so that touching the one already chosen acts too.)
+            HStack(spacing: 8) {
+                ForEach([(1, "1 hour"), (6, "6 hours"), (24, "24 hours")], id: \.0) { h, label in
+                    Button { jumpBack(hours: h) } label: { Text(label).lineLimit(1).frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered).tint(hours == h ? Color.accentColor : .gray).font(.footnote.weight(hours == h ? .semibold : .regular))
+                        .accessibilityLabel("Look back \(label)")
+                        .accessibilityAddTraits(hours == h ? .isSelected : [])
+                }
+            }
             if recorded {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) { liveButton; pauseButton; Spacer(minLength: 0) }
@@ -394,6 +405,16 @@ struct EnlargedScreen: View {
         guard let (url, c) = lib.lookBack(current, from: lookWhen) else { return }
         recorded = true; lighter = false; askedAt = Date(); pausedAt = nil
         player.play(url, c)
+    }
+
+    /// One of the range buttons: the timeline shows that many hours, and the picture goes back that far and plays.
+    /// It starts a little inside the range (a recorder set to keep a day has often just let the far end go), which
+    /// also puts the handle where it can be seen and dragged.
+    private func jumpBack(hours h: Int) {
+        hours = h
+        let span = TimeInterval(h) * 3600
+        lookWhen = Date().addingTimeInterval(-span + min(600, span / 50))
+        playRecorded()
     }
 
     private func playLive() {
