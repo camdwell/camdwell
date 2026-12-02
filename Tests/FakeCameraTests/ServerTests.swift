@@ -110,7 +110,7 @@ struct ServerTests {
         let first = s.get("/api/state")
         #expect(first.json["needsSetup"] as? Bool == true)
         #expect(first.head.contains("X-Content-Type-Options: nosniff") && first.head.contains("X-Frame-Options: DENY"))
-        for path in ["/api/recording", "/api/full", "/api/footage", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/event/x.jpg", "/api/ptz?id=x"] {
+        for path in ["/api/recording", "/api/full", "/api/footage", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/export/x.mp4?from=1&to=2", "/event/x.jpg", "/api/ptz?id=x"] {
             #expect(s.get(path).status == 401, "\(path) answered without a password")
         }
         for path in ["/api/remove", "/api/recording", "/api/full", "/api/recording/delete", "/api/add-address", "/api/password", "/api/import-list", "/api/scan"] {
@@ -294,6 +294,16 @@ struct ServerTests {
         let mine = foot.first { $0["id"] as? String == id }?["full"] as? [[Double]] ?? []
         #expect(mine.count == 1 && (mine.first?.count == 2) && (mine.first?[1] ?? 0) > (mine.first?[0] ?? 0))
         #expect(page.contains("/api/footage"))
+        // and a stretch of it can be taken away as a file
+        if let span = mine.first {
+            let clip = s.ask("GET", "/export/\(id).mp4?from=\(span[0])&to=\(span[0] + 600)", limit: 4_000_000, seconds: 15)
+            #expect(clip.status == 200, "\(String(decoding: clip.body.prefix(200), as: UTF8.self))")
+            #expect(clip.head.contains("attachment; filename="))
+            #expect(String(decoding: clip.body.dropFirst(4).prefix(4), as: UTF8.self) == "ftyp" && clip.body.range(of: Data("moof".utf8)) != nil)
+            #expect(s.get("/export/\(id).mp4?from=\(span[0])&to=\(span[0] + 4000)").status == 400)
+            #expect(s.get("/export/\(id).mp4?from=1000&to=1060").status == 404)
+            #expect(s.get("/export/nobody.mp4?from=1000&to=1060").status == 404)
+        }
         // once found, the folder is remembered as used: an empty folder at that path later is not taken for it
         let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: s.data.appendingPathComponent("settings.json"))) as? [String: Any]
         #expect((saved?["fullFoldersUsed"] as? [String])?.contains(folder.path) == true)

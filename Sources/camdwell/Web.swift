@@ -147,19 +147,20 @@ async function timeline(){
   try{recInfo=await api('/api/recording')}catch(e){recInfo=null}
   const b=$('#banner'); if(b){const n=recInfo&&recInfo.on&&recInfo.notice;b.style.display=n?'block':'none';b.textContent=n||''}
   // full-quality footage can reach further back than the small recording, and can be there when that is switched off
-  let have=[]; try{const f=await api('/api/footage?from='+(Date.now()/1000-400*86400));have=[].concat(...f.cameras.map(c=>c.full)).sort((a,b)=>a[0]-b[0]);if(recInfo&&!recInfo.now)recInfo.now=f.now}catch(e){}
+  let have=[],haveCams=[]; try{const f=await api('/api/footage?from='+(Date.now()/1000-400*86400));haveCams=f.cameras.map(c=>c.id);have=[].concat(...f.cameras.map(c=>c.full)).sort((a,b)=>a[0]-b[0]);if(recInfo&&!recInfo.now)recInfo.now=f.now}catch(e){}
   if(!recInfo||(!recInfo.on&&!have.length)){bar.innerHTML='<span class="t">Recording is switched off, so there is nothing to look back at. Turn it on in Settings.</span>';return}
   if(have.length)recInfo.start=Math.min(recInfo.on?recInfo.start:have[0][0],have[0][0]);
   const start=Math.min(recInfo.start,recInfo.now-60);
   bar.innerHTML='<button id="pp" title="Pause or play">'+(mode.paused?'▶':'❚❚')+'</button><button id="b10" title="Back 10 seconds">−10 s</button><span class="t">'+hm(start)+'</span>'+
     '<span id="scrubwrap"><span id="marks"></span><span id="have" title="Where there is full-quality footage"></span><input type="range" id="scrub" style="flex:1" min="'+start+'" max="'+recInfo.now+'" step="1" value="'+(mode.past?mode.t:recInfo.now)+'"></span>'+
-    (mode.past?'<span class="t" id="clk"></span><select id="rate"><option value="1">1×</option><option value="4">4×</option><option value="16">16×</option></select><button id="golive" class="primary">Live</button>':'<span class="live">● LIVE</span>');
+    (mode.past?'<span class="t" id="clk"></span><select id="rate"><option value="1">1×</option><option value="4">4×</option><option value="16">16×</option></select>'+(haveCams.length?'<select id="clipCam" title="Save a clip of this camera, in full quality, from the moment shown">'+haveCams.map(i=>'<option value="'+esc(i)+'">'+esc(camName(i))+'</option>').join('')+'</select><select id="clipLen"><option value="60">1 min</option><option value="300">5 min</option><option value="900">15 min</option></select><button id="clip">Save clip</button>':'')+'<button id="golive" class="primary">Live</button>':'<span class="live">● LIVE</span>');
   const go=(t)=>{mode={past:true,t:Math.max(start,Math.min(t,Date.now()/1000-3)),rate:mode.rate||1,paused:false};wall()};
   $('#scrub').onchange=e=>go(parseFloat(e.target.value));
   $('#scrub').oninput=e=>{const c=$('#clk');if(c)c.textContent=hms(parseFloat(e.target.value))};
   $('#b10').onclick=()=>go(nowShown()-10);
   $('#pp').onclick=()=>{if(!mode.past){go(Date.now()/1000-10);return} if(mode.paused){mode.paused=false;wall()}else{mode.t=nowShown();mode.paused=true;Object.values(players).forEach(p=>p.stop());players={};timeline()}};
-  if(mode.past){$('#rate').value=String(mode.rate);$('#rate').onchange=e=>{mode.t=nowShown();mode.rate=parseFloat(e.target.value);wall()};$('#golive').onclick=()=>{mode={past:false,t:0,rate:1,paused:false};wall()}}
+  if(mode.past){$('#rate').value=String(mode.rate);$('#rate').onchange=e=>{mode.t=nowShown();mode.rate=parseFloat(e.target.value);wall()};$('#golive').onclick=()=>{mode={past:false,t:0,rate:1,paused:false};wall()};
+    if($('#clip')){if(bigCam&&haveCams.includes(bigCam.id))$('#clipCam').value=bigCam.id;$('#clip').onclick=()=>{const t=nowShown();location.href='/export/'+encodeURIComponent($('#clipCam').value)+'.mp4?from='+t+'&to='+(t+parseFloat($('#clipLen').value))}}}
   {const h=$('#have'),span=recInfo.now-start;if(h&&span>0)h.innerHTML=have.filter(x=>x[1]>start).map(x=>{const a=Math.max(x[0],start);return '<i style="left:'+(100*(a-start)/span).toFixed(3)+'%;width:'+Math.max(100*(Math.min(x[1],recInfo.now)-a)/span,.1).toFixed(3)+'%"></i>'}).join('')}
   api('/api/events?from='+start+'&to='+recInfo.now).then(r=>{const m=$('#marks');if(!m)return;const span=recInfo.now-start;if(span<=0)return;
     m.innerHTML=r.events.map(e=>'<i class="'+(Object.keys(e.labels).length?'k':'')+'" style="left:'+(100*(e.start-start)/span).toFixed(3)+'%;width:'+Math.max(100*(e.end-e.start)/span,.15).toFixed(3)+'%"></i>').join('')}).catch(()=>{});

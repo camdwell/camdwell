@@ -672,6 +672,8 @@ final class Server {
             live(r, String(r.path.dropFirst(6).dropLast(4)))
         case ("GET", _) where r.path.hasPrefix("/play/") && r.path.hasSuffix(".mp4"):
             playBack(r, String(r.path.dropFirst(6).dropLast(4)))
+        case ("GET", _) where r.path.hasPrefix("/export/") && r.path.hasSuffix(".mp4"):
+            exportClip(r, String(r.path.dropFirst(8).dropLast(4)))
         case ("POST", "/api/import-list"):
             // a camera list saved by the Mac or iPhone app: the cameras in it that need no login (those given by a
             // stream address, such as a relay's) are added with their names, walls and recorders
@@ -1052,6 +1054,46 @@ final class Server {
         guard cur is VaultCursor, Date().timeIntervalSince1970 - cur.t < 120 else { return false }
         for _ in 0..<60 { usleep(100_000); if cur.advance() { return true } }
         return false
+    }
+
+    /// Sends a stretch of a camera's full-quality recording as one MP4 file to keep: the pictures as the camera made
+    /// them, from the complete picture at or before `from` to `to`, as fast as the viewer takes them. Pictures only,
+    /// for now. Where the recording has a break, the clip goes straight on to what was recorded next.
+    private func exportClip(_ r: Request, _ id: String) {
+        guard let cam = store.all().first(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
+        guard let from = Double(r.query["from"] ?? ""), let to = Double(r.query["to"] ?? ""), from.isFinite, to.isFinite, to > from else {
+            fail(r, "400 Bad Request", "Say from when to when."); return
+        }
+        guard to - from <= 3600 else { fail(r, "400 Bad Request", "A clip can be an hour long at most."); return }
+        lock.lock(); let v = vault; lock.unlock()
+        // from the moment asked for when it was recorded, else from the first thing recorded after it
+        var cur = v?.cursor(id, at: from)
+        if cur.map({ from - $0.reach > 15 }) != false, let next = v?.spans(id, from: from, to: to).first(where: { $0.start >= from }) {
+            cur = v?.cursor(id, at: next.start + 0.5)
+        }
+        guard let cur, cur.t < to, to - cur.reach < to - from + 15, let track = FMP4.track(cur.codec, cur.sets) else {
+            fail(r, "404 Not Found", "There is no full-quality recording of that time."); return
+        }
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH.mm.ss"; f.locale = Locale(identifier: "en_US_POSIX")
+        let plain = String(cam.name.unicodeScalars.map { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || " -_".unicodeScalars.contains($0)) ? Character($0) : "_" })
+        let name = "\(plain.isEmpty ? "Camera" : plain) \(f.string(from: Date(timeIntervalSince1970: cur.t))).mp4"
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Disposition: attachment; filename=\"\(name)\"\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(cur.t)\r\n\r\n"
+        guard tcpWrite(r.fd, Data(head.utf8) + FMP4.recordingHeader(track, sound: nil)) else { return }
+        var seq: UInt32 = 0, time: UInt64 = 0, group = [FMP4.Picture](), more = true
+        while more {
+            guard let nals = cur.read() else { break }
+            let was = cur.t, key = cur.key
+            more = cur.advance() && cur.t < to
+            // a break in the recording is not played out as a still picture
+            let gap = cur.t - was
+            let dur = more ? UInt32(min(max((gap <= 15 ? gap : 0.04) * 90_000, 1), 450_000)) : 3600
+            group.append(FMP4.Picture(nals: nals, key: key, duration: dur))
+            if !more || cur.key || group.count >= 300 {
+                guard tcpWrite(r.fd, FMP4.recordingFragment(sequence: seq, videoTime: time, pictures: group)) else { return }
+                seq &+= 1; time += group.reduce(0) { $0 + UInt64($1.duration) }; group.removeAll(keepingCapacity: true)
+            }
+        }
+        if !group.isEmpty { _ = tcpWrite(r.fd, FMP4.recordingFragment(sequence: seq, videoTime: time, pictures: group)) }
     }
 
     /// A place in the archived recording of a camera, when the archive has that camera and that moment.
