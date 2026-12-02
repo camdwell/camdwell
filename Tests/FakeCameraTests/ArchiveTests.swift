@@ -16,6 +16,10 @@ struct ArchiveTests {
         #expect(a.folder(ip: "10.9.8.7") == "Garden")
         #expect(a.folder(ip: "10.9.8.8") == "Living Room")
         #expect(a.folder(ip: "10.9.8.9") == nil)
+        // a camera reached through a relay has another address here: its folder is found by its name
+        #expect(a.folder(ip: "192.168.1.26", name: "living  ROOM") == "Living Room")
+        #expect(a.folder(ip: "192.168.1.26", name: "Nowhere") == nil)
+        #expect(a.folder(ip: "10.9.8.7", name: "Living Room") == "Garden")       // an address that settles it comes first
         #expect(RecordedArchive(root: Self.root + "/nowhere") == nil)
     }
 

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<rect width="1024" height="1024" rx="224" fill="#0a1230"/>
+<g transform="translate(512 512) scale(1.12) translate(-512 -538)">
+<polygon points="145,455 330,200 700,410 510,665" fill="#132a5e"/>
+<polygon points="145,455 510,665 510,875 145,660" fill="#1a3876"/>
+<polygon points="510,665 700,410 880,455 880,665 510,875" fill="#152f66"/>
+<polygon points="211,435 344,252 432,302 299,486" fill="#f5a623"/><polygon points="321,498 454,315 541,365 408,549" fill="#f5a623"/><polygon points="430,561 563,378 651,428 518,612" fill="#f5a623"/>
+<g fill="none" stroke="#5cc0ff" stroke-width="34" stroke-linejoin="round" stroke-linecap="round">
+<polygon points="145,455 330,200 700,410 510,665"/>
+<polyline points="700,410 880,455 880,665 510,875 145,660 145,455"/>
+<line x1="510" y1="665" x2="510" y2="875"/>
+</g>
+<circle cx="510" cy="748" r="46" fill="#ff8528"/>
+</g>
+</svg>

@@ -592,7 +592,7 @@ final class Server {
                 store.update { cs in if let k = cs.firstIndex(where: { $0.id == c.id }) { cs[k].audioKind = kind; cs[k].audioRate = rate } }
             }
         }
-        return ["lookBack": c.liveOnly == true ? viaRecorder : (rec != nil || archive?.folder(ip: c.ip) != nil), "recorder": c.nvrHost ?? "", "group": c.group ?? "", "liveOnly": c.liveOnly ?? false,
+        return ["lookBack": c.liveOnly == true ? (viaRecorder || archive?.folder(ip: c.ip, name: c.name) != nil) : (rec != nil || archive?.folder(ip: c.ip, name: c.name) != nil), "recorder": c.nvrHost ?? "", "group": c.group ?? "", "liveOnly": c.liveOnly ?? false,
                 "id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
                 "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": c.ptzProfile != nil && c.ptzService != nil,
                 "trouble": i?.trouble ?? "", "detect": c.detect ?? "", "audio": kind, "audioRate": rate]
@@ -923,9 +923,34 @@ final class Server {
             else { out.append(G711.pcm(d, alaw: f.kind == .pcma)) }
             return tcpWrite(r.fd, out)
         }
+        if let t = moment(r), cam.liveOnly == true, cam.nvrHost != nil {
+            // footage a recorder keeps: its sound is asked of the recorder too, alone, beside the picture's own connection
+            switch recorderSource(cam, t, zone: Int(r.query["tz"] ?? "").flatMap { TimeZone(secondsFromGMT: $0) } ?? .current) {
+            case .failure(let why): fail(r, "404 Not Found", why.message)
+            case .success(let src):
+                defer { if let b = src.borrowed { StreamRelay.remove(host: b.host, name: b.name) } }
+                let q = DispatchQueue(label: "recorder.sound")
+                let over = DispatchSemaphore(value: 0)
+                var alive = true, format: AudioFormat?
+                let c = RTSPClient(url: src.url, credentials: src.creds, queue: q)
+                c.soundOnly = true
+                c.onAudioFormat = { format = $0 }
+                c.onAudio = { d, _ in
+                    guard alive, let f = format else { return }
+                    if !write(f, d) { alive = false; over.signal() }
+                }
+                c.onClose = { _ in alive = false; over.signal() }
+                c.start()
+                // a recorder with no sound for this camera is not kept waiting on: ten seconds, then the listener is told
+                if over.wait(timeout: .now() + 10) == .timedOut, q.sync(execute: { sentHead }) { _ = over.wait(timeout: .now() + 7300) }
+                q.sync { alive = false; c.stop() }
+                if !sentHead { fail(r, "404 Not Found", "The recorder has no sound for that camera then.") }
+            }
+            return
+        }
         if let t = moment(r) {
             // a moment this server did not record itself: the sound kept with the archived picture
-            if rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let a = archive, let folder = a.folder(ip: cam.ip),
+            if rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let a = archive, let folder = a.folder(ip: cam.ip, name: cam.name),
                let snd = ArchiveSound(a, folder: folder, at: t) {
                 let began = Date().timeIntervalSince1970
                 var idle = 0
@@ -1022,7 +1047,7 @@ final class Server {
 
     /// A place in the archived recording of a camera, when the archive has that camera and that moment.
     private func archived(_ cam: Camera, _ t: Double) -> ArchiveCursor? {
-        guard let a = archive, let folder = a.folder(ip: cam.ip) else { return nil }
+        guard let a = archive, let folder = a.folder(ip: cam.ip, name: cam.name) else { return nil }
         return ArchiveCursor(a, folder: folder, at: t)
     }
 
@@ -1050,28 +1075,38 @@ final class Server {
     /// when it sits on a network this machine cannot reach, the relay that carries the camera's live picture is asked
     /// to fetch it instead. `tz` in the request is the viewer's offset from GMT in seconds: some recorders take the
     /// moment in their own local time.
-    private func recorderPlay(_ r: Request, _ cam: Camera, _ t: Double) {
+    struct RecorderSource { let url: URL; let creds: Credentials?; let borrowed: (host: String, name: String)? }
+    struct RecorderProblem: Error { let status: String; let message: String }
+
+    /// Where a recorder's footage of a camera from a moment on is fetched from: the recorder itself, or, when it sits on
+    /// a network this machine cannot reach, the relay that carries the camera's live picture (asked to fetch it for a while).
+    private func recorderSource(_ cam: Camera, _ t: Double, zone: TimeZone) -> Result<RecorderSource, RecorderProblem> {
         guard let host = cam.nvrHost, let track = cam.nvrTrack, let login = store.current().recorders?[host], let user = login["user"], let pass = login["pass"] else {
-            fail(r, "404 Not Found", "No login is saved for this camera's recorder."); return
+            return .failure(RecorderProblem(status: "404 Not Found", message: "No login is saved for this camera's recorder."))
         }
-        let zone = Int(r.query["tz"] ?? "").flatMap { TimeZone(secondsFromGMT: $0) } ?? .current
         guard let direct = RecorderPlayback.url(host: host, vendor: cam.nvrVendor, track: track, from: Date(timeIntervalSince1970: t), span: 7200, zone: zone) else {
-            fail(r, "404 Not Found", "That camera's recorder is not described well enough to ask it."); return
+            return .failure(RecorderProblem(status: "404 Not Found", message: "That camera's recorder is not described well enough to ask it."))
         }
-        var url = direct
-        var creds: Credentials? = Credentials(user: user, password: pass, allowPlain: true)
-        var borrowed: (host: String, name: String)?
-        if !StreamRelay.answers(host: host) {
-            guard let live = URL(string: cam.subURL), let relay = live.host, StreamRelay.isRelay(relay), var c = URLComponents(url: direct, resolvingAgainstBaseURL: false) else {
-                fail(r, "502 Bad Gateway", "The recorder cannot be reached from this server."); return
-            }
-            c.user = user; c.password = pass
-            let name = "camdwell_pb_" + randomHex(6)
-            guard let src = c.string, StreamRelay.add(host: relay, name: name, source: src), let u = URL(string: "rtsp://\(relay):\(live.port ?? 8554)/\(name)") else {
-                fail(r, "502 Bad Gateway", "The relay would not fetch the recorder's footage."); return
-            }
-            url = u; creds = nil; borrowed = (relay, name)
+        if StreamRelay.answers(host: host) { return .success(RecorderSource(url: direct, creds: Credentials(user: user, password: pass, allowPlain: true), borrowed: nil)) }
+        guard let live = URL(string: cam.subURL), let relay = live.host, StreamRelay.isRelay(relay), var c = URLComponents(url: direct, resolvingAgainstBaseURL: false) else {
+            return .failure(RecorderProblem(status: "502 Bad Gateway", message: "The recorder cannot be reached from this server."))
         }
+        c.user = user; c.password = pass
+        let name = "camdwell_pb_" + randomHex(6)
+        guard let src = c.string, StreamRelay.add(host: relay, name: name, source: src), let u = URL(string: "rtsp://\(relay):\(live.port ?? 8554)/\(name)") else {
+            return .failure(RecorderProblem(status: "502 Bad Gateway", message: "The relay would not fetch the recorder's footage."))
+        }
+        return .success(RecorderSource(url: u, creds: nil, borrowed: (relay, name)))
+    }
+
+    private func recorderPlay(_ r: Request, _ cam: Camera, _ t: Double) {
+        let zone = Int(r.query["tz"] ?? "").flatMap { TimeZone(secondsFromGMT: $0) } ?? .current
+        let src: RecorderSource
+        switch recorderSource(cam, t, zone: zone) {
+        case .failure(let why): fail(r, why.status, why.message); return
+        case .success(let s): src = s
+        }
+        let url = src.url, creds = src.creds, borrowed = src.borrowed
         defer { if let b = borrowed { StreamRelay.remove(host: b.host, name: b.name) } }
         let q = DispatchQueue(label: "recorder.play")
         let over = DispatchSemaphore(value: 0)

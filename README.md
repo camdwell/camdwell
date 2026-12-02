@@ -1,5 +1,11 @@
 # Camdwell
 
+[![Latest release](https://img.shields.io/github/v/release/camdwell/camdwell?label=release)](https://github.com/camdwell/camdwell/releases/latest)
+[![Licence: AGPL v3](https://img.shields.io/github/license/camdwell/camdwell?label=licence)](LICENSE)
+[![Mac, Linux, Proxmox, iPhone, iPad](https://img.shields.io/badge/runs%20on-Mac%20%C2%B7%20Linux%20%C2%B7%20Proxmox%20%C2%B7%20iPhone%20%C2%B7%20iPad-0f6b5c)](#ways-to-run-it)
+[![iPhone and iPad beta on TestFlight](https://img.shields.io/badge/TestFlight-join%20the%20beta-0d96f6?logo=apple)](https://testflight.apple.com/join/R3EPhBHa)
+[![Guide](https://img.shields.io/badge/guide-wiki-555)](https://github.com/camdwell/camdwell/wiki)
+
 Camdwell finds the cameras on your network and shows them all on one screen. It records them, lets you look
 back through the day, and moves the cameras that can move. Your video stays on your own disk: there is no
 account and no cloud.
@@ -25,8 +31,8 @@ Expect rough edges and please report what does not work.
 - **Turn and zoom through a relay.** A camera shown through a relay or a recorder can be given its own address and
   login (right-click or long-press its tile, Turn and Zoom…), so its controls and saved views work in the Mac and
   iPhone apps.
-- **Look back through a recorder (Mac app, early).** A camera that names its Hikvision or Uniview recorder can play
-  that recorder's footage from a time you pick. Set up by hand for now; see the release notes.
+- **Look back through a recorder (Mac and iPhone apps, early).** A camera that names its Hikvision or Uniview
+  recorder can play that recorder's footage from a time you pick. Partly set up by hand for now; see the release notes.
 - **Pan, tilt and zoom** for cameras that support it, with their saved positions.
 - **Sound** from cameras that send it (G.711 and AAC), live and in the recording.
 - **Movement marked for you.** Each camera is checked about once a second; the moments something moved show on
@@ -36,7 +42,7 @@ Expect rough edges and please report what does not work.
   request, such as CodeProject.AI Server, on a machine with a graphics card if you want speed).
 - **Health warnings** when a camera drops out or sends video that will not play smoothly.
 
-## Two ways to run it
+## Ways to run it
 
 | | Mac app | Linux server |
 |---|---|---|
@@ -44,9 +50,16 @@ Expect rough edges and please report what does not work.
 | You use it through | The app | A web page, from any device on your network |
 | Needs | macOS 14 or later, Apple silicon | Debian 13 or Ubuntu 24.04, 64-bit Intel/AMD |
 
+There is also an [iPhone and iPad app](#iphone-and-ipad-public-beta), in public beta.
+
+More help is in the [wiki](https://github.com/camdwell/camdwell/wiki): camera settings, a
+[disk calculator](https://camdwell.com/calculator.html) and troubleshooting.
+
 ### Linux
 
-Download `camdwell-<version>-linux-x86_64.tar.gz` from the releases page, then:
+Download `camdwell-<version>-linux-x86_64.tar.gz` from the
+[latest release](https://github.com/camdwell/camdwell/releases/latest). The Linux server is at version 0.4.3 (release
+0.4.4 changed only the Mac app), so the file is named `camdwell-0.4.3-linux-x86_64.tar.gz`. Then:
 
     tar xzf camdwell-*-linux-x86_64.tar.gz
     cd camdwell-*-linux-x86_64
@@ -75,16 +88,25 @@ listed on the community-scripts site.
 
 ### Mac
 
-Download the disk image from the releases page, open it and drag Camdwell to Applications. The first time
+Download the disk image from the [releases page](https://github.com/camdwell/camdwell/releases), open it and drag Camdwell to Applications. The first time
 it runs, macOS asks to let it find devices on your local network: choose Allow.
 
-### iPhone and iPad (in development)
+### iPhone and iPad (public beta)
 
-The `iOS` folder holds a native app on the same camera code: find cameras and sign in, walls, a large view with sound,
-pinch zoom, turn-and-zoom and recorder look-back, and bringing in the camera list from the Mac app (File > Export Camera
-List). It is not in the App Store or TestFlight yet. To try it, open `iOS/CamdwellIOS.xcodeproj` in Xcode (after
-`xcodegen generate` in that folder) and run it on your own device or in the Simulator. So far it has been tried in the
-Simulator and on one iPhone.
+The iPhone and iPad app is in public beta through Apple's TestFlight, and its App Store version is waiting for
+Apple's review. To try it, install Apple's TestFlight app, then open this link on the device or point its camera at
+the code:
+
+**[testflight.apple.com/join/R3EPhBHa](https://testflight.apple.com/join/R3EPhBHa)**
+
+<a href="https://testflight.apple.com/join/R3EPhBHa"><img src="docs/testflight-qr.png" width="160" alt="QR code for the Camdwell TestFlight beta"></a>
+
+It needs iOS or iPadOS 17 or later. The app finds cameras and signs in, shows walls and a large view with sound, pinch
+zoom, turn and zoom and recorder look-back, and can bring in the camera list from the Mac app (File > Export Camera
+List). It is free for up to four cameras; Camdwell Plus is a single purchase that shows as many as you have. It does
+not record: it plays what a Camdwell server or a recorder kept.
+
+The source is in the `iOS` folder; see Building from source.
 
 **Away from home.** If you run the Linux server and have given it a web address (your own domain, a Cloudflare
 tunnel), the app can watch through it: Settings, Camdwell Server, the address and the server's password. The server's
@@ -102,10 +124,16 @@ cannot reach but a go2rtc relay that carries its cameras can, the server asks th
     swift build -c release            # the server (camdwell) and the test tool (camdwell-scan)
     swift test
     cd App && xcodegen generate       # the Mac app; then build the Camdwell scheme in Xcode
+    cd iOS && xcodegen generate       # the iPhone and iPad app; open CamdwellIOS.xcodeproj in Xcode
 
 Everything is written in Swift with no third-party code in it (on Linux, movement detection runs FFmpeg as a
 separate program when it is installed): `Sources/CamKit` is the shared engine (discovery,
-ONVIF, RTSP, recording), `Sources/camdwell` the Linux server and its web page, `App/` the Mac app.
+ONVIF, RTSP, recording), `Sources/camdwell` the Linux server and its web page, `App/` the Mac app, `iOS/` the iPhone and iPad app.
+
+## Helping
+
+The most useful help is telling us how your camera behaves: see [CONTRIBUTING.md](CONTRIBUTING.md). Security
+problems go through the [security policy](SECURITY.md).
 
 ## Privacy
 

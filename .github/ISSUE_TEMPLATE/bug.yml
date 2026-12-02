@@ -1,0 +1,46 @@
+name: Something else is wrong
+description: A fault in Camdwell that is not about one camera.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never include a password or a token.** For a security problem, please use the security policy instead of this form.
+  - type: dropdown
+    id: app
+    attributes:
+      label: Which Camdwell?
+      options:
+        - Linux server (web page)
+        - Proxmox container
+        - Mac app
+        - iPhone or iPad app
+        - The website or the wiki
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Camdwell version, and the system it runs on
+      placeholder: "0.4.3 on Debian 13"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: The steps, one by one, that lead to the fault.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Anything Camdwell said
+      description: On Linux, the last lines of `journalctl -u camdwell -e`. Check there is no password in what you paste.
+      render: text

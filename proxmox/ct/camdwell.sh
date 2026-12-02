@@ -19,6 +19,19 @@ var_version="${var_version:-13}"
 var_arm64="${var_arm64:-no}"
 var_unprivileged="${var_unprivileged:-1}"
 
+# The engine keeps its banners in its own repository, which has none for Camdwell: without this it looks for
+# one twice each time the banner is drawn and prints "curl: (22) ... 404". Put ours where it looks first.
+_cw_headers="$(declare -f community_scripts_dir >/dev/null 2>&1 && community_scripts_dir || echo /usr/local/community-scripts)/headers/ct"
+if [[ ! -s "$_cw_headers/camdwell" ]] && mkdir -p "$_cw_headers" 2>/dev/null; then
+  cat >"$_cw_headers/camdwell" 2>/dev/null <<'CAMDWELL_BANNER' || true
+   ______                    __              ____
+  / ____/___ _____ ___  ____/ /      _____  / / /
+ / /   / __ `/ __ `__ \/ __  / | /| / / _ \/ / /
+/ /___/ /_/ / / / / / / /_/ /| |/ |/ /  __/ / /
+\____/\__,_/_/ /_/ /_/\__,_/ |__/|__/\___/_/_/
+CAMDWELL_BANNER
+fi
+
 header_info "$APP"
 variables
 color

@@ -1,0 +1,24 @@
+name: An idea
+description: Something Camdwell could do, or do better.
+labels: ["idea"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: The need behind the idea, in your own words.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+  - type: dropdown
+    id: app
+    attributes:
+      label: Where?
+      multiple: true
+      options:
+        - Linux server (web page)
+        - Mac app
+        - iPhone or iPad app
