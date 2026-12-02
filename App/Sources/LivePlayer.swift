@@ -122,7 +122,7 @@ final class LivePlayer: ObservableObject {
         c.onAudio = { [weak self] d, _ in
             guard let self, g == self.gen, let f = self.audioFormat else { return }
             if let id = self.recordAs { Recorder.shared.appendAudio(id, f, d) }
-            if self.soundOn, !self.replaying { self.sound.feed(f, d) }
+            if self.soundOn, !self.replaying { self.sound.live = true; self.sound.feed(f, d) }
         }
         c.onAU = { [weak self] nals, key in
             guard let self, g == self.gen, let fmt = self.format else { return }
@@ -236,6 +236,7 @@ final class LivePlayer: ObservableObject {
             if t - self.rLastT > LivePlayer.gap { self.blank(); self.rCur = nil }
             if self.soundOn, self.replaySound {
                 if self.rSound == nil { self.rSound = Recorder.shared.soundReader(id, from: t) }
+                self.sound.live = false
                 for s in self.rSound?.next(until: t + 0.25) ?? [] { self.sound.feed(s.format, s.data) }
             } else if self.rSound != nil { self.rSound = nil; self.sound.flush() }
         }

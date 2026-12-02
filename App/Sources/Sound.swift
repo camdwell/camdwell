@@ -23,6 +23,28 @@ final class SoundPlayer {
     var tap: ((AVAudioPCMBuffer) -> Void)?
     /// False while the sound is wanted for saving only: it is decoded and handed on, and the speakers stay silent.
     var audible = true
+    /// True for a live camera. The picture is shown the moment it arrives, so live sound is kept close behind it:
+    /// whatever piles up (the speakers starting, a pause on the network made up in a burst, a camera whose clock runs
+    /// a little fast) would otherwise be heard that much late for as long as the camera is watched. Recorded footage
+    /// comes in larger helpings and is allowed a second, as before.
+    var live: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return isLive }
+        set { lock.lock(); isLive = newValue; if !newValue { catchingUp = false }; lock.unlock() }
+    }
+    private var isLive = false
+    private var catchingUp = false
+
+    /// Whether a piece of `n` sample frames may join what is waiting for the speakers; counted as waiting if so.
+    /// Live sound more than three tenths of a second behind is let go until it is within a tenth again.
+    private func admit(_ n: Int, rate: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if isLive {
+            if pending > rate * 3 / 10 { catchingUp = true } else if pending < rate / 10 { catchingUp = false }
+            if catchingUp { SoundPlayer.late += n; return false }
+        } else if pending > rate { SoundPlayer.late += n; return false }
+        pending += n
+        return true
+    }
 
     /// One packet of sound as the camera sent it.
     func feed(_ f: AudioFormat, _ d: Data) {
@@ -33,11 +55,9 @@ final class SoundPlayer {
             guard let buf = f.kind == .aac ? decodeAAC(d) : decodeG711(f, d, pcm), buf.frameLength > 0 else { SoundPlayer.undecoded += 1; return }
             tap?(buf)
             guard audible else { return }
-            lock.lock(); let waiting = pending; lock.unlock()
-            // sound that has fallen more than a second behind is dropped rather than played late
-            if waiting > f.rate { SoundPlayer.late += Int(buf.frameLength); return }
+            // sound that has fallen too far behind is dropped rather than played late
             let n = Int(buf.frameLength)
-            lock.lock(); pending += n; lock.unlock()
+            guard admit(n, rate: f.rate) else { return }
             node.scheduleBuffer(buf) { [weak self] in
                 guard let self else { return }
                 self.lock.lock(); self.pending = max(0, self.pending - n); SoundPlayer.played += n; self.lock.unlock()
@@ -63,9 +83,7 @@ final class SoundPlayer {
             }
             tap?(buf)
             guard audible else { return }
-            lock.lock(); let waiting = pending; lock.unlock()
-            if waiting > rate { return }
-            lock.lock(); pending += n; lock.unlock()
+            guard admit(n, rate: rate) else { return }
             node.scheduleBuffer(buf) { [weak self] in
                 guard let self else { return }
                 self.lock.lock(); self.pending = max(0, self.pending - n); SoundPlayer.played += n; self.lock.unlock()
@@ -79,7 +97,7 @@ final class SoundPlayer {
         q.async { [self] in
             node?.stop(); engine?.stop()
             node = nil; engine = nil; format = nil; converter = nil
-            lock.lock(); pending = 0; lock.unlock()
+            lock.lock(); pending = 0; catchingUp = false; lock.unlock()
         }
     }
 
@@ -87,7 +105,7 @@ final class SoundPlayer {
     func flush() {
         q.async { [self] in
             node?.stop()
-            lock.lock(); pending = 0; lock.unlock()
+            lock.lock(); pending = 0; catchingUp = false; lock.unlock()
         }
     }
 

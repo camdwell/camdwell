@@ -129,6 +129,9 @@ final class LivePlayer: ObservableObject {
         // what the last stream sent says nothing about this one: the speaker button comes back when this one has sound
         audioFormat = nil
         DispatchQueue.main.async { if self.hasSound { self.hasSound = false }; if !self.soundNote.isEmpty { self.soundNote = "" } }
+        // a recorder playing its footage back is not live (see RecorderPlayback for the two forms its address takes)
+        let u = url.absoluteString.lowercased()
+        sound.live = !(u.contains("starttime=") || u.contains("/replay"))
         let c = RTSPClient(url: url, credentials: creds, queue: q)
         c.onParams = { [weak self] codec, sets in
             guard let self, g == self.gen else { return }
@@ -249,6 +252,7 @@ final class LivePlayer: ObservableObject {
         let has = !serverSoundKind.isEmpty
         // recorded footage may carry sound whatever the live picture's address says: the speaker button is offered
         let recorded = url.path.hasPrefix("/play/")
+        sound.live = !recorded
         DispatchQueue.main.async { if recorded { self.hasSound = true } else if self.hasSound != has { self.hasSound = has }; self.soundNote = "" }
         // A camera the server connects only while someone watches may not have been heard yet when the walls were
         // brought in: once its picture is up, the server is asked again what sound it sends.
