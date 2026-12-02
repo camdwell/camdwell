@@ -590,8 +590,9 @@ public final class Vault {
 
     /// Every file of a camera, oldest first.
     public func files(_ id: String) -> [File] {
-        tl.lock(); let t = tracks[id]; tl.unlock()
-        guard let t else { return [] }
+        // a camera that has sent nothing since the folder was opened still has what was found there
+        tl.lock(); let t = tracks[id], found = names[id].flatMap { pending[$0] }; tl.unlock()
+        guard let t else { return found ?? [] }
         t.lock.lock(); defer { t.lock.unlock() }
         return t.files
     }

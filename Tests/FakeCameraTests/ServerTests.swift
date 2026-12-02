@@ -283,6 +283,12 @@ struct ServerTests {
         let full = s.get("/api/full").json
         #expect(full["available"] as? Bool == true && full["notice"] as? String == "")
         #expect((full["totalBytes"] as? Int ?? 0) > 0)
+        #expect(full["sameDisk"] as? Bool == true)                             // the test's folder is on the server's own disk, and the page is told
+        // what is in the file can be looked back at, when asked for by name
+        let look = s.ask("GET", "/play/\(id).mp4?t=\(Date().timeIntervalSince1970)&q=full", limit: 30_000, seconds: 15)
+        #expect(look.status == 200, "\(String(decoding: look.body.prefix(200), as: UTF8.self))")
+        #expect(look.body.count > 8 && String(decoding: look.body.dropFirst(4).prefix(4), as: UTF8.self) == "ftyp")
+        #expect(look.body.range(of: Data("moof".utf8)) != nil)
         // once found, the folder is remembered as used: an empty folder at that path later is not taken for it
         let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: s.data.appendingPathComponent("settings.json"))) as? [String: Any]
         #expect((saved?["fullFoldersUsed"] as? [String])?.contains(folder.path) == true)

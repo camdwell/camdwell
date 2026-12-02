@@ -993,7 +993,11 @@ final class Server {
         if cam.liveOnly == true, cam.nvrHost != nil, let t = moment(r) { recorderPlay(r, cam, t); return }
         let rate = speed(r)
         // a moment this server did not record itself may be in the recordings another recorder keeps
-        if let t = moment(r), rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let cur = archived(cam, t) {
+        // Camdwell's own full-quality recording is played when it is asked for by name (`q=full`), and when the small
+        // recording does not reach that far back
+        let small = moment(r).flatMap { t in rec?.keyframe(id, atOrBefore: t).map { t - $0.t <= 15 } } == true
+        if let t = moment(r), r.query["q"] == "full" || !small, let cur = fullAt(id, t) { archivePlay(r, cur, rate); return }
+        if let t = moment(r), !small, let cur = archived(cam, t) {
             archivePlay(r, cur, rate); return
         }
         guard let rec, let t = moment(r) else { fail(r, "404 Not Found", "There is no recording."); return }
@@ -1021,6 +1025,13 @@ final class Server {
     /// The folder of recordings another recorder keeps (a Synology Surveillance Station's shared folder, read only).
     private lazy var archive: RecordedArchive? = RecordedArchive(root: store.current().archive ?? "/mnt/surveillance")
 
+    /// A place in Camdwell's own full-quality recording of a camera, when it holds that moment.
+    private func fullAt(_ id: String, _ t: Double) -> VaultCursor? {
+        lock.lock(); let v = vault; lock.unlock()
+        guard let c = v?.cursor(id, at: t), t - c.t <= 15 else { return nil }
+        return c
+    }
+
     /// A place in the archived recording of a camera, when the archive has that camera and that moment.
     private func archived(_ cam: Camera, _ t: Double) -> ArchiveCursor? {
         guard let a = archive, let folder = a.folder(ip: cam.ip, name: cam.name) else { return nil }
@@ -1028,7 +1039,7 @@ final class Server {
     }
 
     /// Plays archived footage to one viewer, paced like the server's own recording.
-    private func archivePlay(_ r: Request, _ cur: ArchiveCursor, _ rate: Double) {
+    private func archivePlay(_ r: Request, _ cur: FootageCursor, _ rate: Double) {
         guard let track = FMP4.track(cur.codec, cur.sets) else { fail(r, "404 Not Found", "That recording is in a form Camdwell cannot play."); return }
         let first = cur.t
         let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(first)\r\nX-Mime: \(track.mime)\r\n\r\n"
@@ -1120,7 +1131,7 @@ final class Server {
         let known = Set(store.all().map { $0.id })
         let ids = (r.query["ids"] ?? "").split(separator: ",").map(String.init).filter { known.contains($0) }.prefix(64)
         guard !ids.isEmpty else { fail(r, "404 Not Found", "No cameras were asked for."); return }
-        let t = moment(r), rate = speed(r)
+        let t = moment(r), rate = speed(r), full = r.query["q"] == "full"
         guard tcpWrite(r.fd, Data("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n".utf8)) else { return }
         let wl = NSLock()
         var dead = false
@@ -1137,7 +1148,7 @@ final class Server {
             g.enter()
             Thread.detachNewThread { [self] in
                 defer { g.leave() }
-                if let t { playTo(id, t, rate) { emit($0, i, $1) } } else { liveTo(id) { emit($0, i, $1) } }
+                if let t { playTo(id, t, rate, full: full) { emit($0, i, $1) } } else { liveTo(id) { emit($0, i, $1) } }
             }
         }
         // the only way to learn that a quiet browser has gone is to write to it now and then
@@ -1180,9 +1191,11 @@ final class Server {
         }
     }
 
-    private func playTo(_ id: String, _ t: Double, _ rate: Double, _ emit: (UInt8, Data) -> Bool) {
-        if rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let cam = store.all().first(where: { $0.id == id }),
-           let cur = archived(cam, t), let track = FMP4.track(cur.codec, cur.sets) {
+    private func playTo(_ id: String, _ t: Double, _ rate: Double, full: Bool = false, _ emit: (UInt8, Data) -> Bool) {
+        let small = rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) == true
+        var other: FootageCursor? = full || !small ? fullAt(id, t) : nil
+        if other == nil, !small, let cam = store.all().first(where: { $0.id == id }) { other = archived(cam, t) }
+        if let cur = other, let track = FMP4.track(cur.codec, cur.sets) {
             let first = cur.t
             guard emit(1, Data(track.mime.utf8)), emit(3, Data("\(first)".utf8)), emit(0, FMP4.initSegment(track)) else { return }
             var seq: UInt32 = 0, time: UInt64 = 0
