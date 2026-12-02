@@ -571,7 +571,7 @@ final class Server {
                 store.update { cs in if let k = cs.firstIndex(where: { $0.id == c.id }) { cs[k].audioKind = kind; cs[k].audioRate = rate } }
             }
         }
-        return ["lookBack": c.liveOnly == true ? viaRecorder : (rec != nil || archive?.folder(ip: c.ip) != nil), "recorder": c.nvrHost ?? "", "group": c.group ?? "", "liveOnly": c.liveOnly ?? false,
+        return ["lookBack": c.liveOnly == true ? (viaRecorder || archive?.folder(ip: c.ip, name: c.name) != nil) : (rec != nil || archive?.folder(ip: c.ip, name: c.name) != nil), "recorder": c.nvrHost ?? "", "group": c.group ?? "", "liveOnly": c.liveOnly ?? false,
                 "id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
                 "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": c.ptzProfile != nil && c.ptzService != nil,
                 "trouble": i?.trouble ?? "", "detect": c.detect ?? "", "audio": kind, "audioRate": rate]
@@ -897,7 +897,7 @@ final class Server {
         }
         if let t = moment(r) {
             // a moment this server did not record itself: the sound kept with the archived picture
-            if rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let a = archive, let folder = a.folder(ip: cam.ip),
+            if rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let a = archive, let folder = a.folder(ip: cam.ip, name: cam.name),
                let snd = ArchiveSound(a, folder: folder, at: t) {
                 let began = Date().timeIntervalSince1970
                 var idle = 0
@@ -994,7 +994,7 @@ final class Server {
 
     /// A place in the archived recording of a camera, when the archive has that camera and that moment.
     private func archived(_ cam: Camera, _ t: Double) -> ArchiveCursor? {
-        guard let a = archive, let folder = a.folder(ip: cam.ip) else { return nil }
+        guard let a = archive, let folder = a.folder(ip: cam.ip, name: cam.name) else { return nil }
         return ArchiveCursor(a, folder: folder, at: t)
     }
 
