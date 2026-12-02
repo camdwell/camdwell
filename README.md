@@ -1,5 +1,11 @@
 # Camdwell
 
+[![Latest release](https://img.shields.io/github/v/release/camdwell/camdwell?label=release)](https://github.com/camdwell/camdwell/releases/latest)
+[![Licence: AGPL v3](https://img.shields.io/github/license/camdwell/camdwell?label=licence)](LICENSE)
+[![Mac, Linux, Proxmox, iPhone, iPad](https://img.shields.io/badge/runs%20on-Mac%20%C2%B7%20Linux%20%C2%B7%20Proxmox%20%C2%B7%20iPhone%20%C2%B7%20iPad-0f6b5c)](#ways-to-run-it)
+[![iPhone and iPad beta on TestFlight](https://img.shields.io/badge/TestFlight-join%20the%20beta-0d96f6?logo=apple)](https://testflight.apple.com/join/R3EPhBHa)
+[![Guide](https://img.shields.io/badge/guide-wiki-555)](https://github.com/camdwell/camdwell/wiki)
+
 Camdwell finds the cameras on your network and shows them all on one screen. It records them, lets you look
 back through the day, and moves the cameras that can move. Your video stays on your own disk: there is no
 account and no cloud.
@@ -123,6 +129,11 @@ cannot reach but a go2rtc relay that carries its cameras can, the server asks th
 Everything is written in Swift with no third-party code in it (on Linux, movement detection runs FFmpeg as a
 separate program when it is installed): `Sources/CamKit` is the shared engine (discovery,
 ONVIF, RTSP, recording), `Sources/camdwell` the Linux server and its web page, `App/` the Mac app, `iOS/` the iPhone and iPad app.
+
+## Helping
+
+The most useful help is telling us how your camera behaves: see [CONTRIBUTING.md](CONTRIBUTING.md). Security
+problems go through the [security policy](SECURITY.md).
 
 ## Privacy
 

@@ -1,0 +1,68 @@
+name: A camera or recorder does not work
+description: A camera is not found, will not sign in, shows no picture, has no sound or will not move.
+labels: ["camera"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. **Never include a password, a token or a public address.** Replace them with made-up ones.
+  - type: dropdown
+    id: app
+    attributes:
+      label: Which Camdwell?
+      options:
+        - Linux server (web page)
+        - Proxmox container
+        - Mac app
+        - iPhone or iPad app
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Camdwell version
+      description: Shown in Settings, or on the opening screen of the iPhone app.
+      placeholder: "0.4.4"
+    validations:
+      required: true
+  - type: input
+    id: camera
+    attributes:
+      label: Camera or recorder make and model
+      placeholder: "Hikvision DS-2CD2143G2-I, firmware 5.7.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: problem
+    attributes:
+      label: What goes wrong?
+      options:
+        - It is not found
+        - It refuses the login
+        - No picture, or a broken picture
+        - The picture is slow to start or stutters
+        - No sound
+        - Turn and zoom does not work
+        - Recording or look-back does not work
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the exact words of any message Camdwell showed.
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: The camera's stream settings, if you know them
+      description: Codec (H.264 or H.265), resolution, frame rate, and whether a "smart" codec such as H.265+ or U-Code is on.
+  - type: checkboxes
+    id: other
+    attributes:
+      label: Does it work elsewhere?
+      options:
+        - label: The camera plays in VLC or another app with the same address and login
+        - label: The camera works in the maker's own app
