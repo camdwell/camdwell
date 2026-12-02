@@ -29,6 +29,8 @@ enum FFmpeg {
         p.standardInput = i; p.standardOutput = o; p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
         DispatchQueue.global(qos: .utility).async { try? i.fileHandleForWriting.write(contentsOf: d); try? i.fileHandleForWriting.close() }
+        // a decoder that sticks is stopped, so that whoever waits for the picture is not kept for ever
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 15) { if p.isRunning { p.terminate() } }
         let out = o.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return out.count > 100 && out.prefix(2) == Data([0xff, 0xd8]) ? out : nil
@@ -45,6 +47,8 @@ enum FFmpeg {
         guard (try? p.run()) != nil else { return nil }
         // write on another thread: a full pipe would otherwise stall both sides
         DispatchQueue.global(qos: .utility).async { try? i.fileHandleForWriting.write(contentsOf: rgb); try? i.fileHandleForWriting.close() }
+        // a decoder that sticks is stopped, so that whoever waits for the picture is not kept for ever
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 15) { if p.isRunning { p.terminate() } }
         let out = o.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return out.count > 100 ? out : nil
