@@ -126,6 +126,9 @@ final class LivePlayer: ObservableObject {
         say("Connecting…", live: false)
         if url.scheme?.hasPrefix("http") == true { connectServer(url, g); return }
         if url.scheme == "demo" { connectDemo(url, g); return }
+        // what the last stream sent says nothing about this one: the speaker button comes back when this one has sound
+        audioFormat = nil
+        DispatchQueue.main.async { if self.hasSound { self.hasSound = false }; if !self.soundNote.isEmpty { self.soundNote = "" } }
         let c = RTSPClient(url: url, credentials: creds, queue: q)
         c.onParams = { [weak self] codec, sets in
             guard let self, g == self.gen else { return }
@@ -273,7 +276,10 @@ final class LivePlayer: ObservableObject {
             // recorded footage: its sound is asked for from the moment the first picture was recorded
             if soundOn || clip != nil, drawn > 0 {
                 if serverAudio == nil, let t = server.startTime ?? URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "t" })?.value.flatMap({ Double($0) }),
-                   let a = ServerSound(play: url, from: t, into: sound) { serverAudio = a; a.start() }
+                   let a = ServerSound(play: url, from: t, into: sound) {
+                    a.onNote = { [weak self] note in DispatchQueue.main.async { self?.soundNote = note } }
+                    serverAudio = a; a.start()
+                }
             } else { serverAudio?.stop(); serverAudio = nil }
             return
         }

@@ -220,6 +220,9 @@ struct EnlargedScreen: View {
             }
             if !player.soundNote.isEmpty {
                 Label(player.soundNote, systemImage: "speaker.slash").font(.footnote).foregroundStyle(.yellow)
+            } else if recorded, player.live, !player.hasSound {
+                // footage straight from a recorder that kept no sound for this camera: said, so that a silent phone is not blamed
+                Label("This recording has no sound.", systemImage: "speaker.slash").font(.footnote).foregroundStyle(.secondary)
             }
             CaptureRow(cam: cam, player: player)
             if lib.canLookBack(current) { lookBack }

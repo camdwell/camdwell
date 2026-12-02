@@ -244,6 +244,7 @@ final class ServerSound: NSObject, URLSessionDataDelegate {
         }
         if ServerLink.isAccess(response.url) { onNote?("No sound: Cloudflare Access turned the request away.") }
         else if status != 200, !recorded { onNote?("No sound: the server answered \(status) for this camera's sound.") }
+        else if status == 404, recorded { onNote?("This recording has no sound.") }
         completionHandler(status == 200 ? .allow : .cancel)
     }
 
