@@ -11,7 +11,7 @@ final class SoundPlayer {
     private var pcm: AVAudioFormat?
     private var converter: AVAudioConverter?
     private var aac: AVAudioFormat?
-    private var pending = 0                    // sample frames handed to the speakers and not yet played
+    private var backlog = SoundBacklog()       // what is waiting for the speakers, and the catch-up rule (under `lock`)
     /// Sample frames that have finished playing since launch, over every player (for the tests).
     static var played = 0
     /// For the tests: packets handed in, packets that would not decode, and sample frames let go for being late.
@@ -28,33 +28,16 @@ final class SoundPlayer {
     /// a little fast) would otherwise be heard that much late for as long as the camera is watched. Recorded footage
     /// comes in larger helpings and is only ever held to a second.
     var live: Bool {
-        get { lock.lock(); defer { lock.unlock() }; return isLive }
-        set { lock.lock(); if isLive != newValue { isLive = newValue; lowest = .max; heard = 0; toDrop = 0 }; lock.unlock() }
+        get { lock.lock(); defer { lock.unlock() }; return backlog.live }
+        set { lock.lock(); backlog.live = newValue; lock.unlock() }
     }
-    private var isLive = false
-    // How far behind live sound really is shows in the least that was ever waiting when a piece arrived, over a couple
-    // of seconds: sound that comes in bursts (through a relay, over a slow link) fills the queue and empties it again,
-    // and only what never empties is lateness. Judging by the fullest moment instead chops such sound to pieces.
-    private var lowest = Int.max               // the least waiting at any arrival in this stretch
-    private var heard = 0                      // sample frames that have arrived in this stretch
-    private var toDrop = 0                     // sample frames still to be let go to catch up
 
     /// Whether a piece of `n` sample frames may join what is waiting for the speakers; counted as waiting if so.
     private func admit(_ n: Int, rate: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        // nothing, live or recorded, is played more than a second late
-        if pending > rate { SoundPlayer.late += n; return false }
-        if isLive {
-            lowest = min(lowest, pending); heard += n
-            if heard >= rate * 2 {
-                // never less than 0.15 s waiting for two seconds: that much is lateness; all but 0.05 s of it goes
-                if lowest > rate * 15 / 100 { toDrop = lowest - rate * 5 / 100 }
-                lowest = .max; heard = 0
-            }
-            if toDrop > 0 { toDrop -= n; SoundPlayer.late += n; return false }
-        }
-        pending += n
-        return true
+        let ok = backlog.admit(n, rate: rate)
+        if !ok { SoundPlayer.late += n }
+        return ok
     }
 
     /// One packet of sound as the camera sent it.
@@ -71,7 +54,7 @@ final class SoundPlayer {
             guard admit(n, rate: f.rate) else { return }
             node.scheduleBuffer(buf) { [weak self] in
                 guard let self else { return }
-                self.lock.lock(); self.pending = max(0, self.pending - n); SoundPlayer.played += n; self.lock.unlock()
+                self.lock.lock(); self.backlog.played(n); SoundPlayer.played += n; self.lock.unlock()
             }
             if !node.isPlaying { node.play() }
         }
@@ -97,7 +80,7 @@ final class SoundPlayer {
             guard admit(n, rate: rate) else { return }
             node.scheduleBuffer(buf) { [weak self] in
                 guard let self else { return }
-                self.lock.lock(); self.pending = max(0, self.pending - n); SoundPlayer.played += n; self.lock.unlock()
+                self.lock.lock(); self.backlog.played(n); SoundPlayer.played += n; self.lock.unlock()
             }
             if !node.isPlaying { node.play() }
         }
@@ -108,7 +91,7 @@ final class SoundPlayer {
         q.async { [self] in
             node?.stop(); engine?.stop()
             node = nil; engine = nil; format = nil; converter = nil
-            lock.lock(); pending = 0; lowest = .max; heard = 0; toDrop = 0; lock.unlock()
+            lock.lock(); backlog.clear(); lock.unlock()
         }
     }
 
@@ -116,7 +99,7 @@ final class SoundPlayer {
     func flush() {
         q.async { [self] in
             node?.stop()
-            lock.lock(); pending = 0; lowest = .max; heard = 0; toDrop = 0; lock.unlock()
+            lock.lock(); backlog.clear(); lock.unlock()
         }
     }
 
@@ -129,7 +112,7 @@ final class SoundPlayer {
         if SoundPlayer.silent { e.mainMixerNode.outputVolume = 0 }
         do { try e.start() } catch { return false }
         engine = e; node = n; format = f; pcm = out; converter = nil; aac = nil
-        lock.lock(); pending = 0; lock.unlock()
+        lock.lock(); backlog.emptied(); lock.unlock()
         if f.kind == .aac {
             var asbd = AudioStreamBasicDescription(mSampleRate: Double(f.rate), mFormatID: kAudioFormatMPEG4AAC, mFormatFlags: 0, mBytesPerPacket: 0, mFramesPerPacket: 1024,
                                                    mBytesPerFrame: 0, mChannelsPerFrame: UInt32(max(1, min(f.channels, 2))), mBitsPerChannel: 0, mReserved: 0)
