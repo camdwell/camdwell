@@ -37,6 +37,7 @@ public final class VaultCursor: FootageCursor {
     private var index = 0
     private var at: UInt64 = 0                    // where the picture in hand lies in the file
     private var following: UInt64 = 0             // where the piece after this one begins
+    private var here: UInt64 = 0                  // where the piece in hand begins
 
     static let largestHeader = 1_000_000
     static let largestPicture = 48_000_000
@@ -250,10 +251,72 @@ public final class VaultCursor: FootageCursor {
     /// Makes the first picture of the piece at `offset` the one in hand.
     private func take(_ offset: UInt64) -> Bool {
         guard let p = piece(offset) else { return false }
-        entries = p.entries; index = 0; at = p.data; following = p.following
+        entries = p.entries; index = 0; at = p.data; following = p.following; here = offset
         t = p.start; key = p.entries[0].key
         return true
     }
+}
+
+// MARK: whole pieces, for a clip to keep
+
+extension VaultCursor {
+    static let largestPiece = 96_000_000
+
+    /// The beginning of the file in hand exactly as it was written: what the camera's pictures and sound are.
+    public func beginning() -> Data? { first <= UInt64(VaultCursor.largestHeader + 256) ? bytes(0, Int(first)) : nil }
+
+    /// How many units of sound time make a second in a file that begins so (0 when it has no sound).
+    public static func soundScale(_ beginning: Data) -> Int {
+        let b = [UInt8](beginning), want = Array("mdhd".utf8)
+        var found = [Int]()
+        if b.count >= 20 { for i in 0...(b.count - 20) where Array(b[i..<(i + 4)]) == want { found.append(i + 4) } }
+        guard found.count >= 2 else { return 0 }
+        let i = found[1] + 12
+        return Int(b[i]) << 24 | Int(b[i + 1]) << 16 | Int(b[i + 2]) << 8 | Int(b[i + 3])
+    }
+
+    /// The whole piece the picture in hand belongs to, as it was written (pictures and sound together), given a
+    /// new number and moved in time: `shift` (1/90000 s) is added to where its pictures stand, and the same length
+    /// of time to where its sound stands, so the two stay as far apart as they were recorded.
+    /// `at` is where its pictures stood in its own file, and `length` how long they run.
+    public func whole(sequence: UInt32, shift: (UInt64) -> Int64, soundScale: Int) -> (data: Data, at: UInt64, length: UInt64)? {
+        guard following > here, following - here <= UInt64(VaultCursor.largestPiece), var d = bytes(here, Int(following - here)),
+              let n = VaultCursor.u32(d, 0), n >= 16, n + 8 <= d.count else { return nil }
+        func put(_ v: UInt64, _ i: Int, _ count: Int) { for k in 0..<count { d[d.startIndex + i + k] = UInt8(v >> UInt64(8 * (count - 1 - k)) & 255) } }
+        func u64(_ i: Int) -> UInt64? {
+            guard let hi = VaultCursor.u32(d, i), let lo = VaultCursor.u32(d, i + 4) else { return nil }
+            return UInt64(hi) << 32 | UInt64(lo)
+        }
+        // first where the pictures stand, then every time in the piece is moved
+        var times = [(track: Int, i: Int)](), number: Int?
+        var i = 8
+        while let bs = VaultCursor.u32(d, i), let bn = VaultCursor.name(d, i + 4), bs >= 8, i + bs <= n {
+            defer { i += bs }
+            if bn == "mfhd", bs >= 16 { number = i + 12 }
+            guard bn == "traf" else { continue }
+            var j = i + 8, track = 0
+            while let cs = VaultCursor.u32(d, j), let cn = VaultCursor.name(d, j + 4), cs >= 8, j + cs <= i + bs {
+                defer { j += cs }
+                if cn == "tfhd" { track = VaultCursor.u32(d, j + 12) ?? 0 }
+                if cn == "tfdt" { guard cs >= 20, d[d.startIndex + j + 8] == 1 else { return nil }; times.append((track, j + 12)) }
+            }
+        }
+        guard let number, let v = times.first(where: { $0.track == 1 }), let stood = u64(v.i) else { return nil }
+        let move = shift(stood)
+        put(UInt64(sequence), number, 4)
+        for t in times {
+            guard let was = u64(t.i) else { return nil }
+            let by = t.track == 1 ? move : Int64((Double(move) * Double(soundScale) / 90_000).rounded())
+            put(UInt64(max(0, Int64(clamping: was) + by)), t.i, 8)
+        }
+        return (d, stood, entries.reduce(UInt64(0)) { $0 + UInt64($1.duration) })
+    }
+
+    /// On to the first picture of the next piece. False at the end of what was recorded.
+    public func nextPiece() -> Bool { index = max(0, entries.count - 1); return advance() }
+
+    /// Which file the picture in hand is in.
+    public var source: URL { file.url }
 }
 
 extension VaultCursor {

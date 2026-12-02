@@ -186,6 +186,37 @@ struct VaultReaderTests {
         // an empty file alone gives nothing
         #expect(VaultCursor(files: [files[1]], at: f.start + 500) == nil)
     }
+
+    @Test("whole pieces taken from the middle of a recording make a file that reads back: the same pictures, counted from nought, the sound moved with them")
+    func wholePieces() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        VaultTests.start(v, sound: AudioFormat(kind: .pcma, rate: 8000, channels: 1))
+        let began = rig.time
+        rig.feed(v, count: 400, sound: true)
+        v.close()
+        let whole = Self.all(try #require(v.cursor("cam", at: began)))
+        let keys = whole.filter { $0.key }.map { $0.t }
+        try #require(keys.count >= 3)
+        let c = try #require(v.cursor("cam", at: keys[1] + 0.01))
+        let begin = try #require(c.beginning())
+        #expect(VaultCursor.soundScale(begin) == 8000)
+        var clip = begin, seq: UInt32 = 0, move: Int64 = 0, first = true, stoodAt = [UInt64]()
+        repeat {
+            let p = try #require(c.whole(sequence: seq, shift: { stood in if first { move = -Int64(stood); first = false }; stoodAt.append(stood); return move }, soundScale: 8000))
+            clip.append(p.data); seq += 1
+        } while c.nextPiece()
+        #expect((stoodAt.first ?? 0) > 0)                                       // it did come from the middle
+        let url = rig.dir.appendingPathComponent("clip.mp4")
+        try clip.write(to: url)
+        let back = Self.all(try #require(VaultCursor(files: [Vault.File(camera: "cam", start: 1000, url: url, bytes: Int64(clip.count))], at: 1000)))
+        let want = whole.filter { $0.t >= keys[1] - 0.001 }
+        #expect(back.count == want.count && back.map { $0.nals } == want.map { $0.nals })
+        #expect(abs((back.first?.t ?? 0) - 1000) < 0.001)                       // its time starts from nought
+        #expect(abs(((back.last?.t ?? 0) - 1000) - ((want.last?.t ?? 0) - keys[1])) < 0.01)
+        // a file with no sound says so
+        #expect(VaultCursor.soundScale(Data(begin.prefix(200))) == 0)
+    }
 }
 
 extension VaultCursor: Equatable {

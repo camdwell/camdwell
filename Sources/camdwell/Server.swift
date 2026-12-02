@@ -1057,8 +1057,8 @@ final class Server {
     }
 
     /// Sends a stretch of a camera's full-quality recording as one MP4 file to keep: the pictures as the camera made
-    /// them, from the complete picture at or before `from` to `to`, as fast as the viewer takes them. Pictures only,
-    /// for now. Where the recording has a break, the clip goes straight on to what was recorded next.
+    /// them and the sound with them, from the complete picture at or before `from` to `to`, as fast as the viewer
+    /// takes them. Where one file ends and the recording has a break, the clip goes straight on to what was recorded next.
     private func exportClip(_ r: Request, _ id: String) {
         guard let cam = store.all().first(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
         guard let from = Double(r.query["from"] ?? ""), let to = Double(r.query["to"] ?? ""), from.isFinite, to.isFinite, to > from else {
@@ -1071,29 +1071,33 @@ final class Server {
         if cur.map({ from - $0.reach > 15 }) != false, let next = v?.spans(id, from: from, to: to).first(where: { $0.start >= from }) {
             cur = v?.cursor(id, at: next.start + 0.5)
         }
-        guard let cur, cur.t < to, to - cur.reach < to - from + 15, let track = FMP4.track(cur.codec, cur.sets) else {
+        guard let cur, cur.t < to, to - cur.reach < to - from + 15, FMP4.track(cur.codec, cur.sets) != nil else {
             fail(r, "404 Not Found", "There is no full-quality recording of that time."); return
         }
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH.mm.ss"; f.locale = Locale(identifier: "en_US_POSIX")
         let plain = String(cam.name.unicodeScalars.map { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || " -_".unicodeScalars.contains($0)) ? Character($0) : "_" })
         let name = "\(plain.isEmpty ? "Camera" : plain) \(f.string(from: Date(timeIntervalSince1970: cur.t))).mp4"
         let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Disposition: attachment; filename=\"\(name)\"\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(cur.t)\r\n\r\n"
-        guard tcpWrite(r.fd, Data(head.utf8) + FMP4.recordingHeader(track, sound: nil)) else { return }
-        var seq: UInt32 = 0, time: UInt64 = 0, group = [FMP4.Picture](), more = true
-        while more {
-            guard let nals = cur.read() else { break }
-            let was = cur.t, key = cur.key
-            more = cur.advance() && cur.t < to
-            // a break in the recording is not played out as a still picture
-            let gap = cur.t - was
-            let dur = more ? UInt32(min(max((gap <= 15 ? gap : 0.04) * 90_000, 1), 450_000)) : 3600
-            group.append(FMP4.Picture(nals: nals, key: key, duration: dur))
-            if !more || cur.key || group.count >= 300 {
-                guard tcpWrite(r.fd, FMP4.recordingFragment(sequence: seq, videoTime: time, pictures: group)) else { return }
-                seq &+= 1; time += group.reduce(0) { $0 + UInt64($1.duration) }; group.removeAll(keepingCapacity: true)
-            }
+        // the file's own beginning, and then its pieces whole, as they were recorded: the pictures and the sound
+        // stay exactly as far apart as the recording has them
+        guard let begin = cur.beginning() else { fail(r, "404 Not Found", "That recording cannot be read."); return }
+        guard tcpWrite(r.fd, Data(head.utf8) + begin) else { return }
+        let scale = VaultCursor.soundScale(begin)
+        var seq: UInt32 = 0, written: UInt64 = 0, move: Int64 = 0, source: URL?
+        while true {
+            let fresh = cur.source != source
+            // a file with other settings (the camera was changed) cannot go into the same clip
+            if fresh, source != nil, cur.beginning() != begin { break }
+            source = cur.source
+            // each file counts its time from its own start: the clip counts on from what it already holds
+            guard let p = cur.whole(sequence: seq, shift: { stood in
+                if fresh { move = Int64(clamping: written) - Int64(clamping: stood) }
+                return move
+            }, soundScale: scale) else { break }
+            guard tcpWrite(r.fd, p.data) else { return }
+            seq &+= 1; written = UInt64(max(0, Int64(clamping: p.at) + move)) + p.length
+            guard cur.nextPiece(), cur.t < to else { break }
         }
-        if !group.isEmpty { _ = tcpWrite(r.fd, FMP4.recordingFragment(sequence: seq, videoTime: time, pictures: group)) }
     }
 
     /// A place in the archived recording of a camera, when the archive has that camera and that moment.
