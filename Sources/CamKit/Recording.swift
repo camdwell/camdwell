@@ -327,14 +327,26 @@ public final class Recording {
         }
     }
 
-    private static func space(_ u: URL) -> (free: Int64, total: Int64) {
+    /// Free and total space of the disk that holds `u`, measured now.
+    ///
+    /// Two traps, both of which once let a Mac's disk fill to the last gigabyte while the guard against it slept:
+    /// - Foundation keeps a URL's resource values once they have been read. Asked through the recording folder's URL,
+    ///   which lives as long as the program, the free space never changed from the day it was first asked. So the
+    ///   disk is asked through a URL made afresh each time, with nothing kept.
+    /// - On macOS the figure for "important" use counts space the system could purge (old snapshots, caches), which
+    ///   it may not free in time. The smaller of that and the space really free now is believed.
+    static func space(_ u: URL) -> (free: Int64, total: Int64) {
         let fm = FileManager.default
-        var probe = u
-        while !fm.fileExists(atPath: probe.path), probe.pathComponents.count > 1 { probe = probe.deletingLastPathComponent() }
-        let fs = try? fm.attributesOfFileSystem(forPath: probe.path)
+        var path = u.path
+        while !fm.fileExists(atPath: path), path.count > 1 { path = (path as NSString).deletingLastPathComponent }
+        let fs = try? fm.attributesOfFileSystem(forPath: path)
         var free = (fs?[.systemFreeSize] as? NSNumber)?.int64Value ?? 0
         #if canImport(Darwin)
-        if let f = (try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage, f > 0 { free = f }
+        var probe = URL(fileURLWithPath: path)
+        probe.removeAllCachedResourceValues()
+        if let f = (try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage, f > 0 {
+            free = free > 0 ? min(free, f) : f
+        }
         #endif
         return (free, (fs?[.systemSize] as? NSNumber)?.int64Value ?? 0)
     }

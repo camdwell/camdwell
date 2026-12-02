@@ -690,6 +690,22 @@ struct RecordingTests {
         #expect(r.paramSet("cam", got.first?.0.pv ?? -1)?.1 == Self.sets)
     }
 
+    @Test("free space is measured afresh every time, through the same folder URL the recorder keeps for its whole life")
+    func freeSpaceIsFresh() throws {
+        let rig = Rig(); defer { rig.clean() }
+        try FileManager.default.createDirectory(at: rig.dir, withIntermediateDirectories: true)
+        let kept = rig.dir                                                  // asked again and again, as the recorder does
+        let before = Recording.space(kept).free
+        let big = rig.dir.appendingPathComponent("filler")
+        FileManager.default.createFile(atPath: big.path, contents: nil)
+        let h = try FileHandle(forWritingTo: big)
+        let chunk = Data(count: 32 << 20)
+        for _ in 0..<12 { try h.write(contentsOf: chunk) }                  // 384 MB
+        try h.synchronize(); try h.close()
+        let after = Recording.space(kept).free
+        #expect(before - after > 250_000_000, "free space went from \(before) to \(after) after writing 384 MB")
+    }
+
     final class Counter: @unchecked Sendable {
         private let lock = NSLock(); private var n = 0
         func add() { lock.lock(); n += 1; lock.unlock() }
