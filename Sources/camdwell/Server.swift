@@ -62,6 +62,7 @@ struct Settings: Codable {
     var fullFoldersUsed: [String]? = nil    // every folder that has held them: such a folder's marker must be there, or its disk is not
     var fullDays: Double? = nil         // nil = 5
     var fullCameras: [String: FullRule]? = nil      // the cameras recorded in full quality (by id), and what is kept of each
+    var hooks: [HookRule]? = nil        // detections from outside (the tracker): see Hooks.swift
 }
 
 /// Cameras and settings, each in a small JSON file written atomically with owner-only permissions.
@@ -138,6 +139,12 @@ final class Feed {
     private var lastFrameAt = 0.0
     private var lastDataAt = 0.0                       // anything at all from the camera, understood or not (for the watchdog)
     private var lastKeyAt = 0.0
+    private var keyNals = [Data]()                     // the newest complete picture, for a still of the moment
+    /// The newest complete picture as the camera sent it, with what is needed to decode it.
+    var lastKeyframe: (codec: RTSPClient.Codec, sets: [Data], nals: [Data])? {
+        lock.lock(); defer { lock.unlock() }
+        return keyNals.isEmpty || sets.isEmpty ? nil : (codec, sets, keyNals)
+    }
     private var keyGap = 0.0
     private(set) var status = "Connecting…"
     /// Where everything this camera sends is kept, when recording is on.
@@ -212,8 +219,8 @@ final class Feed {
             guard let self, g == self.gen else { return }
             guard let t = FMP4.track(codec, sets) else { self.say("This camera's video could not be understood."); return }
             self.rec?.params(self.cam.id, codec, sets)
-            self.sets = sets; self.codec = codec
             self.lock.lock()
+            self.sets = sets; self.codec = codec               // under the lock: read by whoever asks for a still
             if self.track != t {
                 // the picture's size or settings changed: viewers must start again from a fresh header
                 self.track = t; self.initSeg = FMP4.initSegment(t); self.gop = []; self.lastRTP = nil
@@ -234,6 +241,7 @@ final class Feed {
                 let now = Date().timeIntervalSince1970
                 if self.lastKeyAt > 0 { self.keyGap = now - self.lastKeyAt }
                 self.lastKeyAt = now
+                self.keyNals = nals
             }
             guard self.track != nil, key || !self.gop.isEmpty else { self.lock.unlock(); return }
             // how long this picture lasts on screen, from the camera's own clock (guarding against jumps)
@@ -356,6 +364,15 @@ final class Server {
     }
     private var ptz = [String: OnvifClient]()
     let events: EventLog
+    /// Detections from outside: their rules' state and what has happened to them.
+    let hooks = HookDesk()
+
+    /// The newest complete picture of a camera as it was sent, from its full-quality stream when that is being
+    /// recorded, otherwise from the stream the wall shows. nil when neither is connected.
+    func keyframe(for id: String) -> (codec: RTSPClient.Codec, sets: [Data], nals: [Data])? {
+        lock.lock(); let full = fullFeeds[id], small = feeds[id]; lock.unlock()
+        return full?.lastKeyframe ?? small?.lastKeyframe
+    }
     private var tidy: DispatchSourceTimer?
     private var idleTimer: DispatchSourceTimer?
 
@@ -558,7 +575,7 @@ final class Server {
         return min(max(v, 0.25), 16)
     }
 
-    private func body(_ r: Request) -> [String: Any] { (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any] ?? [:] }
+    func body(_ r: Request) -> [String: Any] { (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any] ?? [:] }
 
     private func cameraJSON(_ c: Camera) -> [String: Any] {
         let i = feed(c.id)?.info
@@ -593,6 +610,9 @@ final class Server {
             let salt = randomHex(16)
             store.updateSettings { $0.salt = salt; $0.passwordHash = passwordHash(p, salt: salt); $0.sessions = [] }
             json(r, ["ok": true], extra: newSession(r)); return
+        case (_, Server.hookPath) where r.method == "GET" || r.method == "POST":
+            // the tracker's door: no session, the rule's token is the key (as with Surveillance Station)
+            hookIntake(r); return
         case ("POST", "/api/signin"):
             let now = Date().timeIntervalSince1970
             lock.lock(); let locked = now < lockedUntil; lock.unlock()
@@ -800,6 +820,10 @@ final class Server {
             var out = detectionJSON()
             if b["test"] as? Bool == true { out["test"] = testDetector() }
             json(r, out)
+        case ("GET", "/api/hooks"):
+            json(r, hooksJSON())
+        case ("POST", "/api/hooks"):
+            hooksPOST(r)
         case ("GET", "/api/events"):
             let now = Date().timeIntervalSince1970
             let from = Double(r.query["from"] ?? "") ?? now - 86_400, to = Double(r.query["to"] ?? "") ?? now + 60

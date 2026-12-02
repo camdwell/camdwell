@@ -22,6 +22,14 @@ final class FullFeed {
     private var watchdog: DispatchSourceTimer?
     private let lock = NSLock()
     private var lastDataAt = 0.0
+    private var codec = RTSPClient.Codec.h264
+    private var sets = [Data]()
+    private var keyNals = [Data]()
+    /// The newest complete full-quality picture, for a still of the moment.
+    var lastKeyframe: (codec: RTSPClient.Codec, sets: [Data], nals: [Data])? {
+        lock.lock(); defer { lock.unlock() }
+        return keyNals.isEmpty || sets.isEmpty ? nil : (codec, sets, keyNals)
+    }
     private var theStatus = "Connecting…"
     var status: String { lock.lock(); defer { lock.unlock() }; return theStatus }
     private func say(_ s: String) { lock.lock(); theStatus = s; lock.unlock() }
@@ -63,6 +71,7 @@ final class FullFeed {
         let c = RTSPClient(url: url, credentials: cam.user.isEmpty ? nil : Credentials(user: cam.user, password: cam.password), queue: q)
         c.onParams = { [weak self] codec, sets in
             guard let self, g == self.gen else { return }
+            self.lock.lock(); self.codec = codec; self.sets = sets; self.lock.unlock()
             self.vault.params(id, codec, sets)
         }
         c.onAudioFormat = { [weak self] f in
@@ -73,6 +82,7 @@ final class FullFeed {
             guard let self, g == self.gen else { return }
             self.lock.lock(); self.lastDataAt = Date().timeIntervalSince1970; self.theStatus = "Recording"; self.lock.unlock()
             if self.failures != 0 { self.failures = 0 }
+            if key { self.lock.lock(); self.keyNals = nals; self.lock.unlock() }
             self.vault.append(id, nals, key: key, rtp: rtp)
         }
         c.onAudio = { [weak self] d, _ in

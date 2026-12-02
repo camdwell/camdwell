@@ -110,10 +110,10 @@ struct ServerTests {
         let first = s.get("/api/state")
         #expect(first.json["needsSetup"] as? Bool == true)
         #expect(first.head.contains("X-Content-Type-Options: nosniff") && first.head.contains("X-Frame-Options: DENY"))
-        for path in ["/api/recording", "/api/full", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/event/x.jpg", "/api/ptz?id=x"] {
+        for path in ["/api/recording", "/api/full", "/api/hooks", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/event/x.jpg", "/api/ptz?id=x"] {
             #expect(s.get(path).status == 401, "\(path) answered without a password")
         }
-        for path in ["/api/remove", "/api/recording", "/api/full", "/api/recording/delete", "/api/add-address", "/api/password", "/api/import-list", "/api/scan"] {
+        for path in ["/api/remove", "/api/recording", "/api/full", "/api/hooks", "/api/recording/delete", "/api/add-address", "/api/password", "/api/import-list", "/api/scan"] {
             #expect(s.post(path, ["id": "x"]).status == 401, "\(path) answered without a password")
         }
         #expect(s.post("/api/setup", ["password": "short"]).status == 400)
@@ -312,5 +312,104 @@ struct ServerTests {
         let stopped = total()
         usleep(2_500_000)
         #expect(total() == stopped)
+    }
+    @Test("detections from outside: the tracker's request makes an event with a picture, and tells another address", .timeLimit(.minutes(3)))
+    func detectionsFromOutside() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let cam = FakeCamera(genericProfile(codec: .h264, audio: .none))
+        defer { cam.stop() }
+        // an address that is told about each firing
+        let told = Box()
+        let listener = try #require(FakeListener { c in
+            guard let m = c.readMessage(timeout: 5) else { return }
+            told.add(String(decoding: m.body, as: UTF8.self))
+            c.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        })
+        defer { listener.stop() }
+        #expect(s.post("/api/setup", ["password": "test-" + randomToken(8)]).status == 200)
+        let c = cam.creds()
+        #expect(s.post("/api/add-address", ["url": cam.url("main"), "user": c.user, "password": c.password, "name": "Fake"]).status == 200)
+        var id = ""
+        #expect(s.wait(30, "/api/state") { st in
+            guard let one = (st["cameras"] as? [[String: Any]])?.first else { return false }
+            id = one["id"] as? String ?? ""
+            return one["live"] as? Bool == true
+        }, "the camera never came live")
+        usleep(1_500_000)                                                    // a complete picture has arrived
+
+        // rules are checked before they are kept
+        #expect(s.post("/api/hooks", ["add": ["camera": "nobody", "label": "person"]]).status == 400)
+        #expect(s.post("/api/hooks", ["add": ["camera": id, "label": "<script>"]]).status == 400)
+        #expect(s.post("/api/hooks", ["add": ["camera": id, "label": "person", "webhook": "ftp://x"]]).status == 400)
+        let made = s.post("/api/hooks", ["add": ["camera": id, "label": "Person", "webhook": "http://127.0.0.1:\(listener.port)/hook"]])
+        #expect(made.status == 200, "\(String(decoding: made.body, as: UTF8.self))")
+        let rule = try #require((made.json["rules"] as? [[String: Any]])?.first)
+        let token = try #require(rule["token"] as? String)
+        #expect(token.count == 32 && rule["label"] as? String == "person" && rule["name"] as? String == "Fake person")
+        let path = made.json["path"] as? String ?? ""
+        #expect(path == "/webapi/SurveillanceStation/Webhook/Incoming/v1")
+
+        // the tracker's side: no session, the token is the key, and the answer is Surveillance Station's
+        let mine = s.cookie
+        s.cookie = ""
+        #expect(s.get(path + "?token=" + String(repeating: "0", count: 32)).json["success"] as? Bool == false)
+        #expect(s.get(path).json["success"] as? Bool == false)
+        let hit = s.get(path + "?token=" + token)
+        #expect(hit.status == 200 && hit.json["success"] as? Bool == true)
+        #expect(s.get("/api/hooks").status == 401)                            // the rules themselves still need signing in
+        s.cookie = mine
+
+        // it became an event with the label, and a picture of the moment
+        var event: [String: Any] = [:]
+        #expect(s.wait(20, "/api/events") { j in
+            guard let e = (j["events"] as? [[String: Any]])?.first(where: { ($0["labels"] as? [String: Any])?["person"] != nil }) else { return false }
+            event = e
+            return e["picture"] as? Bool == true || MP4WriterTests.ffprobe == nil
+        }, "no event with a picture")
+        if MP4WriterTests.ffprobe != nil, let eid = event["id"] as? String {
+            let jpg = s.get("/event/\(eid).jpg")
+            #expect(jpg.status == 200 && jpg.body.prefix(2) == Data([0xff, 0xd8]))
+        }
+        // and the other address was told
+        #expect(told.wait(10) { $0.contains { $0.contains("\"label\":\"person\"") && $0.contains("\"camera\":\"Fake\"") } }, "the webhook was not called: \(told.all)")
+
+        // a second firing within the cooldown joins the same event
+        s.cookie = ""
+        #expect(s.get(path + "?token=" + token).json["success"] as? Bool == true)
+        s.cookie = mine
+        usleep(500_000)
+        let people = (s.get("/api/events").json["events"] as? [[String: Any]] ?? []).filter { ($0["labels"] as? [String: Any])?["person"] != nil }
+        #expect(people.count == 1)
+        #expect((s.get("/api/hooks").json["history"] as? [[String: Any]])?.first?["what"] as? String == "joined")
+
+        // outside its schedule it does nothing, and says so
+        let rid = rule["id"] as? String ?? ""
+        #expect(s.post("/api/hooks", ["update": ["id": rid, "schedule": String(repeating: "0", count: 336), "cooldown": 0.0]]).status == 200)
+        s.cookie = ""
+        _ = s.get(path + "?token=" + token)
+        s.cookie = mine
+        usleep(500_000)
+        #expect((s.get("/api/hooks").json["history"] as? [[String: Any]])?.first?["what"] as? String == "outside its schedule")
+
+        // a new token: the old one stops working at once
+        #expect(s.post("/api/hooks", ["newToken": rid]).status == 200)
+        s.cookie = ""
+        #expect(s.get(path + "?token=" + token).json["success"] as? Bool == false)
+        s.cookie = mine
+        #expect(s.post("/api/hooks", ["delete": rid]).status == 200)
+        #expect((s.get("/api/hooks").json["rules"] as? [[String: Any]])?.isEmpty == true)
+    }
+
+    /// Lines of text gathered from another thread.
+    final class Box: @unchecked Sendable {
+        private let l = NSLock(); private var items = [String]()
+        func add(_ s: String) { l.lock(); items.append(s); l.unlock() }
+        var all: [String] { l.lock(); defer { l.unlock() }; return items }
+        func wait(_ seconds: Double, _ ok: ([String]) -> Bool) -> Bool {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end { if ok(all) { return true }; usleep(100_000) }
+            return false
+        }
     }
 }

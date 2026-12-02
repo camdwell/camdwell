@@ -15,6 +15,25 @@ enum FFmpeg {
     /// Where FFmpeg is, if it is installed.
     static let path: String? = ["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg", "/snap/bin/ffmpeg"].first { FileManager.default.isExecutableFile(atPath: $0) }
 
+    /// Turns one complete picture as a camera sent it (H.264 or H.265) into a JPEG of the same size.
+    static func jpeg(codec: RTSPClient.Codec, sets: [Data], nals: [Data]) -> Data? {
+        guard let path else { return nil }
+        var d = Data()
+        let sc = Data([0, 0, 0, 1])
+        for s in sets { d.append(sc); d.append(s) }
+        for n in nals { d.append(sc); d.append(n) }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = ["-loglevel", "error", "-f", codec == .h265 ? "hevc" : "h264", "-i", "pipe:0", "-frames:v", "1", "-q:v", "3", "-f", "mjpeg", "pipe:1"]
+        let i = Pipe(), o = Pipe()
+        p.standardInput = i; p.standardOutput = o; p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        DispatchQueue.global(qos: .utility).async { try? i.fileHandleForWriting.write(contentsOf: d); try? i.fileHandleForWriting.close() }
+        let out = o.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return out.count > 100 && out.prefix(2) == Data([0xff, 0xd8]) ? out : nil
+    }
+
     /// Turns one raw picture (red, green, blue bytes) into a JPEG.
     static func jpeg(rgb: Data, width: Int, height: Int) -> Data? {
         guard let path else { return nil }
