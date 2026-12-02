@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Camdwell — your cameras, on your own disk</title>
-<meta name="description" content="Camdwell finds the cameras on your network, shows them on one screen and records them to your own disk. Open source, no account, no cloud. For Mac, Linux and Proxmox.">
+<meta name="description" content="Camdwell finds the cameras on your network, shows them on one screen and records them to your own disk. Open source, no account, no cloud. For Mac, Linux, Proxmox, iPhone and iPad.">
 <style>
 :root{--bg:#f6f4ef;--ink:#1c2321;--dim:#5b6663;--card:#fffdf8;--line:#dcd7cc;--accent:#0f6b5c;--accent-ink:#fff;--code:#ece8de}
 @media (prefers-color-scheme:dark){:root{--bg:#131817;--ink:#e9ece8;--dim:#9aa6a2;--card:#1b2220;--line:#2c3532;--accent:#4fc3ad;--accent-ink:#06211c;--code:#222b28}}
@@ -79,7 +79,7 @@ footer{padding:28px 0 48px;color:var(--dim);font-size:15px;border-top:1px solid 
   <div class="grid">
     <div class="card">
       <h3>Linux</h3>
-      <p>Debian 13 or Ubuntu 24.04, 64-bit Intel or AMD. Download the release, then:</p>
+      <p>Debian 13 or Ubuntu 24.04, 64-bit Intel or AMD. Download the Linux file from the <a href="https://github.com/camdwell/camdwell/releases/tag/v0.4.3">0.4.3 release</a>, then:</p>
       <pre>tar xzf camdwell-*-linux-x86_64.tar.gz
 cd camdwell-*-linux-x86_64
 sudo sh install.sh</pre>
@@ -92,7 +92,12 @@ sudo sh install.sh</pre>
     </div>
     <div class="card">
       <h3>Mac</h3>
-      <p>macOS 14 or later on Apple silicon. Open the disk image and drag Camdwell to Applications. Allow it to find devices on your local network when macOS asks.</p>
+      <p>macOS 14 or later on Apple silicon. Download the disk image from the <a href="https://github.com/camdwell/camdwell/releases/latest">latest release</a>, open it and drag Camdwell to Applications. Allow it to find devices on your local network when macOS asks.</p>
+    </div>
+    <div class="card">
+      <h3>iPhone and iPad</h3>
+      <p>In public beta. Install Apple's TestFlight app, then <a href="https://testflight.apple.com/join/R3EPhBHa">join the Camdwell beta</a>, or point your camera at the code. iOS 17 or later; free for up to four cameras.</p>
+      <p style="margin-top:12px"><a href="https://testflight.apple.com/join/R3EPhBHa"><img src="/testflight-qr.png" width="150" height="150" alt="QR code for the Camdwell TestFlight beta" style="border-radius:8px;display:block"></a></p>
     </div>
   </div>
 </section>
