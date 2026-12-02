@@ -302,6 +302,7 @@ public final class RecordedArchive {
     public let root: String
     private let lock = NSLock()
     private var folders = [String: String]()          // camera address -> its folder's name
+    private var names = [String: String]()            // camera name, plainly -> its folder's name
     private var foldersAt = 0.0
     private var lists = [String: (at: Double, pieces: [Piece])]()
 
@@ -312,22 +313,34 @@ public final class RecordedArchive {
         self.root = root
     }
 
-    /// The folder that holds the recordings of the camera at an address, when the recorder has that camera.
-    public func folder(ip: String) -> String? {
+    /// The folder that holds the recordings of a camera, when the recorder has that camera.
+    ///
+    /// A camera is known by its address when the recorder reaches it at the same one. A camera both sides reach
+    /// through something else (a relay, a tunnel: each then sees a different address, and several cameras may share
+    /// one) is known by its name instead: the recorder's folder for a camera carries the camera's name.
+    public func folder(ip: String, name: String? = nil) -> String? {
         let now = Date().timeIntervalSince1970
         lock.lock(); defer { lock.unlock() }
         if now - foldersAt > 300 {
-            var found = [String: String]()
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? [] where !name.hasPrefix("@") && !name.hasPrefix(".") {
+            var found = [String: String](), shared = Set<String>(), named = [String: String]()
+            for name in ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []).sorted() where !name.hasPrefix("@") && !name.hasPrefix(".") {
                 // each camera's folder says which camera it is
                 guard let d = FileManager.default.contents(atPath: root + "/" + name + "/cam_settings.conf"),
-                      let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let host = o["hostname"] as? String, !host.isEmpty else { continue }
-                if found[host] == nil { found[host] = name }
+                      let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }
+                named[RecordedArchive.plain(name)] = name
+                guard let host = o["hostname"] as? String, !host.isEmpty else { continue }
+                if found[host] == nil { found[host] = name } else { shared.insert(host) }
             }
-            folders = found; foldersAt = now
+            // an address several cameras share says nothing about which of them is meant
+            for h in shared { found[h] = nil }
+            folders = found; names = named; foldersAt = now
         }
-        return folders[ip]
+        if let f = folders[ip] { return f }
+        return name.flatMap { names[RecordedArchive.plain($0)] }
     }
+
+    /// A name with capitals and spare spaces set aside, for comparing.
+    private static func plain(_ s: String) -> String { s.lowercased().split(separator: " ").joined(separator: " ") }
 
     /// Every recorded file of a camera, oldest first. The list is looked up again after half a minute.
     public func pieces(_ folder: String) -> [Piece] {
