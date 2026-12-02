@@ -26,22 +26,33 @@ final class SoundPlayer {
     /// True for a live camera. The picture is shown the moment it arrives, so live sound is kept close behind it:
     /// whatever piles up (the speakers starting, a pause on the network made up in a burst, a camera whose clock runs
     /// a little fast) would otherwise be heard that much late for as long as the camera is watched. Recorded footage
-    /// comes in larger helpings and is allowed a second, as before.
+    /// comes in larger helpings and is only ever held to a second.
     var live: Bool {
         get { lock.lock(); defer { lock.unlock() }; return isLive }
-        set { lock.lock(); isLive = newValue; if !newValue { catchingUp = false }; lock.unlock() }
+        set { lock.lock(); if isLive != newValue { isLive = newValue; lowest = .max; heard = 0; toDrop = 0 }; lock.unlock() }
     }
     private var isLive = false
-    private var catchingUp = false
+    // How far behind live sound really is shows in the least that was ever waiting when a piece arrived, over a couple
+    // of seconds: sound that comes in bursts (through a relay, over a slow link) fills the queue and empties it again,
+    // and only what never empties is lateness. Judging by the fullest moment instead chops such sound to pieces.
+    private var lowest = Int.max               // the least waiting at any arrival in this stretch
+    private var heard = 0                      // sample frames that have arrived in this stretch
+    private var toDrop = 0                     // sample frames still to be let go to catch up
 
     /// Whether a piece of `n` sample frames may join what is waiting for the speakers; counted as waiting if so.
-    /// Live sound more than three tenths of a second behind is let go until it is within a tenth again.
     private func admit(_ n: Int, rate: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        // nothing, live or recorded, is played more than a second late
+        if pending > rate { SoundPlayer.late += n; return false }
         if isLive {
-            if pending > rate * 3 / 10 { catchingUp = true } else if pending < rate / 10 { catchingUp = false }
-            if catchingUp { SoundPlayer.late += n; return false }
-        } else if pending > rate { SoundPlayer.late += n; return false }
+            lowest = min(lowest, pending); heard += n
+            if heard >= rate * 2 {
+                // never less than 0.15 s waiting for two seconds: that much is lateness; all but 0.05 s of it goes
+                if lowest > rate * 15 / 100 { toDrop = lowest - rate * 5 / 100 }
+                lowest = .max; heard = 0
+            }
+            if toDrop > 0 { toDrop -= n; SoundPlayer.late += n; return false }
+        }
         pending += n
         return true
     }
@@ -97,7 +108,7 @@ final class SoundPlayer {
         q.async { [self] in
             node?.stop(); engine?.stop()
             node = nil; engine = nil; format = nil; converter = nil
-            lock.lock(); pending = 0; catchingUp = false; lock.unlock()
+            lock.lock(); pending = 0; lowest = .max; heard = 0; toDrop = 0; lock.unlock()
         }
     }
 
@@ -105,7 +116,7 @@ final class SoundPlayer {
     func flush() {
         q.async { [self] in
             node?.stop()
-            lock.lock(); pending = 0; catchingUp = false; lock.unlock()
+            lock.lock(); pending = 0; lowest = .max; heard = 0; toDrop = 0; lock.unlock()
         }
     }
 
