@@ -267,19 +267,21 @@ function hookSection(k,note){
 function snapSection(p,note){
   if(!p)return'';
   const used=p.usedBytes<1e8?Math.round(p.usedBytes/1e6)+' MB':gb(p.usedBytes), gbs=[0.5,1,2,5,10,20,50,100];
-  const list=(p.snapshots||[]).slice(0,12);
+  const list=(p.snapshots||[]).slice(0,snapN);
   return'<h3>Snapshots</h3><p>A copy of each picture a rule makes is kept here after its event has gone from the timeline, for as long as chosen and up to the size chosen, whichever comes first. The oldest go first.</p>'+
     '<div class="field"><span>Keep for</span><select id="snDays">'+dayOpts([1,3,7,14,30,60,90,180,365],p.days)+'</select><select id="snGB" title="The most they may take">'+
     (gbs.includes(+p.gb)?gbs:[...gbs,+p.gb].sort((a,b)=>a-b)).map(g=>'<option value="'+g+'" '+(g==p.gb?'selected':'')+'>up to '+g+' GB</option>').join('')+'</select></div>'+
     (note?'<div class="note" id="snNote">'+esc(note)+'</div>':'')+
     '<p>'+esc(p.count.toLocaleString()+(p.count==1?' picture, ':' pictures, ')+used)+'</p>'+
     (list.length?'<div style="display:flex;flex-wrap:wrap;gap:6px">'+list.map(x=>'<a href="/snapshot/'+esc(encodeURIComponent(x.id))+'.jpg" target="_blank" rel="noopener" title="'+
-      esc(camName(x.camera)+' · '+x.label+' · '+new Date(x.time*1000).toLocaleString())+'"><img src="/snapshot/'+esc(encodeURIComponent(x.id))+'.jpg" loading="lazy" alt="'+esc(x.label)+'" style="width:128px;height:72px;object-fit:cover;border-radius:6px;background:#000"></a>').join('')+'</div>':'')}
+      esc(camName(x.camera)+' · '+x.label+' · '+new Date(x.time*1000).toLocaleString())+'"><img src="/snapshot/'+esc(encodeURIComponent(x.id))+'.jpg" loading="lazy" alt="'+esc(x.label)+'" style="width:128px;height:72px;object-fit:cover;border-radius:6px;background:#000"></a>').join('')+'</div>':'')+
+    (p.count>list.length&&list.length?'<p>The newest '+list.length+' are shown. <button id="snMore">Show more</button></p>':'')}
+let snapN=12;
 async function settings(note,where){
   dlg.showModal(); let r,d,f; try{r=await api('/api/recording')}catch(e){r={on:false,days:3,path:''}} try{d=await api('/api/detection')}catch(e){d={available:false}}
   try{f=await api('/api/full')}catch(e){f={on:false,cameras:[]}}
   let k; try{k=await api('/api/hooks')}catch(e){k={rules:[],history:[]}}
-  let p; try{p=await api('/api/snapshots?limit=12')}catch(e){p=null}
+  let p; try{p=await api('/api/snapshots?limit='+snapN)}catch(e){p=null}
   const v=r.on?verdict(r):['',false];
   dlg.innerHTML='<h2>Settings</h2><h3>Recording</h3>'+
     '<div class="field"><span>Keep a recording</span><label><input type="checkbox" id="recOn" '+(r.on?'checked':'')+'> '+(r.on?'on':'off')+'</label></div>'+
@@ -326,6 +328,7 @@ async function settings(note,where){
   dlg.querySelectorAll('[data-hk-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.hkCopy);b.textContent='Copied'}catch(e){prompt('Copy this address:',b.dataset.hkCopy)}});
   const sn=async body=>{dlg.querySelectorAll('#snDays,#snGB').forEach(e=>e.disabled=true);
     try{await api('/api/snapshots',body);settings('Saved. Pictures beyond the new limits are deleted within a minute.',{snaps:true})}catch(e){settings(e.message,{snaps:true})}};
+  if($('#snMore'))$('#snMore').onclick=()=>{snapN=Math.min(snapN+48,500);settings('',{snaps:true})};
   if($('#snDays')){$('#snDays').onchange=e=>sn({days:parseFloat(e.target.value)});$('#snGB').onchange=e=>sn({gb:parseFloat(e.target.value)})}
   $('#pwGo').onclick=async()=>{try{await api('/api/password',{old:$('#pwOld').value,new:$('#pwNew').value});settings('The password was changed.')}catch(e){settings(e.message)}};
   $('#close').onclick=()=>{dlg.close();refresh()};
