@@ -119,7 +119,7 @@ FIXES
 • A paused recording can be saved as a snapshot, and a video being saved shows a REC mark
 
 ### Notes for App Review, added line for this update
-The sound enhancer needs a camera with a microphone. The demonstration cameras have no sound, so its button (a waveform beside the speaker) does not appear on them.
+To hear the sound enhancer without a camera: add the demonstration cameras, open Demo Camera 1 (the only one with sound), tap the speaker, then tap the waveform button beside it to switch the enhancer on and off. "Adjust Sound" opens its sliders. The voice in the clip is synthetic.
 
 ## What to test (TestFlight)
 Add your own cameras (Find Cameras), or try the demonstration cameras. Please tell us the make and model of any camera that is not found, refuses its login, or shows no picture.

@@ -7,6 +7,11 @@ final class DemoStream {
     var onParams: ((RTSPClient.Codec, [Data]) -> Void)?
     var onAU: (([Data], Bool) -> Void)?
     var onClose: ((String) -> Void)?
+    /// The clip's sound, where it has any: G.711 µ-law at 8000 a second, as most cameras send it, a helping with each picture.
+    var onSound: ((Data) -> Void)?
+    /// Whether a sound track ships with this clip (it lasts as long as the pictures and goes round with them).
+    var hasSound: Bool { Bundle.main.url(forResource: name, withExtension: "ulaw") != nil }
+    private var track = Data()
 
     private let name: String
     private let q: DispatchQueue
@@ -39,12 +44,18 @@ final class DemoStream {
             if !current.isEmpty { frames.append((current, key)) }
             guard sets.count == 2, !frames.isEmpty else { onClose?("this demonstration picture could not be read"); return }
             onParams?(.h264, sets)
+            if let u = Bundle.main.url(forResource: name, withExtension: "ulaw"), let t = try? Data(contentsOf: u) { track = t }
             let t = DispatchSource.makeTimerSource(queue: q)
             t.schedule(deadline: .now(), repeating: 1 / DemoStream.rate)
             t.setEventHandler { [weak self] in
                 guard let self else { return }
                 let f = self.frames[self.at]
                 self.onAU?(f.nals, f.key)
+                if !self.track.isEmpty {
+                    let n = self.track.count, m = self.frames.count
+                    let from = self.at * n / m, to = (self.at + 1) * n / m
+                    if to > from { self.onSound?(self.track.subdata(in: from..<to)) }
+                }
                 self.at = (self.at + 1) % self.frames.count
             }
             timer = t

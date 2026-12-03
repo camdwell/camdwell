@@ -3,6 +3,7 @@ import AVFoundation
 import CoreMedia
 import QuartzCore
 import CamKit
+import OSLog
 
 /// Plays one camera stream straight from the camera into a video layer. Reconnects by itself.
 final class LivePlayer: ObservableObject {
@@ -140,8 +141,13 @@ final class LivePlayer: ObservableObject {
     /// When the picture was lost, if it is lost now (main thread only).
     private(set) var downSince: Double?
 
+    private static let log = Logger(subsystem: "com.stephentemkin.camdwell", category: "stream")
     private func say(_ s: String, live: Bool) {
+        let host = url?.host ?? ""
         DispatchQueue.main.async {
+            // every change of a stream's state is kept in the system log (no logins in it): what a camera answered is
+            // otherwise gone the moment the picture comes back
+            if self.status != s { LivePlayer.log.notice("\(host, privacy: .public) \(self.recordAs == nil ? "view" : "wall", privacy: .public): \(s, privacy: .public)") }
             if self.status != s { self.status = s }
             if self.live != live { self.live = live }
             if live { self.downSince = nil } else if self.downSince == nil { self.downSince = Date().timeIntervalSince1970 }

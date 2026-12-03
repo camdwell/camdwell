@@ -288,6 +288,11 @@ struct WallView: View {
             wc.remove = { cam in removing = cam }
             wc.renameWall = { newWallName = lib.wall; renamingWall = true }
             wc.open = enlarged
+            // "--open Garden" on the command line starts with that camera filling the window
+            if let i = CommandLine.arguments.firstIndex(of: "--open"), i + 1 < CommandLine.arguments.count {
+                let name = CommandLine.arguments[i + 1]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if enlarged == nil { enlarged = lib.visible.first { $0.name == name } } }
+            }
             #if DEVTOOLS
             if let i = DevTest.arg("--dev-enlarge").flatMap({ Int($0) }) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 8) { if i < lib.visible.count { enlarged = lib.visible[i] } }
@@ -451,6 +456,21 @@ struct EnlargedView: View {
     @State private var asked = 0
 
     private var wantHD: Bool { StreamChoice.wantsHD(pref, cam) }
+    /// The wall's player of this camera while its picture stands in for this view's own (which has none yet, or cannot
+    /// connect: a camera that allows few viewers, a slow link). Its sound is then the sound heard.
+    private var standIn: LivePlayer? {
+        guard !recorded, pb.live, !player.live else { return nil }
+        let w = lib.player(cam)
+        return w !== player && w.live ? w : nil
+    }
+    /// Sends the sound of whichever player's picture is on screen to the speaker, and of no other.
+    private func hear() {
+        let w = lib.player(cam), borrowed = standIn != nil
+        player.soundOn = sound
+        guard w !== player else { return }
+        if borrowed { w.enhanceFor = cam.id.uuidString }
+        if w.soundOn != (sound && borrowed) { w.soundOn = sound && borrowed }
+    }
     /// Whether what is on screen now has another stream to change to. (This Mac's own recording is of the lighter stream only.)
     private var canSwap: Bool { recorded ? lib.twoRecorded(cam) : pb.live && lib.twoStreams(cam) }
     /// Which stream is on screen, where that is known.
@@ -471,7 +491,7 @@ struct EnlargedView: View {
                     Button { step(1) } label: { Image(systemName: "chevron.right") }
                         .keyboardShortcut(.rightArrow, modifiers: []).help("The next camera on the wall (→)").accessibilityLabel("Next camera")
                 }
-                if player.hasSound {
+                if player.hasSound || standIn?.hasSound == true {
                     Toggle(isOn: $sound) { Label(sound ? "Sound On" : "Sound Off", systemImage: sound ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: 92, alignment: .leading) }
                         .toggleStyle(.button).keyboardShortcut("m", modifiers: [])
                         .help(pb.live || pb.rate == 1 ? "Hear this camera (M)" : "Sound plays at normal speed only")
@@ -546,17 +566,23 @@ struct EnlargedView: View {
         .foregroundStyle(.white)
         .onAppear {
             player.replayAs = cam.id.uuidString; player.enhanceFor = cam.id.uuidString
-            player.soundOn = sound; player.replaySound = pb.rate == 1
+            player.replaySound = pb.rate == 1; hear()
             Players.enlarged = { [weak player] in player }
             if let (url, c) = lib.stream(cam, main: wantHD) { player.play(url, c); pb.join(player) }
             else { player.status = "This camera's login is missing from the Keychain. Remove it and add it again." }
             waitForHD()
         }
         .onChange(of: player.live) { _, live in if live, recorded { askedAt = Date() } }      // the recording's clock runs from its first picture
-        .onChange(of: sound) { _, on in player.soundOn = on }
+        .onChange(of: sound) { _, _ in hear() }
+        .onChange(of: player.live) { _, _ in hear() }
+        .onChange(of: pb.live) { _, _ in hear() }
+        .onChange(of: recorded) { _, _ in hear() }
         .onChange(of: pb.rate) { _, r in player.replaySound = r == 1 }
         // when an arrow key brings the next camera, its view may already have put its own player here
-        .onDisappear { player.stop(); if Players.enlarged?() === player { Players.enlarged = nil } }
+        .onDisappear {
+            player.stop(); if Players.enlarged?() === player { Players.enlarged = nil }
+            let w = lib.player(cam); if w !== player, w.soundOn { w.soundOn = false }
+        }
         #if DEVTOOLS
         .onReceive(NotificationCenter.default.publisher(for: DevTest.lookBackNote)) { n in
             if let ago = n.object as? Double { if ago > 0 { lookWhen = Date().addingTimeInterval(-ago); playRecorded() } else { playLive() } }

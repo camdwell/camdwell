@@ -18,6 +18,7 @@
 		6072C65EDCF2B7290AB4D881 /* DemoStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89578FA49DE4501643516C9A /* DemoStream.swift */; };
 		71254BF903DAA1FEA655E3C3 /* demo4.h264 in Resources */ = {isa = PBXBuildFile; fileRef = 3E9493946CF0019D32BFE468 /* demo4.h264 */; };
 		7BE95E388F1C687228675D71 /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ECA6030271E923540E629C7 /* Intents.swift */; };
+		83174E3C80E942C203C462D2 /* demo1.ulaw in Resources */ = {isa = PBXBuildFile; fileRef = 2DDCA51A7E06D003FF0CC5EF /* demo1.ulaw */; };
 		84628F0C77F164E8498B500A /* DevTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2BCFC91C4E2FD64E2EE6068 /* DevTest.swift */; };
 		881930C897A2E26678FFB608 /* Sound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F20D7C1B4F296B93C2ECD1A /* Sound.swift */; };
 		9437CFF2F00F974D9A057F4E /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 301251F728BBE6A2BCFE7561 /* Store.swift */; };
@@ -53,6 +54,7 @@
 		1B04AF74D086C6C5C547B5B2 /* LargeViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LargeViewTests.swift; sourceTree = "<group>"; };
 		1CCCE0E0D1D7C6C3407382C8 /* demo1.h264 */ = {isa = PBXFileReference; path = demo1.h264; sourceTree = "<group>"; };
 		1F20D7C1B4F296B93C2ECD1A /* Sound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Sound.swift; path = ../App/Sources/Sound.swift; sourceTree = "<group>"; };
+		2DDCA51A7E06D003FF0CC5EF /* demo1.ulaw */ = {isa = PBXFileReference; path = demo1.ulaw; sourceTree = "<group>"; };
 		2E22DA44D9643B1E22719B68 /* camd-a2 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "camd-a2"; path = ..; sourceTree = SOURCE_ROOT; };
 		301251F728BBE6A2BCFE7561 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Store.swift; path = ../App/Sources/Store.swift; sourceTree = "<group>"; };
 		3074BD21A657CC269570FDC2 /* ServerLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ServerLink.swift; path = ../App/Sources/ServerLink.swift; sourceTree = "<group>"; };
@@ -102,6 +104,7 @@
 			isa = PBXGroup;
 			children = (
 				1CCCE0E0D1D7C6C3407382C8 /* demo1.h264 */,
+				2DDCA51A7E06D003FF0CC5EF /* demo1.ulaw */,
 				9ADDF756035F0430BE8774A3 /* demo2.h264 */,
 				73B848366FA4A3D6B7E9B153 /* demo3.h264 */,
 				3E9493946CF0019D32BFE468 /* demo4.h264 */,
@@ -264,6 +267,7 @@
 				9591AACE412EFF2516D44A5E /* Assets.xcassets in Resources */,
 				BD9B58A4FDB563CB1E680A1B /* PrivacyInfo.xcprivacy in Resources */,
 				BCB6420F093C4ACDA235CEDE /* demo1.h264 in Resources */,
+				83174E3C80E942C203C462D2 /* demo1.ulaw in Resources */,
 				A200186C5D98ADE0A5A66580 /* demo2.h264 in Resources */,
 				E544878DC77DF63F90B99E23 /* demo3.h264 in Resources */,
 				71254BF903DAA1FEA655E3C3 /* demo4.h264 in Resources */,

@@ -320,7 +320,14 @@ final class LivePlayer: ObservableObject {
             self.say("No picture: \(why).", live: false)
         }
         demo = c
-        DispatchQueue.main.async { if self.hasSound { self.hasSound = false } }
+        let heard = c.hasSound, f = AudioFormat(kind: .pcmu, rate: 8000, channels: 1)
+        audioFormat = heard ? f : nil
+        sound.live = true
+        c.onSound = { [weak self] d in
+            guard let self, g == self.gen, self.soundOn || self.clip != nil else { return }
+            self.sound.feed(f, d)
+        }
+        DispatchQueue.main.async { if self.hasSound != heard { self.hasSound = heard }; if !self.soundNote.isEmpty { self.soundNote = "" } }
         c.start()
     }
 
