@@ -613,7 +613,9 @@ final class Server {
         return ["lookBack": c.liveOnly == true ? (viaRecorder || archive?.folder(ip: c.ip, name: c.name) != nil) : (rec != nil || archive?.folder(ip: c.ip, name: c.name) != nil), "recorder": c.nvrHost ?? "", "group": c.group ?? "", "liveOnly": c.liveOnly ?? false,
                 "id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
                 "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": (c.ptzProfile != nil && c.ptzService != nil) || (c.ptzChannel != nil && viaRecorder),
-                "trouble": i?.trouble ?? "", "detect": c.detect ?? "", "audio": kind, "audioRate": rate]
+                "trouble": i?.trouble ?? "", "detect": c.detect ?? "", "audio": kind, "audioRate": rate,
+                // turn and zoom through the recorder: whether it is set up that way, and whether it could be (a Hikvision recorder whose login is saved)
+                "ptzRecorder": c.ptzChannel != nil, "ptzRecorderCan": viaRecorder && c.nvrVendor == "hik" && (Int(c.nvrTrack ?? "") ?? 0) >= 100]
     }
 
     func handle(_ r: Request) {

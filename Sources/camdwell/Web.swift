@@ -211,15 +211,22 @@ function cameraMovement(cam){
 // ---- turning and zooming
 async function ptzControls(cam){
   const box=$('#bigCtl'); box.innerHTML='';
-  if(!cam.ptz)return; if(mode.past){box.innerHTML='<span style="color:var(--dim)">Press Live to turn and zoom this camera.</span>';return}
+  const fresh=async()=>{await refresh();const c=state.cameras.find(x=>x.id===cam.id);if(c&&bigCam&&bigCam.id===c.id){bigCam=c;ptzControls(c)}};
+  // a camera on a recorder's own input has no address to be turned at: the recorder can pass the commands on
+  if(!cam.ptz){if(cam.ptzRecorderCan&&!mode.past){box.innerHTML='<button id="ptzAdd" title="For a camera that can move and is wired to the recorder. The recorder passes the commands on.">Add turn and zoom…</button> <span id="ptzNote" style="color:var(--warn)"></span>';
+    $('#ptzAdd').onclick=async()=>{$('#ptzAdd').disabled=true;try{await api('/api/ptz-setup',{id:cam.id,recorder:true});await fresh()}catch(e){$('#ptzNote').textContent=e.message;$('#ptzAdd').disabled=false}}}
+    return}
+  if(mode.past){box.innerHTML='<span style="color:var(--dim)">Press Live to turn and zoom this camera.</span>';return}
   box.innerHTML='<div class="pad"><span></span><button data-m="0,0.5,0">▲</button><span></span><button data-m="-0.5,0,0">◀</button><span></span><button data-m="0.5,0,0">▶</button><span></span><button data-m="0,-0.5,0">▼</button><span></span></div>'+
-    '<div class="zoom"><button data-m="0,0,0.5" title="Zoom in">＋</button><button data-m="0,0,-0.5" title="Zoom out">－</button></div><select id="views" style="display:none"><option value="">Saved views…</option></select> <span id="ptzNote" style="color:var(--warn)"></span>';
+    '<div class="zoom"><button data-m="0,0,0.5" title="Zoom in">＋</button><button data-m="0,0,-0.5" title="Zoom out">－</button></div><select id="views" style="display:none"><option value="">Saved views…</option></select>'+(cam.ptzRecorder?' <button id="ptzOff" title="Take the turn and zoom buttons away from this camera" style="opacity:.7">Remove</button>':'')+' <span id="ptzNote" style="color:var(--warn)"></span>';
+  if(cam.ptzRecorder)$('#ptzOff').onclick=async()=>{if(!confirm('Take turn and zoom away from '+cam.name+'? The camera itself is not changed.'))return;try{await api('/api/ptz-setup',{id:cam.id,address:''});await fresh()}catch(e){$('#ptzNote').textContent=e.message}};
   const note=m=>{$('#ptzNote').textContent=m};
   box.querySelectorAll('[data-m]').forEach(b=>{const [pan,tilt,zoom]=b.dataset.m.split(',').map(Number); let held=false;
     const stop=()=>{if(!held)return;held=false;api('/api/ptz',{id:cam.id,stop:true}).catch(()=>{})};
     b.onpointerdown=e=>{e.preventDefault();held=true;b.setPointerCapture(e.pointerId);api('/api/ptz',{id:cam.id,pan,tilt,zoom}).then(()=>note('')).catch(e=>note(e.message))};
     b.onpointerup=stop;b.onpointercancel=stop;b.onlostpointercapture=stop});
-  try{const r=await api('/api/ptz?id='+cam.id);if(r.presets.length){const s=$('#views');s.style.display='';for(const p of r.presets){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;s.append(o)}
+  // the list is found before the wait: if the controls are drawn again meanwhile, the answer goes to the list it was asked for
+  try{const s=$('#views');const r=await api('/api/ptz?id='+cam.id);if(r.presets.length){s.style.display='';for(const p of r.presets){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;s.append(o)}
     s.onchange=()=>{if(s.value)api('/api/ptz',{id:cam.id,preset:s.value}).then(()=>note('')).catch(e=>note(e.message));s.value=''}}}catch(e){}
 }
 
