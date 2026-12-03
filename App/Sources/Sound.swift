@@ -13,6 +13,12 @@ final class SoundPlayer {
     private var converter: AVAudioConverter?
     private var aac: AVAudioFormat?
     private var enhancer: Enhancer?            // the sound enhancer, while the user has it switched on
+    private var cameraID: String?
+    /// The camera whose sound this is, so that the enhancer uses that camera's own amounts where it has some.
+    var camera: String? {
+        get { lock.lock(); defer { lock.unlock() }; return cameraID }
+        set { lock.lock(); cameraID = newValue; lock.unlock() }
+    }
     private var backlog = SoundBacklog()       // what is waiting for the speakers, and the catch-up rule (under `lock`)
     /// Sample frames that have finished playing since launch, over every player (for the tests).
     static var played = 0
@@ -118,7 +124,7 @@ final class SoundPlayer {
     /// The user's sound enhancer, applied to one decoded piece where it stands. What is saved into a video is the
     /// sound as it was heard, so this comes before the tap. Cameras send one microphone, so two channels are treated as one.
     private func enhance(_ buf: AVAudioPCMBuffer) {
-        let s = EnhancerSettings.saved()
+        let s = EnhancerSettings.saved(for: camera)
         guard s.on else { enhancer = nil; return }
         guard let ch = buf.floatChannelData else { return }
         let rate = Int(buf.format.sampleRate), n = Int(buf.frameLength), chans = Int(buf.format.channelCount)
@@ -183,42 +189,50 @@ final class SoundPlayer {
     }
 }
 
-/// The sound enhancer's switch and its four amounts. The same panel serves the Mac and the iPhone, and what is chosen
-/// here is heard at once on whichever camera is playing.
+/// The sound enhancer's switch and its five amounts, for the camera that is playing. The same panel serves the Mac
+/// and the iPhone, and what is chosen here is heard at once. Moving a slider gives the camera amounts of its own;
+/// until then it uses the usual ones.
 struct EnhancerPanel: View {
+    let camera: String
+    let name: String
     @AppStorage(EnhancerSettings.keys.on) private var on = false
-    @AppStorage(EnhancerSettings.keys.noise) private var noise = EnhancerSettings().noise
-    @AppStorage(EnhancerSettings.keys.voice) private var voice = EnhancerSettings().voice
-    @AppStorage(EnhancerSettings.keys.boost) private var boost = EnhancerSettings().boost
-    @AppStorage(EnhancerSettings.keys.rumble) private var rumble = EnhancerSettings().rumble
-    @AppStorage(EnhancerSettings.keys.echo) private var echo = EnhancerSettings().echo
+    @State private var s = EnhancerSettings()
+    @State private var own = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Toggle(isOn: $on) { Text("Enhance Sound").font(.headline) }
-            Text("Camera microphones are small and far from whoever is speaking. Adjust these while a camera is playing until it sounds right; the same settings are used for every camera.")
+            Text("Camera microphones are small and far from whoever is speaking. Adjust these while the camera is playing until it sounds right.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Group {
-                amount("Noise Reduction", "Turns down hiss, hum, fans and steady traffic.", $noise)
-                amount("Room Echo", "Turns down the ring of the room that makes a voice sound hollow.", $echo)
-                amount("Voice Clarity", "Brings out the words and takes out boxiness.", $voice)
-                amount("Loudness", "Brings quiet sound up, and holds loud sound back.", $boost)
-                amount("Rumble Cut", "Removes wind and low rumble.", $rumble)
+                amount("Noise Reduction", "Turns down hiss, hum, fans and steady traffic. Too much muffles voices.", \.noise)
+                amount("Room Echo", "Turns down the ring of the room that makes a voice sound hollow.", \.echo)
+                amount("Voice Clarity", "Brings out the words and takes out boxiness.", \.voice)
+                amount("Loudness", "Brings quiet sound up, and holds loud sound back.", \.boost)
+                amount("Rumble Cut", "Removes wind and low rumble.", \.rumble)
             }
             .disabled(!on).opacity(on ? 1 : 0.5)
+            Text(own ? "These amounts are for \(name) only." : "\(name) uses the usual amounts. Move a slider to give it its own.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
+                Button("Use the Usual") { EnhancerSettings.forget(camera); load() }
+                    .disabled(!own).accessibilityLabel("Use the usual amounts for this camera")
                 Spacer()
-                Button("Reset") { let d = EnhancerSettings(); noise = d.noise; voice = d.voice; boost = d.boost; rumble = d.rumble; echo = d.echo }
-                    .disabled(!on).accessibilityLabel("Reset the sound enhancer to its starting amounts")
+                Button("Make These the Usual") { s.saveAsUsual(); EnhancerSettings.forget(camera); load() }
+                    .disabled(!own).accessibilityLabel("Make these amounts the usual ones for every camera without its own")
             }
         }
         .padding(18)
+        .onAppear { load() }
     }
 
-    private func amount(_ name: String, _ what: String, _ v: Binding<Double>) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack { Text(name); Spacer(); Text("\(Int((v.wrappedValue * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary) }
-            Slider(value: v, in: 0...1).accessibilityLabel(name).accessibilityValue("\(Int((v.wrappedValue * 100).rounded())) percent")
+    private func load() { s = EnhancerSettings.saved(for: camera); own = EnhancerSettings.hasOwn(camera) }
+
+    private func amount(_ title: String, _ what: String, _ path: WritableKeyPath<EnhancerSettings, Double>) -> some View {
+        let v = Binding<Double>(get: { s[keyPath: path] }, set: { s[keyPath: path] = $0; s.save(for: camera); own = true })
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack { Text(title); Spacer(); Text("\(Int((v.wrappedValue * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary) }
+            Slider(value: v, in: 0...1).accessibilityLabel(title).accessibilityValue("\(Int((v.wrappedValue * 100).rounded())) percent")
             Text(what).font(.caption).foregroundStyle(.secondary)
         }
     }

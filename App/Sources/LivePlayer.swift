@@ -29,6 +29,8 @@ final class LivePlayer: ObservableObject {
     /// Recorded sound is only played at normal speed.
     var replaySound = true
     private let sound = SoundPlayer()
+    /// The camera whose own sound-enhancer amounts apply to what this player plays.
+    var enhanceFor: String? { get { sound.camera } set { sound.camera = newValue } }
     private var audioFormat: AudioFormat?
     private var rSound: Recording.SoundReader?
 

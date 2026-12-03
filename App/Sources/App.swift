@@ -481,7 +481,7 @@ struct EnlargedView: View {
                         .help("Make this camera's sound clearer: less noise and echo, clearer voices (E)")
                     Button { enhancing.toggle() } label: { Image(systemName: "slider.horizontal.3") }
                         .help("Adjust the sound enhancer").accessibilityLabel("Adjust the sound enhancer")
-                        .popover(isPresented: $enhancing, arrowEdge: .top) { EnhancerPanel().frame(width: 320).foregroundStyle(.primary) }
+                        .popover(isPresented: $enhancing, arrowEdge: .top) { EnhancerPanel(camera: cam.id.uuidString, name: cam.name).frame(width: 320).foregroundStyle(.primary) }
                 }
                 Menu {
                     Button("Save a Snapshot…") { EnlargedView.snapshot(cam, player, share: false) }
@@ -545,7 +545,7 @@ struct EnlargedView: View {
         .padding(.bottom, 8)
         .foregroundStyle(.white)
         .onAppear {
-            player.replayAs = cam.id.uuidString
+            player.replayAs = cam.id.uuidString; player.enhanceFor = cam.id.uuidString
             player.soundOn = sound; player.replaySound = pb.rate == 1
             Players.enlarged = { [weak player] in player }
             if let (url, c) = lib.stream(cam, main: wantHD) { player.play(url, c); pb.join(player) }

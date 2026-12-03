@@ -32,6 +32,42 @@ public struct EnhancerSettings: Equatable {
         amount(keys.noise, &s.noise); amount(keys.voice, &s.voice); amount(keys.boost, &s.boost); amount(keys.rumble, &s.rumble); amount(keys.echo, &s.echo)
         return s
     }
+
+    // Cameras differ: one hisses, another is in a room that rings. So each camera can have amounts of its own, kept
+    // under its id. A camera without any uses the usual amounts above. The switch itself is one for all cameras.
+    static let camerasKey = "enhanceCameras"
+
+    /// The settings for one camera: its own amounts if it has any, the usual ones if not.
+    public static func saved(for camera: String?, _ d: UserDefaults = .standard) -> EnhancerSettings {
+        var s = saved(d)
+        guard let camera, let own = d.dictionary(forKey: camerasKey)?[camera] as? [String: Any] else { return s }
+        func amount(_ k: String, _ v: inout Double) { if let n = own[k] as? Double { v = min(max(n, 0), 1) } }
+        amount("noise", &s.noise); amount("voice", &s.voice); amount("boost", &s.boost); amount("rumble", &s.rumble); amount("echo", &s.echo)
+        return s
+    }
+
+    /// Whether this camera has amounts of its own.
+    public static func hasOwn(_ camera: String, _ d: UserDefaults = .standard) -> Bool { d.dictionary(forKey: camerasKey)?[camera] != nil }
+
+    /// Keeps these amounts as this camera's own.
+    public func save(for camera: String, _ d: UserDefaults = .standard) {
+        var all = d.dictionary(forKey: EnhancerSettings.camerasKey) ?? [:]
+        all[camera] = ["noise": noise, "voice": voice, "boost": boost, "rumble": rumble, "echo": echo]
+        d.set(all, forKey: EnhancerSettings.camerasKey)
+    }
+
+    /// Lets go of this camera's own amounts: it uses the usual ones again.
+    public static func forget(_ camera: String, _ d: UserDefaults = .standard) {
+        guard var all = d.dictionary(forKey: camerasKey), all[camera] != nil else { return }
+        all[camera] = nil
+        d.set(all, forKey: camerasKey)
+    }
+
+    /// Makes these amounts the usual ones, for every camera that has none of its own.
+    public func saveAsUsual(_ d: UserDefaults = .standard) {
+        let k = EnhancerSettings.keys
+        d.set(noise, forKey: k.noise); d.set(voice, forKey: k.voice); d.set(boost, forKey: k.boost); d.set(rumble, forKey: k.rumble); d.set(echo, forKey: k.echo)
+    }
 }
 
 /// Makes a camera's sound easier to listen to. Camera microphones are small, far from whoever is speaking, and hiss;

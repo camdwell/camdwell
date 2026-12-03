@@ -179,7 +179,7 @@ struct EnlargedScreen: View {
         .foregroundStyle(.white)
         .statusBarHidden(filling)
         .onAppear {
-            player.soundOn = sound
+            player.soundOn = sound; player.enhanceFor = cam.id.uuidString
             Players.enlarged = { [weak player] in player }
             playLive()
         }
@@ -248,7 +248,7 @@ struct EnlargedScreen: View {
                 }
                 .accessibilityLabel(sound ? "Sound is on. Turn it off" : "Sound is off. Turn it on")
                 if sound {
-                    // the enhancer is switched like the speaker beside it; its amounts are on a button of their own, which
+                    // the enhancer is switched like the speaker beside it; its amounts are on a button under the picture, which
                     // is there while it is on. The first time it is switched on the amounts are shown, so they are found.
                     Button {
                         enhanceOn.toggle()
@@ -260,12 +260,6 @@ struct EnlargedScreen: View {
                     .accessibilityLabel(enhanceOn ? "Sound enhancer is on. Turn it off" : "Sound enhancer is off. Turn it on")
                     .sheet(isPresented: $enhancing) {
                         ScrollView { EnhancerPanel(camera: cam.id.uuidString, name: cam.name) }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-                    }
-                    if enhanceOn {
-                        Button { enhancing = true } label: {
-                            Image(systemName: "slider.horizontal.3").font(.title3).frame(width: 44, height: 44).background(.white.opacity(0.12), in: .circle)
-                        }
-                        .accessibilityLabel("Adjust the sound enhancer")
                     }
                 }
             }
@@ -366,12 +360,23 @@ struct EnlargedScreen: View {
             if fuller, player.live {
                 Label("This recorder keeps no lighter footage, so its full-quality footage is playing.", systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary)
             }
-            if canSwap, pausedAt == nil {
+            let swap = canSwap && pausedAt == nil, adjust = player.hasSound && sound && enhanceOn
+            if swap || adjust {
                 HStack(spacing: 10) {
-                    Text("Stream").font(.footnote).foregroundStyle(.secondary)
-                    // two buttons and not a segmented picker: its unchosen half cannot be seen on black
-                    streamButton("hd", "HD"); streamButton("sd", "SD")
+                    if swap {
+                        Text("Stream").font(.footnote).foregroundStyle(.secondary)
+                        // two buttons and not a segmented picker: its unchosen half cannot be seen on black
+                        streamButton("hd", "HD"); streamButton("sd", "SD")
+                    }
                     Spacer(minLength: 0)
+                    // the enhancer's amounts: here and not among the buttons above, where a fourth would crowd out the camera's name
+                    if adjust {
+                        Button { enhancing = true } label: {
+                            Label("Adjust Sound", systemImage: "slider.horizontal.3").font(.subheadline.weight(.medium))
+                                .padding(.horizontal, 14).frame(height: 44).background(.white.opacity(0.12), in: .capsule)
+                        }
+                        .accessibilityLabel("Adjust the sound enhancer")
+                    }
                 }
             }
             if !player.trouble.isEmpty, player.live {

@@ -183,6 +183,26 @@ final class EnhancerTests: XCTestCase {
         }
     }
 
+    func testACameraCanHaveAmountsOfItsOwn() {
+        let d = UserDefaults(suiteName: "enhancer-test-\(UUID().uuidString)")!
+        d.set(true, forKey: EnhancerSettings.keys.on); d.set(0.3, forKey: EnhancerSettings.keys.noise)
+        XCTAssertEqual(EnhancerSettings.saved(for: "a", d).noise, 0.3)             // none of its own: the usual
+        XCTAssertFalse(EnhancerSettings.hasOwn("a", d))
+        var s = EnhancerSettings.saved(for: "a", d); s.noise = 0.8; s.echo = 0.1; s.save(for: "a", d)
+        XCTAssertTrue(EnhancerSettings.hasOwn("a", d))
+        XCTAssertEqual(EnhancerSettings.saved(for: "a", d).noise, 0.8)
+        XCTAssertEqual(EnhancerSettings.saved(for: "a", d).echo, 0.1)
+        XCTAssertTrue(EnhancerSettings.saved(for: "a", d).on)                      // the switch is one for all cameras
+        XCTAssertEqual(EnhancerSettings.saved(for: "b", d).noise, 0.3)             // another camera is untouched
+        XCTAssertEqual(EnhancerSettings.saved(for: nil, d).noise, 0.3)
+        s.saveAsUsual(d)
+        XCTAssertEqual(EnhancerSettings.saved(for: "b", d).noise, 0.8)
+        EnhancerSettings.forget("a", d)
+        XCTAssertFalse(EnhancerSettings.hasOwn("a", d))
+        d.set(0.2, forKey: EnhancerSettings.keys.noise)
+        XCTAssertEqual(EnhancerSettings.saved(for: "a", d).noise, 0.2)
+    }
+
     func testSavedSettings() {
         let d = UserDefaults(suiteName: "enhancer-test-\(UUID().uuidString)")!
         XCTAssertEqual(EnhancerSettings.saved(d), EnhancerSettings())

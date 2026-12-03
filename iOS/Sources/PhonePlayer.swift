@@ -38,6 +38,8 @@ final class LivePlayer: ObservableObject {
     var drawn: Int { lock.lock(); defer { lock.unlock() }; return drawnCount }
 
     private let sound = SoundPlayer()
+    /// The camera whose own sound-enhancer amounts apply to what this player plays.
+    var enhanceFor: String? { get { sound.camera } set { sound.camera = newValue } }
     private var audioFormat: AudioFormat?
     private let q = DispatchQueue(label: "player", qos: .userInteractive)
     private var client: RTSPClient?
