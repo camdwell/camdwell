@@ -79,7 +79,7 @@ account (`camdwell`), keeps its files in `/var/lib/camdwell`, and starts at boot
 
 To record to another disk, mount it, then allow the service to write there:
 
-    sudo systemctl edit camdwell      # add:  [Service]  ReadWritePaths=/mnt/your-disk
+    sudo systemctl edit camdwell      # add:  [Service]  ReadWritePaths=-/mnt/your-disk
 
 and choose the folder under Settings in the web page.
 
