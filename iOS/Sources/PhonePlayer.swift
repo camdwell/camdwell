@@ -108,6 +108,8 @@ final class LivePlayer: ObservableObject {
             // a direct camera that has already refused this very login is not asked again by another tile
             if url.scheme == "rtsp", LivePlayer.refused(LivePlayer.key(url, creds)) {
                 self.refusedLogin = true
+                self.gen += 1                                   // whatever this player was showing is let go
+                self.client?.stop(); self.client = nil; self.server?.stop(); self.server = nil; self.demo?.stop(); self.demo = nil
                 self.say("The camera refused its login. The password may have been changed.", live: false, halted: true)
                 return
             }
@@ -161,7 +163,12 @@ final class LivePlayer: ObservableObject {
     /// A picture that is still arriving is left alone (the app was only covered for a moment), and so is a refused login.
     func wake() {
         q.async {
-            guard self.url != nil, !self.refusedLogin, CACurrentMediaTime() - self.lastPicture > 3 else { return }
+            guard let u = self.url, CACurrentMediaTime() - self.lastPicture > 3 else { return }
+            // a refusal stands until the login is seen to work elsewhere (Try Again in the large view, a changed login)
+            if self.refusedLogin {
+                guard u.scheme == "rtsp", !LivePlayer.refused(LivePlayer.key(u, self.creds)) else { return }
+                self.refusedLogin = false
+            }
             self.failures = 0; self.connect()
         }
     }
@@ -251,7 +258,10 @@ final class LivePlayer: ObservableObject {
             r.enqueue(sb)
             self.keep(nals, key, fmt)
             self.lock.lock(); self.drawnCount += 1; let first = self.drawnCount == 1; self.lock.unlock()
-            if first { self.failures = 0; self.say("Live", live: true) }
+            if first {
+                self.failures = 0; self.say("Live", live: true)
+                if let u = self.url { LivePlayer.setRefused(LivePlayer.key(u, self.creds), false) }     // this login works
+            }
         }
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }
@@ -329,7 +339,10 @@ final class LivePlayer: ObservableObject {
             if refused { self.refusedLogin = true; if let u = self.url { LivePlayer.setRefused(LivePlayer.key(u, self.creds), true) }; return }
             self.failures += 1
             // recorded footage that has run out is not asked for again and again
-            if url.path.hasPrefix("/play/"), self.drawn > 0 { DispatchQueue.main.async { self.ended = true }; return }
+            if url.path.hasPrefix("/play/"), self.drawn > 0 {
+                self.server = nil                               // so that the same moment can be asked for again
+                DispatchQueue.main.async { self.ended = true }; return
+            }
             let wait = min(3.0 * Double(self.failures), 30)
             self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
         }
