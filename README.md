@@ -22,6 +22,9 @@ Expect rough edges and please report what does not work.
 - **Live wall.** Every camera on one screen, straight from the camera with no re-encoding.
 - **Recording and look-back.** Records what the camera sends, keeps the number of days you choose, and never
   fills the disk to the last byte. A timeline lets you go back to any moment.
+- **Full-quality recording (Linux server).** Optionally keeps the camera's best picture, with its sound, as
+  ordinary video files in a folder you choose, which can be a network share. Off until you choose a folder.
+  See [Full-quality recording](#full-quality-recording-linux-server).
 - **Walls.** Put cameras on named walls (Home, Shop, Yard…) and switch between them. A camera can be marked
   view-only (a tick box in the web page; in the Mac app it is set in `cameras.json` for now): it is connected only
   while you look at it and is not recorded, which suits cameras that a recorder already keeps.
@@ -34,9 +37,13 @@ Expect rough edges and please report what does not work.
 - **Look back through a recorder (Mac and iPhone apps, early).** A camera that names its Hikvision or Uniview
   recorder can play that recorder's footage from a time you pick. Partly set up by hand for now; see the release notes.
 - **Pan, tilt and zoom** for cameras that support it, with their saved positions.
-- **Sound** from cameras that send it (G.711 and AAC), live and in the recording.
+- **Sound** from cameras that send it (G.711 and AAC), live and in the recording. In the Mac and iPhone apps,
+  live sound that falls behind the picture is let go to catch up, so what you hear stays close to what you see.
 - **Movement marked for you.** Each camera is checked about once a second; the moments something moved show on
   the timeline and in an Events list with a picture, so you do not have to search the recording.
+- **Rules and detections from outside (Linux server).** Another program that spots people, vehicles or animals can
+  mark them on a camera's timeline, with a picture, and Camdwell can tell another address about each one. The
+  pictures are kept in a library of their own. See [Rules and snapshots](#rules-and-snapshots-linux-server).
 - **People and animals recognised** (optional). The Mac app uses macOS's own recognition for people, cats and
   dogs. The Linux server can ask an object-detection service you run yourself (any that answers the DeepStack
   request, such as CodeProject.AI Server, on a machine with a graphics card if you want speed).
@@ -75,6 +82,37 @@ To record to another disk, mount it, then allow the service to write there:
     sudo systemctl edit camdwell      # add:  [Service]  ReadWritePaths=/mnt/your-disk
 
 and choose the folder under Settings in the web page.
+
+### Full-quality recording (Linux server)
+
+The recording described above keeps the smaller stream that the wall shows. Full-quality recording keeps each
+chosen camera's best stream instead, with its sound, as ordinary MP4 files that any video player opens. It is
+off until you choose a folder, and it costs a second connection to each camera you choose.
+
+To switch it on: connect the disk or share, open Settings in the web page, find Full-quality recording, type the
+folder's full path (for example `/mnt/recordings`), choose Use this folder, then tick the cameras to keep. A
+new folder must exist and the service must be allowed to write in it; the page tells you how if it is not.
+
+**Looking back.** The timeline shows a thin band where full-quality footage exists, and it reaches back that far
+even when the smaller recording is off. Footage from the smaller recording plays when it has the moment.
+Full-quality footage plays when the smaller recording does not hold the moment, or when you ask for it.
+
+**Saving a clip.** When you are looking back, choose a camera and a length, then Save clip. You get one MP4
+file with the pictures and the camera's sound exactly as recorded. A clip can be up to an hour long through the
+web address; the button offers 1, 5 and 15 minutes, and is hidden on narrow screens.
+
+The settings, limits, web addresses and known limits are in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
+
+### Rules and snapshots (Linux server)
+
+A rule says: when this address is called, mark this camera with this label (person, vehicle, cat, dog…). Add rules
+under Settings, Detections from outside. Each rule has its own secret address to give to the program that does the
+spotting. A rule can keep a picture, can follow a weekly schedule, and can tell another address (Home Assistant, n8n)
+each time it fires.
+
+The pictures that rules make are copied into a snapshot library, kept for 30 days and up to 2 GB unless you
+change that under Settings, Snapshots. The newest are shown there; Show more lists older ones. Details are in
+[RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
 
 ### Proxmox
 
