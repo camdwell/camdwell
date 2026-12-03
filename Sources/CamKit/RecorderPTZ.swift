@@ -15,13 +15,13 @@ public final class RecorderPTZ {
     }
 
     /// One request to the recorder, answering its login challenge. Status 0 = no answer.
-    func call(_ method: String, _ path: String, _ body: String = "") -> (status: Int, xml: String) {
+    func call(_ method: String, _ path: String, _ body: String = "", timeout: Double = 4) -> (status: Int, xml: String) {
         lock.lock(); defer { lock.unlock() }
         for attempt in 0..<2 {
             var head = "\(method) \(path) HTTP/1.1\r\nHost: \(ipString(ip)):\(port)\r\nConnection: close\r\n"
             if !body.isEmpty { head += "Content-Type: application/xml\r\nContent-Length: \(body.utf8.count)\r\n" }
             if auth != nil { head += "Authorization: " + auth!.header(method: method, uri: path, creds) + "\r\n" }
-            let raw = exchange(ip, port, [Data((head + "\r\n" + body).utf8)], timeout: 4, whole: true).first ?? Data()
+            let raw = exchange(ip, port, [Data((head + "\r\n" + body).utf8)], timeout: timeout, whole: true).first ?? Data()
             let text = String(decoding: raw, as: UTF8.self)
             guard text.hasPrefix("HTTP/") else { return (0, "") }
             let status = Int(text.split(separator: " ").dropFirst().first ?? "") ?? 0
@@ -45,17 +45,42 @@ public final class RecorderPTZ {
     }
 
     /// Starts the camera moving and keeps it moving until `stop`. Each value is a speed from -1 to 1.
+    /// A recorder answers most commands in a fifth of a second but now and then takes several seconds or says nothing.
+    /// A camera left turning is worse than one that started late, so a move that nobody ends is ended here.
     @discardableResult public func move(pan: Double, tilt: Double, zoom: Double) -> Bool {
-        call("PUT", base + "/continuous", RecorderPTZ.moveBody(pan: pan, tilt: tilt, zoom: zoom)).status == 200
+        let mine = bump()
+        let body = RecorderPTZ.moveBody(pan: pan, tilt: tilt, zoom: zoom)
+        var ok = call("PUT", base + "/continuous", body, timeout: 2.5).status == 200
+        // not taken, and still wanted (nothing newer has been asked): once more
+        if !ok, current() == mine { ok = call("PUT", base + "/continuous", body).status == 200 }
+        DispatchQueue.global().asyncAfter(deadline: .now() + RecorderPTZ.longestMove) { [weak self] in
+            guard let self, self.current() == mine else { return }
+            self.stop()
+        }
+        return ok
     }
 
-    @discardableResult public func stop() -> Bool { move(pan: 0, tilt: 0, zoom: 0) }
+    /// Stops the camera. A stop that the recorder did not take is sent again: it must not be lost.
+    @discardableResult public func stop() -> Bool {
+        _ = bump()
+        for attempt in 0..<4 {
+            if call("PUT", base + "/continuous", RecorderPTZ.moveBody(pan: 0, tilt: 0, zoom: 0), timeout: attempt == 0 ? 2.5 : 4).status == 200 { return true }
+        }
+        return false
+    }
+
+    static let longestMove = 20.0
+    private var turn = 0
+    private let turnLock = NSLock()
+    private func bump() -> Int { turnLock.lock(); defer { turnLock.unlock() }; turn += 1; return turn }
+    private func current() -> Int { turnLock.lock(); defer { turnLock.unlock() }; return turn }
 
     /// The views saved for this channel.
     public func presets() -> [OnvifClient.Preset] { RecorderPTZ.presets(in: call("GET", base + "/presets").xml) }
 
     @discardableResult public func goto(preset: String) -> Bool {
         guard let n = Int(preset), n > 0 else { return false }
+        _ = bump()
         return call("PUT", base + "/presets/\(n)/goto").status == 200
     }
 
