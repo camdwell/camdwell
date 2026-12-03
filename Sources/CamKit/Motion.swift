@@ -240,6 +240,30 @@ public final class EventLog {
         dirty = true
     }
 
+    /// Saves what one source knows about an event without losing what another has added meanwhile: the later end,
+    /// the larger peak, every label (the surer of two), and a picture once there is one. Movement and detections from
+    /// outside can both be working on the same event, each with its own copy; this is the one place they meet.
+    public func merge(_ e: CamEvent) {
+        lock.lock(); defer { lock.unlock() }
+        guard let i = events.lastIndex(where: { $0.id == e.id }) else { events.append(e); dirty = true; return }
+        var m = events[i]
+        m.start = min(m.start, e.start); m.end = max(m.end, e.end); m.peak = max(m.peak, e.peak)
+        for (k, v) in e.labels { m.labels[k] = max(m.labels[k] ?? 0, v) }
+        m.hasPicture = m.hasPicture || e.hasPicture
+        events[i] = m
+        dirty = true
+    }
+
+    /// Changes one event in place, all at once. nil when there is no such event (any more).
+    @discardableResult
+    public func update(_ id: String, _ change: (inout CamEvent) -> Void) -> CamEvent? {
+        lock.lock(); defer { lock.unlock() }
+        guard let i = events.lastIndex(where: { $0.id == id }) else { return nil }
+        change(&events[i])
+        dirty = true
+        return events[i]
+    }
+
     public func picture(_ id: String, _ jpeg: Data) -> Bool {
         (try? jpeg.write(to: pictureURL(id), options: .atomic)) != nil
     }

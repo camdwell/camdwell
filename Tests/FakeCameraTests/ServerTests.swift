@@ -110,10 +110,10 @@ struct ServerTests {
         let first = s.get("/api/state")
         #expect(first.json["needsSetup"] as? Bool == true)
         #expect(first.head.contains("X-Content-Type-Options: nosniff") && first.head.contains("X-Frame-Options: DENY"))
-        for path in ["/api/recording", "/api/full", "/api/footage", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/export/x.mp4?from=1&to=2", "/event/x.jpg", "/api/ptz?id=x"] {
+        for path in ["/api/recording", "/api/full", "/api/footage", "/api/hooks", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/export/x.mp4?from=1&to=2", "/event/x.jpg", "/api/ptz?id=x", "/api/snapshots", "/snapshot/x.jpg"] {
             #expect(s.get(path).status == 401, "\(path) answered without a password")
         }
-        for path in ["/api/remove", "/api/recording", "/api/full", "/api/recording/delete", "/api/add-address", "/api/password", "/api/import-list", "/api/scan"] {
+        for path in ["/api/remove", "/api/recording", "/api/full", "/api/hooks", "/api/recording/delete", "/api/add-address", "/api/password", "/api/import-list", "/api/scan", "/api/snapshots"] {
             #expect(s.post(path, ["id": "x"]).status == 401, "\(path) answered without a password")
         }
         #expect(s.post("/api/setup", ["password": "short"]).status == 400)
@@ -333,5 +333,199 @@ struct ServerTests {
         let stopped = total()
         usleep(2_500_000)
         #expect(total() == stopped)
+    }
+    @Test("detections from outside: the tracker's request makes an event with a picture, and tells another address", .timeLimit(.minutes(3)))
+    func detectionsFromOutside() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let cam = FakeCamera(genericProfile(codec: .h264, audio: .none))
+        defer { cam.stop() }
+        // an address that is told about each firing
+        let told = Box()
+        let listener = try #require(FakeListener { c in
+            guard let m = c.readMessage(timeout: 5) else { return }
+            told.add(String(decoding: m.body, as: UTF8.self))
+            c.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        })
+        defer { listener.stop() }
+        #expect(s.post("/api/setup", ["password": "test-" + randomToken(8)]).status == 200)
+        let c = cam.creds()
+        #expect(s.post("/api/add-address", ["url": cam.url("main"), "user": c.user, "password": c.password, "name": "Fake"]).status == 200)
+        var id = ""
+        #expect(s.wait(30, "/api/state") { st in
+            guard let one = (st["cameras"] as? [[String: Any]])?.first else { return false }
+            id = one["id"] as? String ?? ""
+            return one["live"] as? Bool == true
+        }, "the camera never came live")
+        usleep(1_500_000)                                                    // a complete picture has arrived
+
+        // rules are checked before they are kept
+        #expect(s.post("/api/hooks", ["add": ["camera": "nobody", "label": "person"]]).status == 400)
+        #expect(s.post("/api/hooks", ["add": ["camera": id, "label": "<script>"]]).status == 400)
+        #expect(s.post("/api/hooks", ["add": ["camera": id, "label": "person", "webhook": "ftp://x"]]).status == 400)
+        #expect(s.post("/api/hooks", ["add": ["camera": id, "label": "person", "webhook": "http://127.0.0.1:\(s.port)/webapi/SurveillanceStation/Webhook/Incoming/v1?token=x"]]).status == 400)
+        let made = s.post("/api/hooks", ["add": ["camera": id, "label": "Person", "webhook": "http://127.0.0.1:\(listener.port)/hook"]])
+        #expect(made.status == 200, "\(String(decoding: made.body, as: UTF8.self))")
+        let rule = try #require((made.json["rules"] as? [[String: Any]])?.first)
+        let token = try #require(rule["token"] as? String)
+        #expect(token.count == 32 && rule["label"] as? String == "person" && rule["name"] as? String == "Fake person")
+        let path = made.json["path"] as? String ?? ""
+        #expect(path == "/webapi/SurveillanceStation/Webhook/Incoming/v1")
+
+        // the tracker's side: no session, the token is the key, and the answer is Surveillance Station's
+        let mine = s.cookie
+        s.cookie = ""
+        #expect(s.get(path + "?token=" + String(repeating: "0", count: 32)).json["success"] as? Bool == false)
+        #expect(s.get(path).json["success"] as? Bool == false)
+        let hit = s.get(path + "?token=" + token)
+        #expect(hit.status == 200 && hit.json["success"] as? Bool == true)
+        #expect(s.get("/api/hooks").status == 401)                            // the rules themselves still need signing in
+        s.cookie = mine
+
+        // it became an event with the label, and a picture of the moment
+        var event: [String: Any] = [:]
+        #expect(s.wait(20, "/api/events") { j in
+            guard let e = (j["events"] as? [[String: Any]])?.first(where: { ($0["labels"] as? [String: Any])?["person"] != nil }) else { return false }
+            event = e
+            return e["picture"] as? Bool == true || MP4WriterTests.ffprobe == nil
+        }, "no event with a picture")
+        if MP4WriterTests.ffprobe != nil, let eid = event["id"] as? String {
+            let jpg = s.get("/event/\(eid).jpg")
+            #expect(jpg.status == 200 && jpg.body.prefix(2) == Data([0xff, 0xd8]))
+        }
+        // and the other address was told
+        #expect(told.wait(10) { $0.contains { $0.contains("\"label\":\"person\"") && $0.contains("\"camera\":\"Fake\"") } }, "the webhook was not called: \(told.all)")
+
+        // a second firing within the cooldown joins the same event; so does a flood of them, answered at once
+        s.cookie = ""
+        #expect(s.get(path + "?token=" + token).json["success"] as? Bool == true)
+        let began = Date()
+        for _ in 0..<60 { #expect(s.get(path + "?token=" + token).json["success"] as? Bool == true) }
+        #expect(Date().timeIntervalSince(began) < 15)
+        s.cookie = mine
+        usleep(500_000)
+        let people = (s.get("/api/events").json["events"] as? [[String: Any]] ?? []).filter { ($0["labels"] as? [String: Any])?["person"] != nil }
+        #expect(people.count == 1)
+        #expect((s.get("/api/hooks").json["history"] as? [[String: Any]])?.first?["what"] as? String == "joined")
+
+        // outside its schedule it does nothing, and says so
+        let rid = rule["id"] as? String ?? ""
+        #expect(s.post("/api/hooks", ["update": ["id": rid, "schedule": String(repeating: "0", count: 336), "cooldown": 0.0]]).status == 200)
+        s.cookie = ""
+        _ = s.get(path + "?token=" + token)
+        s.cookie = mine
+        usleep(500_000)
+        #expect((s.get("/api/hooks").json["history"] as? [[String: Any]])?.first?["what"] as? String == "outside its schedule")
+
+        // a new token: the old one stops working at once
+        #expect(s.post("/api/hooks", ["newToken": rid]).status == 200)
+        s.cookie = ""
+        #expect(s.get(path + "?token=" + token).json["success"] as? Bool == false)
+        s.cookie = mine
+        #expect(s.post("/api/hooks", ["delete": rid]).status == 200)
+        #expect((s.get("/api/hooks").json["rules"] as? [[String: Any]])?.isEmpty == true)
+    }
+
+    @Test("the snapshot library: a detection's picture is kept, listed and served to the signed in only", .timeLimit(.minutes(2)))
+    func snapshotLibrary() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let cam = FakeCamera(genericProfile(codec: .h264, audio: .none))
+        defer { cam.stop() }
+        #expect(s.post("/api/setup", ["password": "test-" + randomToken(8)]).status == 200)
+        let c = cam.creds()
+        #expect(s.post("/api/add-address", ["url": cam.url("main"), "user": c.user, "password": c.password, "name": "Fake"]).status == 200)
+        var id = ""
+        #expect(s.wait(30, "/api/state") { st in
+            guard let one = (st["cameras"] as? [[String: Any]])?.first else { return false }
+            id = one["id"] as? String ?? ""
+            return one["live"] as? Bool == true
+        }, "the camera never came live")
+        usleep(1_500_000)                                                    // a complete picture has arrived
+
+        // an empty library, with its standard limits, and the server's time zone named beside the rules
+        func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+        let empty = s.get("/api/snapshots")
+        #expect(empty.status == 200 && num(empty.json["count"]) == 0 && num(empty.json["days"]) == 30 && num(empty.json["gb"]) == 2)
+        #expect((s.get("/api/hooks").json["zone"] as? String ?? "").isEmpty == false)
+
+        let made = s.post("/api/hooks", ["add": ["camera": id, "label": "person"]])
+        let token = try #require(((made.json["rules"] as? [[String: Any]])?.first)?["token"] as? String)
+        let mine = s.cookie
+        s.cookie = ""
+        #expect(s.get("/webapi/SurveillanceStation/Webhook/Incoming/v1?token=" + token).json["success"] as? Bool == true)
+        s.cookie = mine
+
+        // the picture the rule made is in the library, under its camera, label and event
+        var item: [String: Any] = [:]
+        if MP4WriterTests.ffprobe != nil {
+            #expect(s.wait(20, "/api/snapshots") { j in
+                guard let first = (j["snapshots"] as? [[String: Any]])?.first else { return false }
+                item = first
+                return true
+            }, "no picture in the library")
+            let sid = item["id"] as? String ?? ""
+            #expect(item["camera"] as? String == id && item["label"] as? String == "person" && (num(item["bytes"]) ?? 0) > 100)
+            let event = (s.get("/api/events").json["events"] as? [[String: Any]])?.first?["id"] as? String
+            #expect(item["event"] as? String == event && sid.hasSuffix("-person-" + (event ?? "")))
+            let listed = s.get("/api/snapshots?camera=\(id)&limit=1")
+            #expect(num(listed.json["count"]) == 1 && (num(listed.json["usedBytes"]) ?? 0) > 100)
+            #expect((s.get("/api/snapshots?camera=nobody").json["snapshots"] as? [Any])?.isEmpty == true)
+            #expect((s.get("/api/snapshots?to=1000").json["snapshots"] as? [Any])?.isEmpty == true)
+            let jpg = s.get("/snapshot/\(sid).jpg")
+            #expect(jpg.status == 200 && jpg.body.prefix(2) == Data([0xff, 0xd8]))
+            #expect(jpg.head.contains("Content-Type: image/jpeg") && jpg.head.contains("Cache-Control: private, max-age=86400") && !jpg.head.contains("no-store"))
+            // and it is a file of the library's, where the library says
+            let day = String(sid.prefix(8))
+            let dayDir = "\(day.prefix(4))-\(day.dropFirst(4).prefix(2))-\(day.suffix(2))"
+            #expect(FileManager.default.fileExists(atPath: s.data.appendingPathComponent("snapshots/\(id)/\(dayDir)/\(sid).jpg").path))
+
+            // not signed in: neither the list nor the picture
+            s.cookie = ""
+            #expect(s.get("/api/snapshots").status == 401)
+            #expect(s.get("/snapshot/\(sid).jpg").status == 401)
+            #expect(s.post("/api/snapshots", ["days": 1]).status == 401)
+            s.cookie = mine
+
+            // nothing but a name of the library's own is looked up
+            for path in ["/snapshot/../\(sid).jpg", "/snapshot/..%2F..%2Fsettings.json.jpg", "/snapshot/%2e%2e%2f\(sid).jpg", "/snapshot/\(sid.uppercased()).jpg",
+                         "/snapshot/\(id)/\(dayDir)/\(sid).jpg", "/snapshot/\(id)%2F\(dayDir)%2F\(sid).jpg", "/snapshot/\(sid).jpg.jpg", "/snapshot/x\(sid).jpg",
+                         "/snapshot/\(sid.dropLast()).jpg", "/snapshot/.jpg"] {
+                #expect(s.get(path).status == 404, "\(path) was not refused")
+            }
+        }
+        #expect(s.get("/snapshot/../settings.json.jpg").status == 404)
+        #expect(s.get("/snapshot/..%2F..%2Fsettings.jpg").status == 404)
+        #expect(s.get("/snapshot/20261201T171000Z-person-0123456789abcdef.jpg").status == 404)
+
+        // retention is checked before it is kept
+        for bad: [String: Any] in [[:], ["days": 0], ["days": 366], ["days": "30"], ["gb": 0.05], ["gb": 1001], ["gb": NSNull()], ["days": 7, "gb": -1]] {
+            let a = s.post("/api/snapshots", bad)
+            #expect(a.status == 400 && !(a.json["error"] as? String ?? "").isEmpty, "\(bad) was taken")
+        }
+        let still = s.get("/api/snapshots").json
+        #expect(num(still["days"]) == 30 && num(still["gb"]) == 2)
+        let set = s.post("/api/snapshots", ["days": 7, "gb": 0.5])
+        #expect(set.status == 200 && num(set.json["days"]) == 7 && num(set.json["gb"]) == 0.5)
+        #expect(num(s.post("/api/snapshots", ["gb": 100]).json["days"]) == 7)
+        // kept across a restart, like every other setting
+        s.kill()
+        s.start()
+        let after = s.get("/api/snapshots").json
+        #expect(num(after["days"]) == 7 && num(after["gb"]) == 100)
+        // what is in the library is found again by the first sweep, which runs as the server starts
+        if MP4WriterTests.ffprobe != nil { #expect(s.wait(10, "/api/snapshots") { num($0["count"]) == 1 }, "the library was not found again after a restart") }
+    }
+
+    /// Lines of text gathered from another thread.
+    final class Box: @unchecked Sendable {
+        private let l = NSLock(); private var items = [String]()
+        func add(_ s: String) { l.lock(); items.append(s); l.unlock() }
+        var all: [String] { l.lock(); defer { l.unlock() }; return items }
+        func wait(_ seconds: Double, _ ok: ([String]) -> Bool) -> Bool {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end { if ok(all) { return true }; usleep(100_000) }
+            return false
+        }
     }
 }

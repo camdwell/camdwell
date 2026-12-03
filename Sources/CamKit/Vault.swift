@@ -233,7 +233,11 @@ public final class Vault {
     /// When a file name says its video starts; nil for a name that is not one of ours.
     static func start(ofFileNamed n: String) -> Double? {
         guard n.hasSuffix("Z.mp4"), n.count >= 21 else { return nil }
-        let stamp = n.dropLast(4).suffix(16)                               // 20261201T171105Z
+        return moment(ofStamp: n.dropLast(4).suffix(16))                 // 20261201T171105Z
+    }
+
+    /// The moment a stamp such as 20261201T171105Z names (UTC); nil for anything that is not one.
+    static func moment(ofStamp stamp: Substring) -> Double? {
         let c = Array(stamp.utf8)
         guard c.count == 16, c[8] == UInt8(ascii: "T") else { return nil }
         func num(_ a: Int, _ b: Int) -> Int? { Int(String(decoding: c[a..<b], as: UTF8.self)) }

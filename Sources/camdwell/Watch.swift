@@ -15,6 +15,27 @@ enum FFmpeg {
     /// Where FFmpeg is, if it is installed.
     static let path: String? = ["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg", "/snap/bin/ffmpeg"].first { FileManager.default.isExecutableFile(atPath: $0) }
 
+    /// Turns one complete picture as a camera sent it (H.264 or H.265) into a JPEG of the same size.
+    static func jpeg(codec: RTSPClient.Codec, sets: [Data], nals: [Data]) -> Data? {
+        guard let path else { return nil }
+        var d = Data()
+        let sc = Data([0, 0, 0, 1])
+        for s in sets { d.append(sc); d.append(s) }
+        for n in nals { d.append(sc); d.append(n) }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = ["-loglevel", "error", "-f", codec == .h265 ? "hevc" : "h264", "-i", "pipe:0", "-frames:v", "1", "-q:v", "3", "-f", "mjpeg", "pipe:1"]
+        let i = Pipe(), o = Pipe()
+        p.standardInput = i; p.standardOutput = o; p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        DispatchQueue.global(qos: .utility).async { try? i.fileHandleForWriting.write(contentsOf: d); try? i.fileHandleForWriting.close() }
+        // a decoder that sticks is stopped, so that whoever waits for the picture is not kept for ever
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 15) { if p.isRunning { p.terminate() } }
+        let out = o.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return out.count > 100 && out.prefix(2) == Data([0xff, 0xd8]) ? out : nil
+    }
+
     /// Turns one raw picture (red, green, blue bytes) into a JPEG.
     static func jpeg(rgb: Data, width: Int, height: Int) -> Data? {
         guard let path else { return nil }
@@ -26,6 +47,8 @@ enum FFmpeg {
         guard (try? p.run()) != nil else { return nil }
         // write on another thread: a full pipe would otherwise stall both sides
         DispatchQueue.global(qos: .utility).async { try? i.fileHandleForWriting.write(contentsOf: rgb); try? i.fileHandleForWriting.close() }
+        // a decoder that sticks is stopped, so that whoever waits for the picture is not kept for ever
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 15) { if p.isRunning { p.terminate() } }
         let out = o.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return out.count > 100 ? out : nil
@@ -182,14 +205,7 @@ final class Watcher {
     }
 
     /// Saves an event without losing what has been learned about it meanwhile (its picture, what was recognised).
-    private func keep(_ e: CamEvent) {
-        var e = e
-        if let old = events.list(from: e.start - 1, to: e.end + 1, camera: camera).last(where: { $0.id == e.id }) {
-            e.hasPicture = e.hasPicture || old.hasPicture
-            for (k, v) in old.labels { e.labels[k] = max(e.labels[k] ?? 0, v) }
-        }
-        events.put(e)
-    }
+    private func keep(_ e: CamEvent) { events.merge(e) }
 
     private func recognise(_ id: String, _ jpeg: Data, _ s: DetectionSettings) {
         guard !s.detector.isEmpty, !detecting else { return }
@@ -202,9 +218,8 @@ final class Watcher {
                 case .failed(let why): problem = why
                 case .ok(let found):
                     problem = ""
-                    guard !found.isEmpty, var e = events.list(from: 0, to: .greatestFiniteMagnitude, camera: camera).last(where: { $0.id == id }) else { return }
-                    for f in found { e.labels[f.label] = max(e.labels[f.label] ?? 0, f.confidence) }
-                    events.put(e)
+                    guard !found.isEmpty else { return }
+                    events.update(id) { e in for f in found { e.labels[f.label] = max(e.labels[f.label] ?? 0, f.confidence) } }
                 }
             }
         }
