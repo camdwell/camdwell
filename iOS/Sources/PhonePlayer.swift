@@ -263,8 +263,11 @@ final class LivePlayer: ObservableObject {
             }
             if self.waitKey { if !key { return }; self.waitKey = false }
             // shown at the camera's own pace, a moment behind, so frames that arrive in clumps do not freeze and rush
-            let due = self.pacer.due(ts: ts, now: CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())))
-            guard let sb = LivePlayer.sample(nals, key: key, fmt, at: CMTime(seconds: due, preferredTimescale: 90000)) else { return }
+            let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+            let due = self.pacer.due(ts: ts, now: now)
+            // a frame that is already due is shown the moment it is decoded: given a time that has passed by then,
+            // the layer would throw it away as late, and a run of those is a picture that moves in steps
+            guard let sb = LivePlayer.sample(nals, key: key, fmt, at: due - now > 0.012 ? CMTime(seconds: due, preferredTimescale: 90000) : nil) else { return }
             let r = self.layer.sampleBufferRenderer
             if r.status == .failed { r.flush(); self.waitKey = true; self.pacer.reset(); return }
             r.enqueue(sb)
