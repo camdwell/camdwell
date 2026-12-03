@@ -49,6 +49,10 @@ Expect rough edges and please report what does not work.
 - **Pan, tilt and zoom** for cameras that support it, with their saved positions.
 - **Sound** from cameras that send it (G.711 and AAC), live and in the recording. In the Mac and iPhone apps,
   live sound that falls behind the picture is let go to catch up, so what you hear stays close to what you see.
+- **A sound enhancer** in the Mac and iPhone apps, for camera microphones that are small and far from whoever is
+  speaking. Five amounts, adjusted by ear while the camera plays: noise reduction, room echo, voice clarity,
+  loudness and rumble cut. It works on live and recorded sound, and nothing leaves your device.
+  [Hear it](https://camdwell.com/enhancer-demo.mp4): a test voice in a simulated noisy room, before and after.
 - **Movement marked for you.** Each camera is checked about once a second; the moments something moved show on
   the timeline and in an Events list with a picture, so you do not have to search the recording.
 - **Rules and detections from outside (Linux server).** Another program that spots people, vehicles or animals can
@@ -150,7 +154,7 @@ the code:
 
 <a href="https://testflight.apple.com/join/R3EPhBHa"><img src="docs/testflight-qr.png" width="160" alt="QR code for the Camdwell TestFlight beta"></a>
 
-It needs iOS or iPadOS 17 or later. The app finds cameras and signs in, shows walls and a large view with sound, pinch
+It needs iOS or iPadOS 17 or later. The app finds cameras and signs in, shows walls and a large view with sound and a sound enhancer, pinch
 zoom, a sideways swipe to the next camera, a choice of HD or SD with the data rate shown, turn and zoom and recorder
 look-back, and can bring in the camera list from the Mac app (File > Export Camera
 List). It is free for up to four cameras; Camdwell Plus is a single purchase that shows as many as you have. It does

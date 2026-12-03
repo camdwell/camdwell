@@ -12,6 +12,7 @@ released.
   a picture.
 - A snapshot library keeps those pictures for as long as you choose.
 - Mac and iPhone apps: live sound stays close behind the picture.
+- Mac and iPhone apps: a sound enhancer for poor camera microphones, and steadier live video on slow links.
 
 The detail is in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
 
@@ -77,6 +78,17 @@ The detail is in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
 
 ### Mac and iPhone apps
 
+- **Sound enhancer.** Camera microphones are small, far from whoever is speaking, and they hiss. With a camera open
+  large and its sound on, Enhance (Mac: the Enhance button, or E, with the sliders button beside it; iPhone and
+  iPad: the waveform button beside the speaker) cleans the sound up. Five amounts are adjusted by ear while the
+  camera plays: Noise Reduction (hiss, hum, fans), Room Echo (the ring of the room that makes a voice hollow),
+  Voice Clarity, Loudness (quiet sound up, loud sound held back) and Rumble Cut. One setting serves every camera on
+  that device. It works on live and recorded sound and on videos saved on the iPhone, adds about a thirtieth of a
+  second of delay, and is done on your device. It starts switched off. Too much Noise Reduction muffles voices and
+  chops the background: start low. The web page plays sound as the camera sent it.
+- **Steadier live video.** A live picture that arrives in bursts, as it does over a slow or busy link, is now shown
+  at an even pace a fraction of a second behind, instead of stuttering. The wait grows only as far as the link
+  needs and eases back when the link is steady.
 - Live sound that has fallen behind the picture is let go to catch up, so what you hear stays close to what you
   see. Recorded footage is not affected. This comes with the next Mac and iPhone app builds, not the server.
 - iPhone and iPad: with the picture zoomed in, the buttons above and below it now take their taps (the Back

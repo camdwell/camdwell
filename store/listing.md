@@ -19,6 +19,7 @@ FIND AND WATCH
 • Works with cameras and recorders that speak the common standards (RTSP and ONVIF), including Hikvision, Uniview, Dahua, Reolink, Tapo, Aqara and many more
 • Every camera live on one wall; choose how many sit side by side
 • Tap a camera to see it large, in full quality, with sound
+• Sound enhancer for poor camera microphones: less noise and room echo, clearer voices, adjusted by ear as you listen
 • Swipe sideways to the next camera on the wall
 • Choose HD or SD for the camera on screen, and see the picture size and data rate as it plays
 • Pinch to zoom and drag to look around; turn the phone for a full-screen picture
@@ -92,4 +93,5 @@ The Local Network permission is used to find cameras on the user's network. The 
 Add your own cameras (Find Cameras), or try the demonstration cameras. Please tell us the make and model of any camera that is not found, refuses its login, or shows no picture.
 
 ## Screenshots and preview videos
-In `store/screenshots/` and `store/previews/`: taken from the Simulator on a wall of twelve shop cameras (no cash office, server room or office cameras). Apple asks for iPhone 6.3" screenshots (1206×2622; the 6.9" Simulator pictures are resized to that) and iPad 13" (2064×2752). Previews are 886×1920 (iPhone) and 1200×1600 (iPad), about 24 seconds: live wall, large view with turn and zoom, look-back.
+In `store/screenshots/` and `store/previews/`: taken from the Simulator on a wall of twelve shop cameras (no cash office, server room or office cameras). Apple asks for iPhone 6.3" screenshots (1206×2622; the 6.9" Simulator pictures are resized to that) and iPad 13" (2064×2752). Previews are 886×1920 (iPhone) and 1200×1600 (iPad), about 24 seconds: live wall, large view with turn and zoom, look-back. `iphone-6-enhancer.jpg` and `ipad-6-enhancer.jpg`
+show the sound enhancer's panel.

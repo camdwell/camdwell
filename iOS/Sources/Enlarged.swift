@@ -208,6 +208,7 @@ struct EnlargedScreen: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: DevTest.stepNote)) { n in if let by = n.object as? Int { step(by) } }
         .onAppear { DevTest.say("enlarged opened \(cam.name) full=\(full)") }
+        .onAppear { if DevTest.args.contains("--dev-enhance") { sound = true; enhanceOn = true; DispatchQueue.main.asyncAfter(deadline: .now() + 8) { enhancing = true } } }
         .onAppear { if DevTest.args.contains("--dev-full") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { full = true } } }
         #endif
     }
