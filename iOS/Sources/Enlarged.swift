@@ -159,6 +159,8 @@ struct EnlargedScreen: View {
             if v > 0 { lookWhen = Date().addingTimeInterval(-v); playRecorded() } else if v == 0 { playLive() } else { skip(v + 100_000) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 13) { DevTest.say("enlarged \(cam.name) recorded=\(recorded) live=\(player.live) drawn=\(player.drawn) status=\(player.status)") }
         }
+        .onReceive(NotificationCenter.default.publisher(for: DevTest.stepNote)) { n in if let by = n.object as? Int { step(by) } }
+        .onAppear { DevTest.say("enlarged opened \(cam.name) full=\(full)") }
         .onAppear { if DevTest.args.contains("--dev-full") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { full = true } } }
         #endif
     }

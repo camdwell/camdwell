@@ -5,6 +5,7 @@ import CamKit
 /// Unattended runs used while developing, driven by launch arguments (the Simulator cannot be tapped from a script).
 enum DevTest {
     static let lookBackNote = Notification.Name("devLookBack")
+    static let stepNote = Notification.Name("devStep")
     static let args = ProcessInfo.processInfo.arguments
     private static var started = false
 
@@ -40,6 +41,16 @@ enum DevTest {
         if let p = arg("--dev-panel").flatMap({ Panel(rawValue: $0) }) { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { panel(p) } }
         if let i = arg("--dev-enlarge").flatMap({ Int($0) }) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 7) { if i < lib.visible.count { enlarge(lib.visible[i]) } else { say("no camera \(i) on this wall") } }
+        }
+        // `--dev-step 1,1,-1`: with `--dev-enlarge`, moves to the next (1) or previous (-1) camera as a sideways swipe does,
+        // one move every 6 s from 13 s after launch, and says what each arrived at.
+        if let steps = arg("--dev-step")?.split(separator: ",").compactMap({ Int($0) }) {
+            for (n, by) in steps.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 13 + Double(n) * 6) { NotificationCenter.default.post(name: stepNote, object: by) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 18 + Double(n) * 6) {
+                    if let e = Players.enlarged?() { say("after step \(by): live=\(e.live) drawn=\(e.drawn)") } else { say("after step \(by): no enlarged player") }
+                }
+            }
         }
         // `--dev-lookback-ui <seconds ago>` presses the enlarged view's look-back controls 13 s after launch (0 = Live);
         // `--dev-skip <seconds>` then presses a skip button 14 s later.
