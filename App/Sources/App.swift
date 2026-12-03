@@ -463,9 +463,16 @@ struct EnlargedView: View {
         let w = lib.player(cam)
         return w !== player && w.live ? w : nil
     }
+    /// Whether the wall's player supplies the sound: its picture is standing in, or this view's own stream came
+    /// without a sound track (a camera that lets only so many listen) while the wall's has one.
+    private var lends: Bool {
+        if standIn != nil { return true }
+        let w = lib.player(cam)
+        return !recorded && pb.live && w !== player && w.live && w.hasSound && !player.hasSound
+    }
     /// Sends the sound of whichever player's picture is on screen to the speaker, and of no other.
     private func hear() {
-        let w = lib.player(cam), borrowed = standIn != nil
+        let w = lib.player(cam), borrowed = lends
         player.soundOn = sound
         guard w !== player else { return }
         if borrowed { w.enhanceFor = cam.id.uuidString }
@@ -491,7 +498,7 @@ struct EnlargedView: View {
                     Button { step(1) } label: { Image(systemName: "chevron.right") }
                         .keyboardShortcut(.rightArrow, modifiers: []).help("The next camera on the wall (→)").accessibilityLabel("Next camera")
                 }
-                if player.hasSound || standIn?.hasSound == true {
+                if player.hasSound || (lends && lib.player(cam).hasSound) {
                     Toggle(isOn: $sound) { Label(sound ? "Sound On" : "Sound Off", systemImage: sound ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: 92, alignment: .leading) }
                         .toggleStyle(.button).keyboardShortcut("m", modifiers: [])
                         .help(pb.live || pb.rate == 1 ? "Hear this camera (M)" : "Sound plays at normal speed only")
@@ -575,6 +582,7 @@ struct EnlargedView: View {
         .onChange(of: player.live) { _, live in if live, recorded { askedAt = Date() } }      // the recording's clock runs from its first picture
         .onChange(of: sound) { _, _ in hear() }
         .onChange(of: player.live) { _, _ in hear() }
+        .onChange(of: player.hasSound) { _, _ in hear() }
         .onChange(of: pb.live) { _, _ in hear() }
         .onChange(of: recorded) { _, _ in hear() }
         .onChange(of: pb.rate) { _, r in player.replaySound = r == 1 }

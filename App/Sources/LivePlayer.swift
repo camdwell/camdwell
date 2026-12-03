@@ -171,6 +171,9 @@ final class LivePlayer: ObservableObject {
             return
         }
         say("Connecting…", live: false)
+        // what the last stream sent says nothing about this one
+        audioFormat = nil
+        DispatchQueue.main.async { if self.hasSound { self.hasSound = false } }
         let c = RTSPClient(url: url, credentials: creds, queue: q)
         c.onParams = { [weak self] codec, sets in
             guard let self, g == self.gen else { return }
@@ -222,6 +225,7 @@ final class LivePlayer: ObservableObject {
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }
             let refused = c?.loginRefused == true
+            LivePlayer.log.notice("\(url.host ?? "", privacy: .public) steps: \((c?.trail ?? []).joined(separator: "; "), privacy: .public)")
             self.say(refused ? "The camera refused its login. The password may have been changed." : "No picture: \(why). Trying again…", live: false)
             // A refused login is asked again only rarely: cameras count wrong passwords and lock the account, and one
             // try every half hour stays under every count we know of. Anything else is retried, less and less often.

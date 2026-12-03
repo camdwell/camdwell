@@ -92,8 +92,8 @@ The Local Network permission is used to find cameras on the user's network. The 
 ## Update 1.0.12: ready to submit once 1.0 is approved
 
 Build: 1.0.12 (18), which is built from the code but NOT yet uploaded to TestFlight (1.0.11 (17) is there: it has the
-enhancer with one setting for all cameras and the older button). Steps in App Store Connect: upload build 18, add
-version 1.0.12, choose build 18, paste the
+enhancer with one setting for all cameras and the older button). Steps in App Store Connect: upload build 19, add
+version 1.0.12, choose build 19, paste the
 What's New text, replace the description with the one above (it gains one line, the sound enhancer), add
 `iphone-6-enhancer.jpg` (1320×2868, the 6.9" size) and `ipad-6-enhancer.jpg` (2064×2752, the 13" size) after the
 existing screenshots, leave "Sign-in required" unticked, keep the Notes for App Review, submit.

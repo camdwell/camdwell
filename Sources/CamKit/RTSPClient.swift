@@ -160,6 +160,9 @@ public final class RTSPClient {
     }
 
     public func stop() {
+        // Tell the camera its viewer is leaving. Some keep a viewer's place for a while after a bare hang-up, and a
+        // camera with few places then refuses the next one (503) though nobody is watching.
+        if !closed, fd >= 0, !session.isEmpty { closed = true; send("TEARDOWN", base) }
         closed = true
         keepalive?.cancel()
         keepalive = nil
@@ -292,6 +295,15 @@ public final class RTSPClient {
         }
         retriedAuth = false
         retriedStale = false
+        // A camera that refuses the sound track (some allow only so many listeners) still has a picture to give.
+        if step == .setupAudio, code != 200, !alone {
+            trail.append("sound refused (\(code))")
+            audio = nil
+            step = .play
+            send("PLAY", base, ["Range: npt=0.000-"])
+            return
+        }
+        if code != 200 { trail.append("answered \(code) to \(step)") }
         guard code == 200 else { fail(code == 404 ? "the camera has no stream at this address" : "the camera answered \(code) while starting the stream"); return }
         switch step {
         case .describe:
