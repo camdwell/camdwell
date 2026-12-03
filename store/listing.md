@@ -89,16 +89,18 @@ Camdwell shows video from IP cameras on the user's own network, which a reviewer
 4. Camdwell Plus is under Settings (the gear), Camdwell Plus. Demonstration cameras do not count towards the free limit of four.
 The Local Network permission is used to find cameras on the user's network. The Photos permission is add-only and is asked for when a snapshot or video is first saved. The app collects no data and has no account.
 
-## Update 1.0.11: ready to submit once 1.0 is approved
+## Update 1.0.12: ready to submit once 1.0 is approved
 
-Build: 1.0.11 (17), already in TestFlight. Steps in App Store Connect: add version 1.0.11, choose build 17, paste the
+Build: 1.0.12 (18), which is built from the code but NOT yet uploaded to TestFlight (1.0.11 (17) is there: it has the
+enhancer with one setting for all cameras and the older button). Steps in App Store Connect: upload build 18, add
+version 1.0.12, choose build 18, paste the
 What's New text, replace the description with the one above (it gains one line, the sound enhancer), add
 `iphone-6-enhancer.jpg` (1320×2868, the 6.9" size) and `ipad-6-enhancer.jpg` (2064×2752, the 13" size) after the
 existing screenshots, leave "Sign-in required" unticked, keep the Notes for App Review, submit.
 
 ### What's New in This Version (4000)
 SOUND ENHANCER
-Camera microphones are small and far from whoever is speaking. With a camera open and its sound on, tap the waveform button to clean the sound up. Five amounts are adjusted by ear while you listen: noise reduction, room echo, voice clarity, loudness and rumble cut. It works on live and recorded sound, and on videos you save. Everything is done on your device.
+Camera microphones are small and far from whoever is speaking. With a camera open and its sound on, tap the waveform button to clean the sound up, and Adjust Sound to set it by ear while you listen: noise reduction, room echo, voice clarity, loudness and rumble cut. Each camera can keep amounts of its own. It works on live and recorded sound, and on videos you save. Everything is done on your device.
 
 STEADIER LIVE VIDEO
 A live picture that arrives in bursts, as it does over a slow or busy connection, now plays at an even pace instead of stuttering.
@@ -118,6 +120,7 @@ FIXES
 
 ### Notes for App Review, added line for this update
 The sound enhancer needs a camera with a microphone. The demonstration cameras have no sound, so its button (a waveform beside the speaker) does not appear on them.
+Taking a new `iphone-6-enhancer.jpg` and `ipad-6-enhancer.jpg` from build 18 is still to do: the ones in the repo show build 17's panel.
 
 ## What to test (TestFlight)
 Add your own cameras (Find Cameras), or try the demonstration cameras. Please tell us the make and model of any camera that is not found, refuses its login, or shows no picture.
