@@ -429,6 +429,14 @@ extension EnlargedView {
     }
 }
 
+/// A button that keeps only its picture where the row is short of room.
+struct Tight: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.labelStyle(.iconOnly) } else { content.labelStyle(.titleAndIcon) }
+    }
+}
+
 struct EnlargedView: View {
     @EnvironmentObject var lib: Library
     @EnvironmentObject var pb: Playback
@@ -440,6 +448,9 @@ struct EnlargedView: View {
     @AppStorage("sound") private var sound = false
     @AppStorage(EnhancerSettings.keys.on) private var enhanceOn = false
     @State private var enhancing = false
+    /// The window is too narrow for every button's words: the buttons show their pictures only, so what the stream is
+    /// (HD or SD, its size and how much data) stays readable in full.
+    @State private var tight = false
     /// Set when the camera could not deliver its full-quality picture and the lighter one is shown instead.
     @State private var lighter = false
     /// Looking back through the recorder: true while recorded footage (not the live picture) is on screen.
@@ -491,6 +502,7 @@ struct EnlargedView: View {
         VStack(spacing: 8) {
             HStack {
                 Button { close() } label: { Label("All Cameras", systemImage: "chevron.left") }
+                    .modifier(Tight(on: tight))
                     .keyboardShortcut(.cancelAction).help("Back to all cameras (esc)")
                 if lib.visible.count > 1 {
                     Button { step(-1) } label: { Image(systemName: "chevron.left") }
@@ -499,12 +511,12 @@ struct EnlargedView: View {
                         .keyboardShortcut(.rightArrow, modifiers: []).help("The next camera on the wall (→)").accessibilityLabel("Next camera")
                 }
                 if player.hasSound || (lends && lib.player(cam).hasSound) {
-                    Toggle(isOn: $sound) { Label(sound ? "Sound On" : "Sound Off", systemImage: sound ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: 92, alignment: .leading) }
-                        .toggleStyle(.button).keyboardShortcut("m", modifiers: [])
+                    Toggle(isOn: $sound) { Label(sound ? "Sound On" : "Sound Off", systemImage: sound ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: tight ? nil : 92, alignment: .leading) }
+                        .toggleStyle(.button).modifier(Tight(on: tight)).accessibilityLabel(sound ? "Sound On" : "Sound Off").keyboardShortcut("m", modifiers: [])
                         .help(pb.live || pb.rate == 1 ? "Hear this camera (M)" : "Sound plays at normal speed only")
                     // the switch and its settings are two buttons: pressing "Enhance" turns it on and off, like "Sound" beside it
-                    Toggle(isOn: $enhanceOn) { Label(enhanceOn ? "Enhance On" : "Enhance Off", systemImage: "waveform").frame(width: 104, alignment: .leading) }
-                        .toggleStyle(.button).keyboardShortcut("e", modifiers: [])
+                    Toggle(isOn: $enhanceOn) { Label(enhanceOn ? "Enhance On" : "Enhance Off", systemImage: "waveform").frame(width: tight ? nil : 104, alignment: .leading) }
+                        .toggleStyle(.button).modifier(Tight(on: tight)).accessibilityLabel(enhanceOn ? "Enhance On" : "Enhance Off").keyboardShortcut("e", modifiers: [])
                         .help("Make this camera's sound clearer: less noise and echo, clearer voices (E)")
                     Button { enhancing.toggle() } label: { Image(systemName: "slider.horizontal.3") }
                         .help("Adjust the sound enhancer").accessibilityLabel("Adjust the sound enhancer")
@@ -514,7 +526,7 @@ struct EnlargedView: View {
                     Button("Save a Snapshot…") { EnlargedView.snapshot(cam, player, share: false) }
                     Button("Share a Snapshot…") { EnlargedView.snapshot(cam, player, share: true) }
                 } label: { Label("Snapshot", systemImage: "camera") }
-                .fixedSize().disabled(!pb.live || !player.live).help("Save or share the live picture as it is now")
+                .modifier(Tight(on: tight)).fixedSize().disabled(!pb.live || !player.live).help("Save or share the live picture as it is now")
                 if lighter {
                     Label("Showing the lighter picture", systemImage: "wifi.exclamationmark").font(.callout).foregroundStyle(.yellow).lineLimit(1)
                         .help("This camera's full-quality picture is not arriving fast enough to play, usually because its Wi-Fi or network link is slow or several programs are watching it at once. Camdwell is showing its lighter picture instead.")
@@ -527,6 +539,7 @@ struct EnlargedView: View {
                 Text(EnlargedView.about(cam)).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
                 if player.live || !pb.live {
                     Text(StreamChoice.words(quality: quality, picture: player.picture, kbps: player.kbps)).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                        .fixedSize().layoutPriority(1)          // never cut short: the buttons lose their words first
                         .help("The stream now playing, the size of its picture, and how much data it is using")
                 }
                 if canSwap {
@@ -544,6 +557,7 @@ struct EnlargedView: View {
                 }
             }
             .padding(.horizontal, 12).padding(.top, 10)
+            .background(GeometryReader { g in Color.clear.onAppear { tight = g.size.width < 1120 }.onChange(of: g.size.width) { _, w in tight = w < 1120 } })
             // while recorded footage is asked for, the live picture must not stand in for it
             TileView(cam: cam, player: player, large: true, under: recorded ? nil : lib.player(cam),
                      waiting: recorded ? "Asking the recorder for this time… If nothing appears, it has no footage from then, or cannot be reached." : nil)
