@@ -501,7 +501,7 @@ struct EnlargedView: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                Button { close() } label: { Label("All Cameras", systemImage: "chevron.left") }
+                Button { close() } label: { Label("All Cameras", systemImage: tight ? "square.grid.2x2" : "chevron.left") }       // alone, an arrow would look like "previous camera"
                     .modifier(Tight(on: tight))
                     .keyboardShortcut(.cancelAction).help("Back to all cameras (esc)")
                 if lib.visible.count > 1 {
