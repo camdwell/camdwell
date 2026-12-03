@@ -405,10 +405,15 @@ struct EnlargedView: View {
                         .help("The stream now playing, the size of its picture, and how much data it is using")
                 }
                 if canSwap {
-                    Picker("", selection: Binding(get: { (recorded && pref.isEmpty) || wantHD ? "hd" : "sd" }, set: { pref = $0; swap() })) {
-                        Text("HD").tag("hd"); Text("SD").tag("sd")
+                    // two buttons like the others in this row: a segmented control's unchosen half cannot be seen on the dark bar
+                    let chosen = (recorded && pref.isEmpty) || wantHD ? "hd" : "sd"
+                    HStack(spacing: 4) {
+                        ForEach(["hd", "sd"], id: \.self) { q in
+                            Toggle(q.uppercased(), isOn: Binding(get: { chosen == q }, set: { on in if on, chosen != q { pref = q; swap() } }))
+                                .toggleStyle(.button).accessibilityLabel(q == "hd" ? "HD, the full-quality stream" : "SD, the lighter stream")
+                        }
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .fixedSize()
                     .help("HD is the camera's full-quality stream. SD is its lighter one, which uses less data.")
                 }
             }
