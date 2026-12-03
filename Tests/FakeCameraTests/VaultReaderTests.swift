@@ -218,6 +218,54 @@ struct VaultReaderTests {
         #expect(VaultCursor.soundScale(Data(begin.prefix(200))) == 0)
     }
 
+    @Test("the sound kept beside the pictures is read back from any moment: every byte or frame, in order, none twice", arguments: [AudioFormat.Kind.pcma, .aac])
+    func soundBack(kind: AudioFormat.Kind) throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        let f = AudioFormat(kind: kind, rate: kind == .aac ? 24000 : 8000, channels: 1)       // near enough 25 lots a second either way
+        VaultTests.start(v, sound: f)
+        let began = rig.time
+        // 25 pictures a second for 16 s; sound numbered so that what comes back can be checked
+        var sent = [Data](), rtp: UInt32 = 0, n = 0, i = 0
+        while !Rig.isKey(Rig.clip.frames[i % Rig.clip.frames.count]) { i += 1 }
+        for _ in 0..<400 {
+            let au = Rig.clip.frames[i % Rig.clip.frames.count]; i += 1
+            v.append("cam", au, key: Rig.isKey(au), rtp: rtp)
+            let d = kind == .aac ? Data([UInt8(n & 255), UInt8(n >> 8), 7] + [UInt8](repeating: 1, count: 20 + n % 9))
+                                 : Data((0..<320).map { UInt8(truncatingIfNeeded: n * 320 + $0) })
+            v.appendAudio("cam", d); sent.append(d); n += 1
+            rtp &+= 3600; rig.advance(0.04)
+        }
+        v.close()
+        let all = try #require(VaultSound(v, "cam", at: began))
+        #expect(all.format == f)
+        let whole = all.next(until: rig.time + 5)
+        // the last pictures and their sound may still have been in hand when it was closed; all the rest is there
+        if kind == .aac {
+            #expect(whole.count > 300 && whole == Array(sent.prefix(whole.count)))
+        } else {
+            let joined = whole.reduce(Data(), +), want = sent.reduce(Data(), +)
+            #expect(joined.count > 300 * 320 && joined == want.prefix(joined.count))
+            #expect(whole.allSatisfy { $0.count <= 160 })
+        }
+        #expect(all.next(until: rig.time + 5).isEmpty)                          // nothing comes twice
+        // from the middle: only what belongs after the moment, and only as its time comes
+        let mid = try #require(VaultSound(v, "cam", at: began + 8))
+        let first = mid.next(until: began + 9), rest = mid.next(until: rig.time + 5)
+        let got = (first + rest).reduce(0) { $0 + $1.count }, total = whole.reduce(0) { $0 + $1.count }
+        #expect(!first.isEmpty && !rest.isEmpty)
+        #expect(Double(got) > Double(total) * 0.35 && Double(got) < Double(total) * 0.6)
+        if kind == .pcma { #expect(abs(first.reduce(0) { $0 + $1.count } - 8000) < 2500) }
+        #expect((first + rest).last == whole.last)
+        // nothing recorded then, or a recording with no sound: no reader
+        #expect(VaultSound(v, "cam", at: began - 100) == nil)
+        #expect(VaultSound(v, "cam", at: rig.time + 100) == nil)
+        let quiet = Rig(); defer { quiet.clean() }
+        let q = quiet.vault(); VaultTests.start(q)
+        let t0 = quiet.time; quiet.feed(q, count: 100); q.close()
+        #expect(VaultSound(q, "cam", at: t0) == nil)
+    }
+
     @Test("a camera whose clock runs slow or fast stays with the true time: its pictures are never far from when they came", arguments: [3564, 3636, 2647, 5000] as [UInt32])
     func cameraClock(step: UInt32) throws {
         let rig = Rig(); defer { rig.clean() }

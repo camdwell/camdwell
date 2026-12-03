@@ -319,6 +319,107 @@ extension VaultCursor {
     public var source: URL { file.url }
 }
 
+// MARK: the sound
+
+extension VaultCursor {
+    /// What kind of sound a file that begins so holds. nil when it has none.
+    static func sound(_ beginning: Data) -> AudioFormat? {
+        let scale = soundScale(beginning)
+        guard scale > 0 else { return nil }
+        let b = [UInt8](beginning)
+        for (name, kind) in [("ulaw", AudioFormat.Kind.pcmu), ("alaw", .pcma), ("mp4a", .aac)] {
+            let want = Array(name.utf8)
+            guard b.count >= 32 else { return nil }
+            for i in 0...(b.count - 32) where Array(b[i..<(i + 4)]) == want {
+                let channels = Int(b[i + 4 + 16]) << 8 | Int(b[i + 4 + 17])
+                return AudioFormat(kind: kind, rate: scale, channels: min(max(channels, 1), 8))
+            }
+        }
+        return nil
+    }
+
+    /// The sound of the piece in hand, cut into short runs, each with the moment it belongs to.
+    func soundOfPiece(_ f: AudioFormat) -> [(t: Double, d: Data)] {
+        guard following > here, let h = bytes(here, 8), let n = VaultCursor.u32(h, 0), n >= 16, n <= VaultCursor.largestHeader,
+              UInt64(n) + 8 <= following - here, let moof = bytes(here + 8, n - 8) else { return [] }
+        var i = 0
+        while let bs = VaultCursor.u32(moof, i), let bn = VaultCursor.name(moof, i + 4), bs >= 8, i + bs <= moof.count {
+            defer { i += bs }
+            guard bn == "traf" else { continue }
+            var j = i + 8, track = 0, time: UInt64 = 0, run: (flags: Int, count: Int, off: Int, at: Int)?
+            while let cs = VaultCursor.u32(moof, j), let cn = VaultCursor.name(moof, j + 4), cs >= 8, j + cs <= i + bs {
+                defer { j += cs }
+                if cn == "tfhd" { track = VaultCursor.u32(moof, j + 12) ?? 0 }
+                if cn == "tfdt", let hi = VaultCursor.u32(moof, j + 12), let lo = VaultCursor.u32(moof, j + 16) { time = UInt64(hi) << 32 | UInt64(lo) }
+                if cn == "trun", let fl = VaultCursor.u32(moof, j + 8), let c = VaultCursor.u32(moof, j + 12), let o = VaultCursor.u32(moof, j + 16) {
+                    run = (fl & 0xffffff, c, o, j + 20)
+                }
+            }
+            guard track == 2, let run, run.count > 0, run.count <= 4_000_000, run.off >= n + 8 else { continue }
+            let rate = Double(max(f.rate, 1)), base = file.start + Double(time) / rate
+            let room = Int(min(following - here, UInt64(Int.max))) - run.off
+            var out = [(t: Double, d: Data)]()
+            if f.kind == .aac {
+                // whole frames of 1024 samples, each with its size
+                guard run.flags == 0x000201, run.count <= 100_000 else { return [] }
+                var sizes = [Int](), total = 0
+                for k in 0..<run.count { guard let z = VaultCursor.u32(moof, run.at + k * 4), z > 0, z <= 65_536 else { return [] }; sizes.append(z); total += z }
+                guard total <= room, let d = bytes(here + UInt64(run.off), total) else { return [] }
+                var at = d.startIndex
+                for (k, z) in sizes.enumerated() { out.append((base + Double(k * 1024) / rate, d.subdata(in: at..<(at + z)))); at += z }
+            } else {
+                // G.711: a byte a sample; handed on a fiftieth of a second at a time
+                let frame = min(max(f.channels, 1), 8), total = run.count * frame
+                guard run.flags == 0x000001, total <= room, total <= VaultCursor.largestPicture, let d = bytes(here + UInt64(run.off), total) else { return [] }
+                let step = max(f.rate / 50, 1) * frame
+                var at = 0
+                while at < total {
+                    let z = min(step, total - at)
+                    out.append((base + Double(at / frame) / rate, d.subdata(in: (d.startIndex + at)..<(d.startIndex + at + z)))); at += z
+                }
+            }
+            return out
+        }
+        return []
+    }
+}
+
+/// The sound of one camera's full-quality recording from a moment on, handed out as the time for it comes.
+public final class VaultSound {
+    public let format: AudioFormat
+    private let cur: VaultCursor
+    private let from: Double
+    private var begin: Data
+    private var waiting = [(t: Double, d: Data)]()
+    private var loaded = false
+
+    /// nil when nothing was recorded then, or what was recorded has no sound.
+    public init?(_ vault: Vault, _ id: String, at t: Double) {
+        guard let c = vault.cursor(id, at: t), t - c.reach <= 15, let b = c.beginning(), let f = VaultCursor.sound(b) else { return nil }
+        cur = c; format = f; from = t; begin = b
+    }
+
+    /// Everything recorded before `time` that has not been handed out yet.
+    public func next(until time: Double) -> [Data] {
+        var out = [Data]()
+        guard time.isFinite else { return out }
+        var turns = 0
+        while turns < 4000 {
+            turns += 1
+            if !loaded { waiting = cur.soundOfPiece(format).filter { $0.t >= from }; loaded = true }
+            while let w = waiting.first, w.t < time { out.append(w.d); waiting.removeFirst() }
+            // on to the next piece only once this one is used up and its time has come
+            guard waiting.isEmpty, cur.t < time else { break }
+            let was = cur.source
+            guard cur.nextPiece() else { break }
+            // a file with other sound (the camera was changed) ends it
+            if cur.source != was { guard let b = cur.beginning(), VaultCursor.sound(b) == format else { waiting = []; break }; begin = b }
+            loaded = false
+        }
+        return out
+    }
+}
+
 extension VaultCursor {
     /// When the last picture in a file ends, found by walking the file's pieces (their sizes only, not the pictures).
     /// nil for a file that holds no complete picture.

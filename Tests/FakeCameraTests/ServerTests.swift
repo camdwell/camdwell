@@ -294,6 +294,12 @@ struct ServerTests {
         let mine = foot.first { $0["id"] as? String == id }?["full"] as? [[Double]] ?? []
         #expect(mine.count == 1 && (mine.first?.count == 2) && (mine.first?[1] ?? 0) > (mine.first?[0] ?? 0))
         #expect(page.contains("/api/footage"))
+        // and when the file holds sound, looking back there has sound (from whichever recording holds the moment)
+        if let span = mine.first, let file, let head = try? FileHandle(forReadingFrom: file).read(upToCount: 4000),
+           ["ulaw", "alaw", "mp4a"].contains(where: { head.range(of: Data($0.utf8)) != nil }) {
+            let snd = s.ask("GET", "/audio/\(id).snd?t=\(span[0] + 0.5)", limit: 2_000, seconds: 8)
+            #expect(snd.status == 200 && snd.body.count >= 1000, "\(snd.status) \(snd.body.count)")
+        }
         // and a stretch of it can be taken away as a file
         if let span = mine.first {
             let clip = s.ask("GET", "/export/\(id).mp4?from=\(span[0])&to=\(span[0] + 600)", limit: 4_000_000, seconds: 15)

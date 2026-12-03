@@ -989,6 +989,20 @@ final class Server {
             return
         }
         if let t = moment(r) {
+            // a moment the small recording does not hold: the sound kept in the full-quality recording
+            lock.lock(); let v = vault; lock.unlock()
+            if rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let v, let snd = VaultSound(v, id, at: t) {
+                let began = Date().timeIntervalSince1970
+                var idle = 0
+                while idle < 150 {
+                    let batch = snd.next(until: t + (Date().timeIntervalSince1970 - began) + 0.3)
+                    if batch.isEmpty { idle += 1 } else { idle = 0 }
+                    for d in batch { if !write(snd.format, d) { return } }
+                    usleep(200_000)
+                }
+                if !sentHead { fail(r, "404 Not Found", "No sound was recorded then.") }
+                return
+            }
             // a moment this server did not record itself: the sound kept with the archived picture
             if rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) != true, let a = archive, let folder = a.folder(ip: cam.ip, name: cam.name),
                let snd = ArchiveSound(a, folder: folder, at: t) {
