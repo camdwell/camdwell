@@ -18,13 +18,15 @@ public struct Pacer {
     private var host0 = 0.0
     private var started = false
     private var lastDue = 0.0
+    /// The quickest arrival (arrival time less the camera's clock) in each of the last few seconds.
+    private var mins = [(second: Double, offset: Double)]()
     /// When the wait was last close to being too short.
     private var needed = 0.0
 
     public init() {}
 
     /// Forget the stream so far (a new connection, or after footage was shown in between).
-    public mutating func reset() { started = false; wait = Pacer.floor; lastDue = 0 }
+    public mutating func reset() { started = false; wait = Pacer.floor; lastDue = 0; mins = [] }
 
     /// When to show the frame that has just arrived.
     /// - Parameters:
@@ -32,22 +34,29 @@ public struct Pacer {
     ///   - now: the moment it arrived, in seconds on any steady clock.
     /// - Returns: the moment to show it, on the same clock; never before `now`, never before an earlier frame.
     public mutating func due(ts: UInt32, now: Double) -> Double {
-        if !started { started = true; ts0 = ts; host0 = now; lastDue = 0; needed = now }
+        if !started { started = true; ts0 = ts; host0 = now; lastDue = 0; needed = now; mins = [] }
         var rel = Double(Int32(bitPattern: ts &- ts0)) / 90000
-        // how far behind the quickest frame so far this one arrived
-        var late = now - (host0 + rel)
-        if late < -2 || late > Pacer.ceiling + 0.5 {
+        if now - (host0 + rel) < -2 || now - (host0 + rel) > Pacer.ceiling + 0.5 {
             // the camera's clock jumped, or the stream stalled for longer than is worth smoothing: start again from here
-            ts0 = ts; host0 = now; rel = 0; late = 0; wait = max(Pacer.floor, min(wait, 0.3))
-        } else if late < 0 {
-            // quicker than any before it: this is the new measure of the quickest path
-            host0 += late; late = 0
+            ts0 = ts; host0 = now; rel = 0; mins = []; wait = max(Pacer.floor, min(wait, 0.3))
         }
+        // The quickest path of the last few seconds, not of all time. A camera's clock rarely keeps the same time as
+        // this machine's (one that makes 24 frames a second and stamps them as 25 falls 40 ms further behind every
+        // second), so the measure of "on time" has to follow it; otherwise the wait grows without end.
+        let offset = now - rel
+        let second = now.rounded(.down)
+        if let last = mins.last, last.second == second { if offset < last.offset { mins[mins.count - 1].offset = offset } }
+        else { mins.append((second, offset)); if mins.count > 4 { mins.removeFirst() } }
+        let quickest = mins.reduce(offset) { min($0, $1.offset) }
+        if quickest < host0 { host0 = quickest }                         // quicker than thought: take it at once
+        else { host0 += min(quickest - host0, 0.003) }                   // slower: follow gently, too little to see
+        // how far behind the quickest recent frame this one arrived
+        let late = max(0, now - (host0 + rel))
         if late > wait - 0.03 { wait = min(late + 0.06, Pacer.ceiling); needed = now }   // a clump: wait longer from now on
-        else if late > wait * 0.5, late > 0.03 { needed = now }                                   // the wait is still earning its keep
+        else if late > wait * 0.5, late > 0.03 { needed = now }                           // the wait is still earning its keep
         else if now - needed > 20, wait > Pacer.floor { wait = max(Pacer.floor, wait - 0.0004) }  // steady for a while: ease back, too slowly to see
         // keep the anchor from growing stale against a clock that wraps
-        if rel > 3600 { host0 += rel; ts0 = ts; rel = 0 }
+        if rel > 3600 { host0 += rel; ts0 = ts; mins = mins.map { ($0.second, $0.offset + rel) }; rel = 0 }
         var t = host0 + rel + wait
         if t < now { t = now }
         if t <= lastDue { t = lastDue + 0.001 }

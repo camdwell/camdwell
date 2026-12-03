@@ -59,5 +59,33 @@ final class PacerTests: XCTestCase {
         for i in 2..<4000 { _ = p.due(ts: UInt32(i) * 3600, now: Double(i) * 0.04) }
         XCTAssertEqual(p.wait, Pacer.floor, accuracy: 0.001)
     }
+    /// A camera that makes fewer frames a second than its clock claims (24.1 stamped as 25) is followed, not fought:
+    /// the wait stays short and the frames stay evenly spaced, with no starting again.
+    func testSlowCameraClockIsFollowed() {
+        var p = Pacer()
+        var last = 0.0, worst = 0.0, longestGap = 0.0
+        for i in 0..<6000 {                                  // about four minutes
+            let now = 50 + Double(i) * 0.0415 + (i % 24 == 0 ? 0.25 : 0)   // and a clump every second
+            let d = p.due(ts: UInt32(i) * 3600, now: now)
+            if i > 100 { longestGap = max(longestGap, d - last); worst = max(worst, d - now) }
+            XCTAssertGreaterThan(d, last); last = d
+        }
+        XCTAssertLessThan(p.wait, 0.45)
+        XCTAssertLessThan(worst, 0.5)
+        XCTAssertLessThan(longestGap, 0.12)
+    }
+
+    /// And one whose clock runs fast.
+    func testFastCameraClockIsFollowed() {
+        var p = Pacer()
+        var last = 0.0, longestGap = 0.0
+        for i in 0..<6000 {
+            let d = p.due(ts: UInt32(i) * 3600, now: 50 + Double(i) * 0.0388)
+            if i > 100 { longestGap = max(longestGap, d - last) }
+            XCTAssertGreaterThan(d, last); last = d
+        }
+        XCTAssertEqual(p.wait, Pacer.floor, accuracy: 0.001)
+        XCTAssertLessThan(longestGap, 0.06)
+    }
 }
 #endif
