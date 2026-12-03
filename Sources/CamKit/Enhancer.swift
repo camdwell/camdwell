@@ -62,6 +62,8 @@ public final class Enhancer {
     private var kept: [Float] = []                    // and for each sample of the piece being worked on
     // loudness
     private var level: Float = 0, quiet: Float = 0, lifted: Float = 1, held: Float = 1
+    private var warm = 0
+    private let warmUp: Int
 
     public init(rate: Int, settings: EnhancerSettings = EnhancerSettings()) {
         self.rate = max(rate, 4000)
@@ -69,6 +71,7 @@ public final class Enhancer {
         var size = 128
         while Double(size) < Double(self.rate) * 0.03 { size *= 2 }          // about a thirtieth of a second
         n = size; hop = size / 2
+        warmUp = size + self.rate / 5
         window = (0..<size).map { Float(sin(Double.pi * (Double($0) + 0.5) / Double(size))) }
         fft = FFT(size)
         last = [Float](repeating: 0, count: hop); tail = [Float](repeating: 0, count: hop)
@@ -85,15 +88,16 @@ public final class Enhancer {
         let r = Double(rate)
         cut = settings.rumble > 0.01 ? .highPass(60 + 340 * settings.rumble, rate: r, keeping: cut) : Biquad()
         let centre = min(2600, r * 0.32)
-        lift = settings.voice > 0.01 ? .peak(centre, gainDB: 7 * settings.voice, q: 0.8, rate: r, keeping: lift) : Biquad()
+        lift = .peak(centre, gainDB: 7 * settings.voice, q: 0.8, rate: r, keeping: lift)       // at 0 dB this changes nothing
         // a small room piles sound up around 350 Hz, which is heard as a boxy, hollow voice; some of it is taken out
-        box = settings.voice > 0.01 ? .peak(350, gainDB: -6 * settings.voice, q: 1.0, rate: r, keeping: box) : Biquad()
+        box = .peak(350, gainDB: -6 * settings.voice, q: 1.0, rate: r, keeping: box)
     }
 
     /// Improves `x` where it stands. With the enhancer off nothing is touched.
     public func process(_ x: inout [Float]) {
         guard settings.on, !x.isEmpty else { return }
-        for i in x.indices { x[i] = cut.run(x[i]) }
+        // a sample that is not a number, or is far past full volume, would stay in the filters for good
+        for i in x.indices { let v = x[i]; x[i] = cut.run(v.isFinite ? min(max(v, -4), 4) : 0) }
         denoise(&x)
         for i in x.indices { x[i] = lift.run(box.run(x[i])) }
         loudness(&x)
@@ -122,11 +126,10 @@ public final class Enhancer {
         let strength = Float(settings.noise), echo = Float(settings.echo)
         if strength > 0.01 || echo > 0.01 {
             fft.forward(&re, &im)
-            frames += 1
             // The least each pitch can be turned down to. Never to nothing: a little of the room left in sounds natural,
             // and silence between words does not.
             let floor = powf(10, -(38 * strength + 8 * echo) / 20), over = 1 + 0.5 * strength
-            let start = frames <= 6                                           // the first tenth of a second is taken to be noise
+            let start = frames <= 6                                           // the first tenth of a second of sound is taken to be noise
             // What a room adds to a sound is the same sound again a moment later, dying away. So what each pitch held
             // a twentieth of a second ago, faded, is taken to be the room and not the voice.
             let old = earlier.removeFirst()
@@ -134,17 +137,22 @@ public final class Enhancer {
             // trusted. Taking that as the sign keeps the starts of words from being clipped.
             var whole: Float = 0, usual: Float = 0
             for k in 0...(n / 2) { whole += re[k] * re[k] + im[k] * im[k]; usual += noise[k] }
-            let sudden = start || usual <= 0 ? 0 : min(max((whole / (usual * 2.5) - 1.6) / 1.2, 0), 1)
+            // Nothing at all (a muted microphone, a gap the camera fills with zeros) says nothing about the noise, so
+            // what is known is kept as it is. Counted as noise, it would take a minute of hiss to learn it again.
+            let silent = whole < 1e-9
+            if !silent { frames += 1 }
+            let sudden = start || silent || usual <= 0 ? 0 : min(max((whole / (usual * 2.5) - 1.6) / 1.2, 0), 1)
             let trust = 0.94 - 0.3 * sudden
             for k in 0...(n / 2) {
                 let p = re[k] * re[k] + im[k] * im[k]
-                smooth[k] = start ? p : 0.7 * smooth[k] + 0.3 * p
+                if !silent { smooth[k] = start ? p : 0.7 * smooth[k] + 0.3 * p }
                 // The noise is whatever each pitch keeps falling back to: followed down quickly, and up only slowly,
                 // so that a voice passing through does not get counted as noise.
-                if start { noise[k] = max(noise[k], smooth[k]) }
+                if silent { }
+                else if start { noise[k] = max(noise[k], smooth[k]) }
                 else if smooth[k] < noise[k] { noise[k] = 0.8 * noise[k] + 0.2 * smooth[k] }
-                else { noise[k] *= 1.01 }
-                ring[k] = max(old[k], ring[k] * 0.72)                         // the ring dies away by 60 dB in about a third of a second
+                else { noise[k] = max(noise[k] * 1.01, smooth[k] * 1e-3, 1e-10) }      // never so low that it cannot climb back
+                ring[k] = max(old[k], ring[k] * 0.72)                         // the ring dies away by 60 dB in about two thirds of a second
                 let nz = max((strength > 0.01 ? noise[k] * 2.5 * over : 0) + 0.45 * echo * ring[k], 1e-12)
                 let post = p / nz
                 let prior = trust * gain[k] * gain[k] * before[k] + (1 - trust) * max(post - 1, 0)
@@ -153,7 +161,7 @@ public final class Enhancer {
                 if g < floor { g = floor }
                 gain[k] = g
             }
-            earlier.append(smooth)
+            earlier.append(silent ? old : smooth)
             // Odd pitches let through for a moment between quiet neighbours are heard as tinny chirps. So each pitch is
             // held near its neighbours, may open only so fast (a voice lasts longer than a chirp), and in a frame that
             // is nearly all noise is not let through at all.
@@ -161,7 +169,10 @@ public final class Enhancer {
             var heard: Float = 0, raw: Float = 0
             for k in 0..<bins { let p = re[k] * re[k] + im[k] * im[k]; heard += p; raw += gain[k] * gain[k] * p }
             // 0 in a frame that is all noise, 1 once an eighth of it is sound
-            let open = heard > 0 ? max(min(max((raw / heard - 0.04) / 0.08, 0), 1), sudden) : 0
+            // how much of the frame came through beyond the least that everything gets, whatever that least is set to
+            let f2 = floor * floor
+            let beyond = heard > 0 ? (raw / heard - f2) / max(1 - f2, 1e-6) : 0
+            let open = heard > 0 ? max(min(max((beyond - 0.04) / 0.08, 0), 1), sudden) : 0
             // While someone is speaking, the top of the voice is weaker than the noise around it, and turning that part
             // right down is what makes a voice sound muffled. So during speech nothing is turned down very far: the
             // little noise that is let through is hidden by the voice.
@@ -178,7 +189,7 @@ public final class Enhancer {
                 re[k] *= g; im[k] *= g
                 if k > 0, k < n / 2 { re[n - k] = re[k]; im[n - k] = -im[k] }
             }
-            let some = heard > 0 ? through / heard : 0
+            let some = heard > 0 ? min(max((through / heard - f2) / max(1 - f2, 1e-6), 0), 1) : 0
             fft.inverse(&re, &im)
             presence = some
         } else { presence = 1 }
@@ -201,13 +212,15 @@ public final class Enhancer {
             let rms = level.squareRoot()
             // how quiet this microphone gets when nothing is happening: nothing that close to it is lifted,
             // or the gaps between words would fill up with hiss
-            if quiet == 0 || rms < quiet { quiet = max(rms, 1e-5) } else { quiet *= rise }
+            // (learned from real sound only: not from the silence the enhancer starts with, nor from a muted microphone)
+            if warm < warmUp { warm += 1 }
+            else if rms > 1e-5 { if quiet == 0 || rms < quiet { quiet = rms } else { quiet *= rise } }
             if boost > 0.01 {
-                if rms > quiet * 4, kept[i] > 0.3 {
+                if quiet > 0, rms > quiet * 4, kept[i] > 0.3 {
                     let want = min(max(target / max(rms, 1e-5), 1), most)
                     lifted += (want < lifted ? down : up) * (want - lifted)
-                }
-            } else { lifted = 1 }
+                } else if lifted > most { lifted += down * (most - lifted) }          // the amount was turned down meanwhile
+            } else { lifted += down * (1 - lifted) }                                  // eased back, not dropped: a drop is a click
             var y = v * lifted
             // nothing is ever allowed past full volume: it is turned down for a moment instead of being clipped
             held += recover * (1 - held)

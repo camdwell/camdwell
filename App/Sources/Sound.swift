@@ -110,7 +110,7 @@ final class SoundPlayer {
     /// Drops whatever is queued but keeps the speakers ready.
     func flush() {
         q.async { [self] in
-            node?.stop()
+            node?.stop(); enhancer = nil                                    // or a moment of the sound from before a seek would follow it
             lock.lock(); backlog.clear(); lock.unlock()
         }
     }
@@ -122,7 +122,7 @@ final class SoundPlayer {
         guard s.on else { enhancer = nil; return }
         guard let ch = buf.floatChannelData else { return }
         let rate = Int(buf.format.sampleRate), n = Int(buf.frameLength), chans = Int(buf.format.channelCount)
-        if enhancer?.rate != rate { enhancer = Enhancer(rate: rate, settings: s) }
+        if enhancer?.rate != max(rate, 4000) { enhancer = Enhancer(rate: rate, settings: s) }
         guard let e = enhancer, n > 0, chans > 0 else { return }
         e.settings = s
         var x = [Float](repeating: 0, count: n)

@@ -89,6 +89,36 @@ Camdwell shows video from IP cameras on the user's own network, which a reviewer
 4. Camdwell Plus is under Settings (the gear), Camdwell Plus. Demonstration cameras do not count towards the free limit of four.
 The Local Network permission is used to find cameras on the user's network. The Photos permission is add-only and is asked for when a snapshot or video is first saved. The app collects no data and has no account.
 
+## Update 1.0.11: ready to submit once 1.0 is approved
+
+Build: 1.0.11 (17), already in TestFlight. Steps in App Store Connect: add version 1.0.11, choose build 17, paste the
+What's New text, replace the description with the one above (it gains one line, the sound enhancer), add
+`iphone-6-enhancer.jpg` (1320×2868, the 6.9" size) and `ipad-6-enhancer.jpg` (2064×2752, the 13" size) after the
+existing screenshots, leave "Sign-in required" unticked, keep the Notes for App Review, submit.
+
+### What's New in This Version (4000)
+SOUND ENHANCER
+Camera microphones are small and far from whoever is speaking. With a camera open and its sound on, tap the waveform button to clean the sound up. Five amounts are adjusted by ear while you listen: noise reduction, room echo, voice clarity, loudness and rumble cut. It works on live and recorded sound, and on videos you save. Everything is done on your device.
+
+STEADIER LIVE VIDEO
+A live picture that arrives in bursts, as it does over a slow or busy connection, now plays at an even pace instead of stuttering.
+
+ONE CAMERA, LARGE
+• Swipe sideways to the next camera on the wall
+• Choose HD or SD for the camera on screen, and see the picture size and data rate as it plays
+• Turn and zoom can be set up from the large view
+
+FIXES
+• With the picture zoomed in, the buttons above and below it take their taps again
+• A faint Back arrow stays in full screen when the other buttons are hidden
+• The Face ID lock also covers a camera that was open
+• A login that a camera refused is not tried again by itself, so the camera does not lock the account
+• Live sound stays close behind the picture
+• A paused recording can be saved as a snapshot, and a video being saved shows a REC mark
+
+### Notes for App Review, added line for this update
+The sound enhancer needs a camera with a microphone. The demonstration cameras have no sound, so its button (a waveform beside the speaker) does not appear on them.
+
 ## What to test (TestFlight)
 Add your own cameras (Find Cameras), or try the demonstration cameras. Please tell us the make and model of any camera that is not found, refuses its login, or shows no picture.
 

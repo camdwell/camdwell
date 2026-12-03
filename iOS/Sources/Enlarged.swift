@@ -49,6 +49,7 @@ struct EnlargedScreen: View {
     @AppStorage("sound") private var sound = false
     @AppStorage(EnhancerSettings.keys.on) private var enhanceOn = false
     @State private var enhancing = false
+    @AppStorage("enhanceShown") private var enhanceShown = false
     /// Set when the camera could not deliver its full-quality picture and the lighter one is shown instead.
     @State private var lighter = false
     /// Looking back through the recorder: true while recorded footage (not the live picture) is on screen.
@@ -247,13 +248,24 @@ struct EnlargedScreen: View {
                 }
                 .accessibilityLabel(sound ? "Sound is on. Turn it off" : "Sound is off. Turn it on")
                 if sound {
-                    Button { enhancing = true } label: {
+                    // the enhancer is switched like the speaker beside it; its amounts are on a button of their own, which
+                    // is there while it is on. The first time it is switched on the amounts are shown, so they are found.
+                    Button {
+                        enhanceOn.toggle()
+                        if enhanceOn, !enhanceShown { enhanceShown = true; enhancing = true }
+                    } label: {
                         Image(systemName: "waveform").font(.title3).frame(width: 44, height: 44)
                             .background(enhanceOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle)
                     }
-                    .accessibilityLabel("Sound enhancer")
+                    .accessibilityLabel(enhanceOn ? "Sound enhancer is on. Turn it off" : "Sound enhancer is off. Turn it on")
                     .sheet(isPresented: $enhancing) {
-                        ScrollView { EnhancerPanel() }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+                        ScrollView { EnhancerPanel(camera: cam.id.uuidString, name: cam.name) }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+                    }
+                    if enhanceOn {
+                        Button { enhancing = true } label: {
+                            Image(systemName: "slider.horizontal.3").font(.title3).frame(width: 44, height: 44).background(.white.opacity(0.12), in: .circle)
+                        }
+                        .accessibilityLabel("Adjust the sound enhancer")
                     }
                 }
             }

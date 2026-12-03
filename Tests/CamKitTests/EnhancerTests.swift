@@ -148,6 +148,41 @@ final class EnhancerTests: XCTestCase {
         XCTAssertLessThan(blocks[blocks.count / 2], db(x[(rate * 2)...]) - 25)
     }
 
+    /// A muted microphone, or a gap a camera fills with zeros, must not teach the enhancer that there is no noise.
+    func testSilenceBeforeOrDuringTheSoundDoesNotSwitchNoiseReductionOff() {
+        let rate = 8000
+        var r = Rand()
+        let hiss = (0..<(rate * 4)).map { _ in 0.03 * r.next() }
+        let zeros = [Float](repeating: 0, count: rate * 12)
+        let s = EnhancerSettings(on: true, noise: 1, voice: 0, boost: 0, rumble: 0, echo: 0)
+        // silence first, then hiss
+        let a = run(Enhancer(rate: rate, settings: s), [Float](repeating: 0, count: rate) + hiss)
+        XCTAssertLessThan(db(a[(rate * 3)...]), db(hiss[(rate * 2)...]) - 20)
+        // hiss, twelve seconds of nothing, hiss again: within a second it is turned down as before
+        let b = run(Enhancer(rate: rate, settings: s), hiss + zeros + hiss)
+        XCTAssertLessThan(db(b[(rate * 17)...]), db(hiss[(rate * 2)...]) - 20)
+    }
+
+    func testOneBadSampleDoesNotSpoilWhatFollows() {
+        let rate = 8000
+        var x = speechOverHiss(rate: rate, seconds: 3, tone: 0.2, hiss: 0.03)
+        x[4000] = .nan; x[4001] = .infinity; x[4002] = -1e30
+        let y = run(Enhancer(rate: rate, settings: EnhancerSettings(on: true, noise: 0.5, voice: 0.5, boost: 0.5, rumble: 0.5, echo: 0.5)), x)
+        XCTAssertTrue(y.allSatisfy { $0.isFinite && abs($0) <= 1 })
+        XCTAssertGreaterThan(db(y[(rate * 2)...]), -60)                        // and there is still sound afterwards
+    }
+
+    /// With nothing but hiss coming in, Loudness has nothing to bring up.
+    func testLoudnessLeavesHissAlone() {
+        let rate = 8000
+        var r = Rand()
+        let hiss = (0..<(rate * 30)).map { _ in 0.004 * r.next() }
+        for noise in [0.0, 0.15] {
+            let y = run(Enhancer(rate: rate, settings: EnhancerSettings(on: true, noise: noise, voice: 0, boost: 1, rumble: 0, echo: 0)), hiss)
+            XCTAssertLessThan(db(y[(rate * 20)...]), db(hiss[(rate * 20)...]) + 3, "noise \(noise)")
+        }
+    }
+
     func testSavedSettings() {
         let d = UserDefaults(suiteName: "enhancer-test-\(UUID().uuidString)")!
         XCTAssertEqual(EnhancerSettings.saved(d), EnhancerSettings())
