@@ -15,7 +15,9 @@ public struct EnhancerSettings: Equatable {
     /// Turns down the ring of the room that follows every sound, which is what makes a far-off voice sound hollow.
     public var echo: Double
 
-    public init(on: Bool = false, noise: Double = 0.7, voice: Double = 0.5, boost: Double = 0.5, rumble: Double = 0.4, echo: Double = 0.5) {
+    // The starting amounts are the ones found by ear on real cameras: a light hand with the noise, which is where
+    // too much does the most harm.
+    public init(on: Bool = false, noise: Double = 0.15, voice: Double = 0.7, boost: Double = 0.45, rumble: Double = 0.5, echo: Double = 0.25) {
         self.on = on; self.noise = noise; self.voice = voice; self.boost = boost; self.rumble = rumble; self.echo = echo
     }
 

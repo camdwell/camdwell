@@ -153,7 +153,7 @@ final class EnhancerTests: XCTestCase {
         XCTAssertEqual(EnhancerSettings.saved(d), EnhancerSettings())
         d.set(true, forKey: EnhancerSettings.keys.on); d.set(0.9, forKey: EnhancerSettings.keys.noise); d.set(7.0, forKey: EnhancerSettings.keys.boost)
         let s = EnhancerSettings.saved(d)
-        XCTAssertTrue(s.on); XCTAssertEqual(s.echo, 0.5); XCTAssertEqual(s.noise, 0.9); XCTAssertEqual(s.boost, 1); XCTAssertEqual(s.voice, 0.5)
+        XCTAssertTrue(s.on); XCTAssertEqual(s.echo, 0.25); XCTAssertEqual(s.noise, 0.9); XCTAssertEqual(s.boost, 1); XCTAssertEqual(s.voice, 0.7)
     }
 }
 #endif
