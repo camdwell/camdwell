@@ -38,6 +38,9 @@ struct Camera: Codable {
     var ptzHost: String?
     var ptzUser: String?
     var ptzPassword: String?
+    /// For a camera on a recorder's coax input: the recorder channel that turn-and-zoom commands are sent through
+    /// (the recorder is `nvrHost`, its login is kept with the settings).
+    var ptzChannel: Int?
     /// The sound this camera was last heard to send ("aac" or "pcm", and its rate), remembered so that a camera
     /// that is only connected while someone watches can still be offered with its speaker button.
     var audioKind: String?
@@ -369,6 +372,7 @@ final class Server {
         v?.stop()
     }
     private var ptz = [String: OnvifClient]()
+    private var chanPTZ = [String: RecorderPTZ]()
     let events: EventLog
     /// Detections from outside: their rules' state and what has happened to them.
     let hooks = HookDesk()
@@ -608,7 +612,7 @@ final class Server {
         }
         return ["lookBack": c.liveOnly == true ? (viaRecorder || archive?.folder(ip: c.ip, name: c.name) != nil) : (rec != nil || archive?.folder(ip: c.ip, name: c.name) != nil), "recorder": c.nvrHost ?? "", "group": c.group ?? "", "liveOnly": c.liveOnly ?? false,
                 "id": c.id, "name": c.name, "ip": c.ip, "maker": c.maker ?? "", "model": c.model ?? "", "live": i?.live ?? false, "status": i?.status ?? "Starting…",
-                "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": c.ptzProfile != nil && c.ptzService != nil,
+                "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": (c.ptzProfile != nil && c.ptzService != nil) || (c.ptzChannel != nil && viaRecorder),
                 "trouble": i?.trouble ?? "", "detect": c.detect ?? "", "audio": kind, "audioRate": rate]
     }
 
@@ -733,7 +737,25 @@ final class Server {
             let b = body(r)
             guard let id = b["id"] as? String, store.all().contains(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
             let address = b["address"] as? String ?? "", user = (b["user"] as? String ?? "").trimmingCharacters(in: .whitespaces), pass = b["password"] as? String ?? ""
+            if b["recorder"] as? Bool == true {
+                // a camera on a recorder's coax input: the recorder passes the commands on, with the login already saved for it
+                guard let cam = store.all().first(where: { $0.id == id }), let host = cam.nvrHost, cam.nvrVendor == "hik", let n = Int(cam.nvrTrack ?? ""), n >= 100 else {
+                    fail(r, "400 Bad Request", "This camera is not on a Hikvision recorder that Camdwell knows."); return }
+                guard let login = store.current().recorders?[host], let u = login["user"], let p = login["pass"], let c = RecorderPTZ(host: host, channel: n / 100, Credentials(user: u, password: p)) else {
+                    fail(r, "400 Bad Request", "Save the recorder's login first."); return }
+                switch c.known() {
+                case nil: fail(r, "502 Bad Gateway", "The recorder did not answer.")
+                case false?: fail(r, "400 Bad Request", "The recorder cannot turn the camera on that channel.")
+                case true?:
+                    store.update { cs in if let i = cs.firstIndex(where: { $0.id == id }) { cs[i].ptzChannel = n / 100 } }
+                    lock.lock(); chanPTZ[id] = nil; lock.unlock()
+                    json(r, ["ok": true])
+                }
+                return
+            }
             if address.isEmpty {
+                store.update { cs in if let i = cs.firstIndex(where: { $0.id == id }) { cs[i].ptzChannel = nil } }
+                lock.lock(); chanPTZ[id] = nil; lock.unlock()
                 store.update { cs in if let i = cs.firstIndex(where: { $0.id == id }), cs[i].ptzHost != nil { cs[i].ptzHost = nil; cs[i].ptzUser = nil; cs[i].ptzPassword = nil; cs[i].onvif = nil; cs[i].ptzService = nil; cs[i].ptzProfile = nil } }
                 lock.lock(); ptz[id] = nil; lock.unlock()
                 json(r, ["ok": true]); return
@@ -752,6 +774,7 @@ final class Server {
             }
         case ("POST", "/api/recorder-login"):
             let b = body(r)
+            lock.lock(); chanPTZ.removeAll(); lock.unlock()      // a changed login is used from the next command on
             guard let host = (b["host"] as? String)?.trimmingCharacters(in: .whitespaces), ipValue(host) != nil || host.contains(".") else { fail(r, "400 Bad Request", "Which recorder?"); return }
             let user = (b["user"] as? String ?? "").trimmingCharacters(in: .whitespaces), pass = b["password"] as? String ?? ""
             store.updateSettings { s in
@@ -890,11 +913,18 @@ final class Server {
             store.updateSettings { $0.salt = salt; $0.passwordHash = passwordHash(n, salt: salt); $0.sessions = [] }     // every browser is signed out
             json(r, ["ok": true], extra: newSession(r))
         case ("GET", "/api/ptz"):
+            if let c = chanPTZFor(r.query["id"] ?? "") { json(r, ["presets": c.presets().map { ["id": $0.id, "name": $0.name] }]); return }
             guard let (c, cam, svc, profile) = ptzFor(r.query["id"] ?? "") else { fail(r, "404 Not Found", "That camera cannot turn."); return }
             _ = cam
             json(r, ["presets": c.presets(service: svc, profile: profile).map { ["id": $0.id, "name": $0.name] }])
         case ("POST", "/api/ptz"):
             let b = body(r)
+            if let c = chanPTZFor(b["id"] as? String ?? "") {
+                func v(_ k: String) -> Double { min(max((b[k] as? Double) ?? 0, -1), 1) }
+                let ok = (b["preset"] as? String).map { c.goto(preset: $0) } ?? (b["stop"] as? Bool == true ? c.stop() : c.move(pan: v("pan"), tilt: v("tilt"), zoom: v("zoom")))
+                if ok { json(r, ["ok": true]) } else { fail(r, "502 Bad Gateway", "The recorder did not accept that.") }
+                return
+            }
             guard let (c, _, svc, profile) = ptzFor(b["id"] as? String ?? "") else { fail(r, "404 Not Found", "That camera cannot turn."); return }
             var ok = false
             if let p = b["preset"] as? String { ok = c.goto(service: svc, profile: profile, preset: p) }
@@ -907,6 +937,17 @@ final class Server {
         default:
             fail(r, "404 Not Found", "There is nothing at that address.")
         }
+    }
+
+    /// The way to turn a camera through its recorder, for a camera set up that way.
+    private func chanPTZFor(_ id: String) -> RecorderPTZ? {
+        guard let cam = store.all().first(where: { $0.id == id }), let n = cam.ptzChannel, let host = cam.nvrHost,
+              let login = store.current().recorders?[host], let u = login["user"], let p = login["pass"] else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        if let c = chanPTZ[id] { return c }
+        let c = RecorderPTZ(host: host, channel: n, Credentials(user: u, password: p))
+        chanPTZ[id] = c
+        return c
     }
 
     private func ptzFor(_ id: String) -> (OnvifClient, Camera, URL, String)? {
