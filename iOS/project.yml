@@ -64,3 +64,34 @@ targets:
         Debug:
           # test hooks (--dev-...); a release build has none
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEVTOOLS DEBUG
+  # touches on the large view, made the way a finger makes them (scheme CamdwellUI)
+  CamdwellUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Camdwell
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.stephentemkin.camdwell.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        DEVELOPMENT_TEAM: 264RG4C7C6
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: Camdwell
+schemes:
+  Camdwell:
+    build:
+      targets:
+        Camdwell: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  CamdwellUI:
+    build:
+      targets:
+        Camdwell: all
+        CamdwellUITests: [test]
+    test:
+      config: Debug
+      targets: [CamdwellUITests]

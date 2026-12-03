@@ -110,28 +110,22 @@ struct EnlargedScreen: View {
                     }
                     .ignoresSafeArea()
                 } else { video.ignoresSafeArea() }
-                if !bare {
-                    VStack {
-                        HStack(alignment: .top) {
-                            round("chevron.down", "Back to all cameras") { dismiss() }
-                            if !streamWords.isEmpty {
-                                Text(streamWords).font(.caption.weight(.medium)).monospacedDigit().padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(.black.opacity(0.45), in: .capsule).padding(.top, 8)
-                                    .accessibilityLabel("Stream: \(streamWords)")
-                            }
-                            Spacer()
-                            if full { round("arrow.down.right.and.arrow.up.left", "Leave full screen") { withAnimation { full = false; panel = false } } }
-                            if !panel { round("slider.horizontal.3", "Show the controls") { withAnimation { panel = true } } }
+                // In full screen a tap hides the buttons over the picture; the way back never goes, it only fades.
+                VStack {
+                    HStack(alignment: .top) {
+                        round("chevron.down", "Back to all cameras", faint: bare) { dismiss() }
+                        if !bare, !streamWords.isEmpty {
+                            Text(streamWords).font(.caption.weight(.medium)).monospacedDigit().padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(.black.opacity(0.45), in: .capsule).padding(.top, 8)
+                                .accessibilityLabel("Stream: \(streamWords)")
                         }
                         Spacer()
+                        if !bare, full { round("arrow.down.right.and.arrow.up.left", "Leave full screen") { withAnimation { full = false; panel = false } } }
+                        if !bare, !panel { round("slider.horizontal.3", "Show the controls") { withAnimation { panel = true } } }
                     }
-                    .padding(.horizontal, 6).padding(.top, 8)
+                    Spacer()
                 }
-                if bare {
-                    // the buttons are hidden, but the way out never is
-                    VStack { HStack { round("chevron.down", "Back to all cameras") { dismiss() }.opacity(0.45); Spacer() }; Spacer() }
-                        .padding(.horizontal, 6).padding(.top, 8)
-                }
+                .padding(.horizontal, 6).padding(.top, 8)
                 if panel {
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
@@ -199,8 +193,11 @@ struct EnlargedScreen: View {
     private struct Named: Identifiable { let id: String }
 
     /// A round button that sits over the picture.
-    private func round(_ icon: String, _ says: String, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) { Image(systemName: icon).font(.title3.weight(.semibold)).frame(width: 44, height: 44).background(.black.opacity(0.45), in: .circle) }
+    private func round(_ icon: String, _ says: String, faint: Bool = false, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Image(systemName: icon).font(.title3.weight(.semibold)).foregroundStyle(.white.opacity(faint ? 0.55 : 1)).frame(width: 44, height: 44)
+                .background(.black.opacity(faint ? 0.25 : 0.45), in: .circle).contentShape(.circle)
+        }
             .accessibilityLabel(says)
     }
 

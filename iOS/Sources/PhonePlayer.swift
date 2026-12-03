@@ -87,6 +87,13 @@ final class LivePlayer: ObservableObject {
     /// Set when the camera or server refused the login: nothing more is asked until the login changes or the user
     /// asks, because a device counts wrong passwords and locks the account. (Player's queue.)
     private var refusedLogin = false
+    /// Logins that were refused, remembered across players: a wall tile gets a new player each time it scrolls back
+    /// into view, and that must not offer the same wrong password again.
+    private static var refusedKeys = Set<String>()
+    private static let refusedLock = NSLock()
+    private static func key(_ url: URL, _ c: Credentials?) -> String { "\(url.host ?? "")|\(url.port ?? 0)|\(c?.user ?? "")|\(c?.password.hashValue ?? 0)" }
+    private static func refused(_ k: String) -> Bool { refusedLock.lock(); defer { refusedLock.unlock() }; return refusedKeys.contains(k) }
+    private static func setRefused(_ k: String, _ on: Bool) { refusedLock.lock(); if on { refusedKeys.insert(k) } else { refusedKeys.remove(k) }; refusedLock.unlock() }
     /// When the last picture arrived (player's queue).
     private var lastPicture = 0.0
 
@@ -98,13 +105,23 @@ final class LivePlayer: ObservableObject {
             if same, self.refusedLogin { return }
             guard !same || (self.client == nil && self.server == nil && self.demo == nil) else { return }
             self.url = url; self.creds = creds; self.refusedLogin = false
+            // a direct camera that has already refused this very login is not asked again by another tile
+            if url.scheme == "rtsp", LivePlayer.refused(LivePlayer.key(url, creds)) {
+                self.refusedLogin = true
+                self.say("The camera refused its login. The password may have been changed.", live: false, halted: true)
+                return
+            }
             self.connect()
         }
     }
 
     /// The user asked for another try (Try Again, or a login saved afresh): one attempt, also after a refusal.
     func retry() {
-        q.async { if self.url != nil { self.refusedLogin = false; self.failures = 0; self.connect() } }
+        q.async {
+            guard let u = self.url else { return }
+            LivePlayer.setRefused(LivePlayer.key(u, self.creds), false)
+            self.refusedLogin = false; self.failures = 0; self.connect()
+        }
     }
 
     /// The same, if what is playing comes from this server (its password has just been accepted).
@@ -242,7 +259,7 @@ final class LivePlayer: ObservableObject {
             self.say(refused ? "The camera refused its login. The password may have been changed." : "No picture: \(LivePlayer.plain(why)). Trying again…", live: false, halted: refused)
             // a refused login is not tried again by itself (cameras count wrong passwords and lock the account);
             // anything else is retried, less and less often
-            if refused { self.refusedLogin = true; return }
+            if refused { self.refusedLogin = true; if let u = self.url { LivePlayer.setRefused(LivePlayer.key(u, self.creds), true) }; return }
             self.failures += 1
             let wait = min(3.0 * Double(self.failures), 30)
             self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
@@ -309,7 +326,7 @@ final class LivePlayer: ObservableObject {
             let refused = c?.loginRefused == true
             self.say("No picture: \(LivePlayer.plain(why))." + (refused ? "" : " Trying again…"), live: false, halted: refused)
             // a refused sign-in is not tried again by itself: a server shuts everyone out after a few wrong passwords
-            if refused { self.refusedLogin = true; return }
+            if refused { self.refusedLogin = true; if let u = self.url { LivePlayer.setRefused(LivePlayer.key(u, self.creds), true) }; return }
             self.failures += 1
             // recorded footage that has run out is not asked for again and again
             if url.path.hasPrefix("/play/"), self.drawn > 0 { DispatchQueue.main.async { self.ended = true }; return }
@@ -442,7 +459,7 @@ final class LivePlayer: ObservableObject {
         guard let c else { DispatchQueue.main.async { done?(nil) }; return }
         c.finish { url in DispatchQueue.main.async { if let done { done(url) } else if let told = LivePlayer.interrupted { told(url) }
             // nobody is there to be told (the view was closed or moved to another camera): the video is still kept
-            else if let url { PhotoShelf.save(video: url) { _ in } } } } }
+            else if let url { PhotoShelf.save(video: url) { _ in } } } }
     }
     /// Told when a video being saved ended by itself (the picture's format changed, the ten-minute limit, the view closed).
     static var interrupted: ((URL?) -> Void)?
