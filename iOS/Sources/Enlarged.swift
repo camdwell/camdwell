@@ -342,8 +342,9 @@ struct EnlargedScreen: View {
                 else { PhonePTZPad(cam: cam) }
             } else if cam.mainURL != nil, cam.server == nil, !Library.isDemo(cam), !recorded {
                 // a stream added by its address can be given turn and zoom from here, where it would be used
-                Button { steering = true } label: { Label("Set Up Turn and Zoom…", systemImage: "arrow.up.and.down.and.arrow.left.and.right").frame(maxWidth: .infinity, minHeight: 30) }
-                    .buttonStyle(.bordered).font(.footnote)
+                // (said quietly: most cameras added this way do not turn)
+                Button { steering = true } label: { Label("Set Up Turn and Zoom…", systemImage: "arrow.up.and.down.and.arrow.left.and.right").frame(minHeight: 44) }
+                    .buttonStyle(.borderless).font(.footnote).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity)
