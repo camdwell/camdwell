@@ -120,7 +120,6 @@ FIXES
 
 ### Notes for App Review, added line for this update
 The sound enhancer needs a camera with a microphone. The demonstration cameras have no sound, so its button (a waveform beside the speaker) does not appear on them.
-Taking a new `iphone-6-enhancer.jpg` and `ipad-6-enhancer.jpg` from build 18 is still to do: the ones in the repo show build 17's panel.
 
 ## What to test (TestFlight)
 Add your own cameras (Find Cameras), or try the demonstration cameras. Please tell us the make and model of any camera that is not found, refuses its login, or shows no picture.
