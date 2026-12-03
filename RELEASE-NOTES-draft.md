@@ -59,6 +59,22 @@ The detail is in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
   Snapshots. The newest are listed there, and Show more lists older ones.
 - `GET /api/snapshots` lists them and `GET /snapshot/<id>.jpg` serves one.
 
+### One camera, large: the next camera, and HD or SD
+
+- With a camera open large, the left and right arrow keys (web page and Mac app) or a sideways swipe (iPhone and
+  iPad) move to the camera before or after it on the wall. Past the last comes the first. The web page and the Mac
+  app also have two small buttons for it. In the Mac app the timeline's ten-second steps take Shift while a camera
+  is open, because the plain arrows now change camera.
+- The large view has HD and SD buttons where a camera has two streams, for the live picture and for recordings,
+  and a line that says what is playing, such as "HD · 2560×1440 · 5.8 Mbit/s". The choice is kept from one camera
+  to the next. Until it is first made, things are as before: the web page and cameras that come through a server
+  show the lighter stream, and cameras a device reaches itself show the full-quality one.
+- On the server, HD for a live camera is a connection of its own to the camera for as long as someone watches.
+  Recordings play in full quality when asked, where full-quality footage exists. A recorder that keeps no lighter
+  footage plays its full-quality footage, and a full-quality stream that does not arrive gives way to the lighter.
+- A camera on a Hikvision recorder's coax input can be turned and zoomed through the recorder: "Add turn and
+  zoom…" under the camera in the web page.
+
 ### Mac and iPhone apps
 
 - Live sound that has fallen behind the picture is let go to catch up, so what you hear stays close to what you

@@ -30,10 +30,20 @@ Expect rough edges and please report what does not work.
   while you look at it and is not recorded, which suits cameras that a recorder already keeps.
 - **Snapshots and sharing.** Save or share the picture as it is now from the large view (Mac app, web page, iPhone);
   the iPhone app also saves a video of what is shown to Photos, exactly as the camera sent it.
+- **From one camera to the next.** With a camera open large, move to the one before or after it on the wall: swipe
+  sideways on iPhone and iPad, press the left and right arrow keys in the Mac app and on the web page. Past the last
+  camera comes the first. (In the Mac app the timeline's ten-second steps take Shift while a camera is open.)
+- **HD or SD, and what it costs.** Where a camera has a full-quality stream and a lighter one, the large view has
+  HD and SD buttons, for the live picture and for recordings, and says what is playing: the stream, the size of its
+  picture and how much data it uses, for example "HD · 2560×1440 · 5.8 Mbit/s". The choice is kept from one camera
+  to the next. A stream that does not arrive gives way to the other, and the view says so.
 - **Tiles your way.** Let Camdwell fit every camera on the screen, or choose how many sit side by side.
 - **Turn and zoom through a relay.** A camera shown through a relay or a recorder can be given its own address and
   login (right-click or long-press its tile, Turn and Zoom…), so its controls and saved views work in the Mac and
   iPhone apps.
+- **Turn and zoom through a Hikvision recorder (Linux server).** A camera on a recorder's coax input is turned by
+  the recorder itself: open the camera large in the web page and press "Add turn and zoom…". It uses the recorder
+  login already saved for looking back.
 - **Look back through a recorder (Mac and iPhone apps, early).** A camera that names its Hikvision or Uniview
   recorder can play that recorder's footage from a time you pick. Partly set up by hand for now; see the release notes.
 - **Pan, tilt and zoom** for cameras that support it, with their saved positions.
@@ -141,7 +151,8 @@ the code:
 <a href="https://testflight.apple.com/join/R3EPhBHa"><img src="docs/testflight-qr.png" width="160" alt="QR code for the Camdwell TestFlight beta"></a>
 
 It needs iOS or iPadOS 17 or later. The app finds cameras and signs in, shows walls and a large view with sound, pinch
-zoom, turn and zoom and recorder look-back, and can bring in the camera list from the Mac app (File > Export Camera
+zoom, a sideways swipe to the next camera, a choice of HD or SD with the data rate shown, turn and zoom and recorder
+look-back, and can bring in the camera list from the Mac app (File > Export Camera
 List). It is free for up to four cameras; Camdwell Plus is a single purchase that shows as many as you have. It does
 not record: it plays what a Camdwell server or a recorder kept.
 

@@ -19,6 +19,8 @@ FIND AND WATCH
 • Works with cameras and recorders that speak the common standards (RTSP and ONVIF), including Hikvision, Uniview, Dahua, Reolink, Tapo, Aqara and many more
 • Every camera live on one wall; choose how many sit side by side
 • Tap a camera to see it large, in full quality, with sound
+• Swipe sideways to the next camera on the wall
+• Choose HD or SD for the camera on screen, and see the picture size and data rate as it plays
 • Pinch to zoom and drag to look around; turn the phone for a full-screen picture
 
 WALLS
@@ -81,7 +83,7 @@ Description (45): Watch as many cameras as you have. Paid once.
 ## Notes for App Review
 Camdwell shows video from IP cameras on the user's own network, which a reviewer will not have. To see the app working:
 1. On the welcome screen tap "Try it with demonstration cameras". Six sample pictures that ship inside the app appear on a wall called Demo.
-2. Tap any tile to open it large. Snapshot, Video and Share are under the picture. Pinch to zoom, drag to move, turn the device for a full-screen picture.
+2. Tap any tile to open it large. Swipe sideways for the next camera. Snapshot, Video and Share are under the picture. Pinch to zoom, drag to move, turn the device for a full-screen picture.
 3. The grid button at the top right chooses how many tiles sit side by side.
 4. Camdwell Plus is under Settings (the gear), Camdwell Plus. Demonstration cameras do not count towards the free limit of four.
 The Local Network permission is used to find cameras on the user's network. The Photos permission is add-only and is asked for when a snapshot or video is first saved. The app collects no data and has no account.
