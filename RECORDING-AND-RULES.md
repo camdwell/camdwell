@@ -24,7 +24,11 @@ files. Any player that opens MP4 opens them. Nothing is re-encoded: the video is
 
 It is **off** until you choose a folder. No camera is recorded until you tick it.
 
-It takes a second connection to each chosen camera, beside the one the wall uses. Some cameras allow only a few
+It takes a second connection to each chosen camera, beside the one the wall uses.
+
+View-only cameras (the tick box in the page that says do not record it) are about the smaller recording and the
+movement checks. Full-quality recording makes its own connection, so a view-only camera that you tick here is
+recorded in full quality all the same. Some cameras allow only a few
 connections at once.
 
 ### Where the files go
@@ -62,7 +66,7 @@ of the README and the comments in `packaging/camdwell.service`.
 | Days | Per camera, 1 to 365. The standard is 5 days. A file is deleted when all of it is older than the limit. |
 | Size | Per camera, in GB (1 to 100,000), through the web address only: the page has no box for it. No limit is set unless you give one. The oldest files go first. |
 | Disk running low | Camdwell never takes the disk down to its last bytes. It keeps free space of 5 GB or a twentieth of the disk, whichever is more (on a small disk, a quarter). Below that, the oldest file of all, whichever camera it belongs to, is deleted first. The page then says Camdwell is keeping less than you asked for. |
-| File size | A file is ended early if it reaches about 3.5 GB, or if the camera sends no complete picture for a long while. |
+| File size | A file is ended early if it reaches about 3.5 GB. A file that has run for 30 minutes with no complete picture to end it on is also ended, and what follows is let go until a complete picture comes. |
 | Slow disk | Each camera has its own waiting line, up to 48 MB. If the disk cannot keep up, pictures are let go and counted rather than holding up the camera's connection. |
 
 Switching a camera off, or switching full-quality recording off, does not delete anything. What was recorded stays
@@ -130,16 +134,19 @@ player in a page, not for saving: use a clip for that.
 
 `GET /api/footage?from=&to=`
 
-It lists, for each camera, the stretches where full-quality footage exists. `from` and `to` default to the last
-24 hours. A gap of more than two seconds shows as a break. A camera with nothing in the range is left out. At
-most 2,000 stretches are given per camera, the newest.
+It lists, for each camera, the stretches where footage exists: `full` for full-quality footage and `small` for the
+smaller recording. `from` and `to` default to the last 24 hours (and a minute ahead). A gap of more than two
+seconds shows as a break. A camera with nothing in the range is left out, and a list with nothing in it is left
+out. At most 2,000 stretches are given in each list, the newest.
 
     curl -b jar.txt 'http://SERVER:8719/api/footage?from=1764500000&to=1764600000'
 
-The answer looks like `{"now": 1764600100, "cameras": [{"id": "CAM", "full": [[1764500020, 1764512000]]}]}`.
+The answer looks like
+`{"now": 1764600100, "cameras": [{"id": "CAM", "full": [[1764500020, 1764512000]], "small": [[1764590000, 1764600100]]}]}`.
 
-The page uses this to draw a thin band under its timeline. The timeline reaches back to the oldest full-quality
-footage, even when the smaller recording is off. If the smaller recording is off and there is no full-quality
+The page asks for the last 400 days and uses the answer to draw a thin band under its timeline (for the camera
+that is enlarged, or for all of them together). The timeline reaches back to the oldest full-quality footage in
+that time, even when the smaller recording is off. If the smaller recording is off and there is no full-quality
 footage, the page says there is nothing to look back at.
 
 ## Saving a clip
@@ -151,15 +158,17 @@ footage, the page says there is nothing to look back at.
 | `from` | The start. The clip begins at the complete picture at or just before this moment, or, if nothing was recorded then, at the first footage after it. |
 | `to` | The end. It must be later than `from`, and no more than an hour after it. |
 
-The answer is one MP4 file, sent as a download named like `Front door 2026-12-01 17.11.05.mp4` (camera name and
-the start in the server's time zone). It has the pictures and the camera's sound exactly as recorded, with their
+The answer is one MP4 file, sent as a download named like `Front door 2026-12-01 17.11.05.mp4`: the camera's name
+(letters, numbers, spaces, `-` and `_` are kept, anything else becomes `_`) and the moment the clip really begins,
+in the server's own time zone. That moment is the complete picture the clip starts at, which can be a little
+before the `from` you asked for. It has the pictures and the camera's sound exactly as recorded, with their
 timing unchanged.
 
     curl -b jar.txt -o clip.mp4 'http://SERVER:8719/export/CAM.mp4?from=1764600000&to=1764600300'
 
 In the web page, while you look back, there is a Save clip button with a camera and a length (1, 5 or 15
 minutes), counted from the time shown. It is hidden on narrow screens (760 pixels wide or less) and appears only
-when some camera has full-quality footage.
+when some camera has full-quality footage. Through the web address a clip can be any length up to an hour.
 
 The clip is sent as it is read from the disk, so a download that is stopped leaves a shorter file.
 
@@ -176,18 +185,22 @@ an hour.
   point.
 - Look-back **sound**: the page plays the sound that goes with the footage. It comes from the ordinary recording
   when that holds the moment, and otherwise from the full-quality files themselves.
-- The footage band shows full-quality footage only, not the smaller recording.
-- The first seconds after a server start may have sound slightly out of step with the picture: see the next
+- The footage band in the page shows the smaller recording as well as full-quality footage. Save clip needs
+  full-quality footage.
+- Just after a server start, sound may be slightly out of step with the picture for a short while: see the next
   section.
-- Full-quality recording is in the Linux server. The Mac app does not have it.
+- Full-quality recording is in the Linux server. The Mac app does not have it, and neither app can save a clip.
+  When the Mac and iPhone apps look back through a Camdwell server they ask for the recording without `q=full`,
+  so they are given full-quality footage only when the smaller recording does not hold the moment.
 
 ### Why picture and sound stay together
 
 A camera's clock is never quite the server's, and some cameras number their pictures as if they sent 25 a
 second whatever they really send. Left alone, the pictures would fall behind the sound again and again.
-Camdwell learns how fast each camera's clock really runs, over many short pieces of video, and makes each
-picture a little longer or shorter to match real time. Until it has learned, which takes some time after a start,
-the match can be a little off.
+Camdwell learns how fast each camera's clock really runs, measured over many short pieces of video, and makes
+each picture a little longer or shorter to match real time. The first few measurements after a start are taken at
+their word, so that a camera whose clock is far out is not far out for long. For a short while after a start the
+match can still be a little off.
 
 ## Rules and detections from outside
 
@@ -242,7 +255,8 @@ server's time zone.
       -d '{"add":{"camera":"CAM","label":"person","cooldown":10}}' http://SERVER:8719/api/hooks
 
 Treat a rule's token like a password. It travels in the address, so it can show up in the logs of any proxy on
-the way. Anyone who has it can mark that camera.
+the way. Anyone who has it can mark that camera. Camdwell has no setting that limits who may call the detection address:
+if you want that, do it in your firewall or in a proxy in front of Camdwell.
 
 ### How an outside detector posts a detection
 
@@ -266,12 +280,14 @@ Anything in the body of a `POST` is ignored. Only the token counts.
 2. A second call within the **cooldown** (8 seconds unless changed) joins the event the rule just made, adding to
    its end. Nothing else happens then: no new picture, and no call to the Also tell address. An event that has
    run ten minutes does not grow further: the next call starts a new one.
-3. If another event is already going on that camera (from movement, or from another rule), the rule's label is
-   added to it. Otherwise a new event begins. Either way it shows on the timeline and in the Events list.
+3. If another event on that camera is still going (it ended in the last 15 seconds and has run under ten minutes),
+   from movement or from another rule, the rule's label is added to it. Otherwise a new event begins. Either way it shows on the timeline and in the Events list.
 4. If the rule keeps a picture, Camdwell takes the newest complete picture of the camera (from the full-quality
    stream when that is being recorded, else from the one the wall uses) and attaches it to the event. A copy goes
    into the snapshot library. If the camera has sent no picture in the last half minute, or two pictures are
    already being made, the event has no picture.
+   A view-only camera has no picture of its own unless someone is looking at it or it is recorded in full
+   quality, so a rule on one may get no picture.
 5. If the rule has an **Also tell** address, Camdwell tells it.
 
 If a call arrives while an earlier call for the same rule is still waiting its turn, it adds nothing. A burst of

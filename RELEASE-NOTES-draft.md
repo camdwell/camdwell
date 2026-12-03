@@ -37,8 +37,9 @@ The detail is in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
 
 - Full-quality footage is played when you ask for it (`/play/<id>.mp4?t=&q=full`) and when the smaller
   recording does not hold the moment.
-- `GET /api/footage` says where full-quality footage exists. The page draws it as a thin band under the
-  timeline, and the timeline reaches back to the oldest of it, even when the smaller recording is off.
+- `GET /api/footage` says where footage exists, full-quality and smaller recording. The page draws it as a thin
+  band under the timeline, and the timeline reaches back to the oldest full-quality footage (up to 400 days),
+  even when the smaller recording is off.
 - `GET /export/<id>.mp4?from=&to=` gives a stretch of up to an hour as one MP4 file, with the pictures and the
   camera's sound exactly as recorded. In the page, Save clip appears while you look back (it is hidden on narrow
   screens).
@@ -67,12 +68,21 @@ The detail is in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
 
 These are smaller changes made since the last release. Check each before publishing.
 
-- A picture decoder that sticks is stopped after fifteen seconds, so that whatever waits for the picture is not
-  held up for ever.
-- The recording's free-space guard measures the disk afresh each time, and trusts the smaller of two figures.
-- The recorder has a writing queue of its own for each camera, and counts and shows every failed save.
+- When Camdwell makes a still picture with FFmpeg (for an event or a rule) and FFmpeg sticks, it is stopped after
+  fifteen seconds, so that whatever waits for the picture is not held up for ever.
+- The recording's free-space guard measures the disk afresh each time it checks. On the Mac it also trusts the
+  smaller of two figures (the space the system calls available and the space really free). The Mac app 0.4.4
+  already has this.
+- The ordinary recording has a writing queue of its own for each camera, and counts and shows every failed save
+  and every picture let go because the disk was slow.
 - Look-back through the recordings of a Synology Surveillance Station, and through a recorder's folder found
-  by a relay camera's name, with sound.
+  by a relay camera's name, with sound. The folder of Surveillance Station recordings is `/mnt/surveillance`
+  unless another is set.
+- Camera connections are more tolerant: a camera that hangs up is reconnected, Digest logins with SHA-256 work,
+  a stale login nonce is answered again, and a camera that does not finish its opening exchange within 30 seconds
+  is given up on. A placeholder maker name (such as NONE) is replaced by the brand the scan found, and unused
+  preset slots are left out of a camera's preset list.
+- On a phone-sized page the look-back controls no longer push the Live button off the screen.
 
 ## What changes for existing users
 
@@ -92,9 +102,10 @@ Nothing is switched on for you. After upgrading, a server that was working is wo
 - **Using a disk or share for full-quality recording.** The service may write only to its own folder and to folders
   you allow. Run `sudo systemctl edit camdwell` and add `[Service]` and `ReadWritePaths=-/mnt/recordings` (your
   path), then `sudo systemctl restart camdwell`. The `-` lets the service start when the share is away. A share
-  that is mounted only after Camdwell has started needs the service restarted. If you upgraded from an earlier
-  version, the service file is not replaced for you: the older line, without the `-`, still works, but the
-  service will not start while the folder is missing.
+  that is mounted only after Camdwell has started needs the service restarted. If you added the folder earlier without the `-`,
+  it still works, but the service will not start while that folder is missing: add the `-`. Running `install.sh`
+  again (the Linux download) replaces `/etc/systemd/system/camdwell.service` with the new one, and keeps what you
+  added with `systemctl edit`. The Proxmox update replaces only the program, not the service file.
 - **Cameras and connections.** Full-quality recording opens a second connection to each chosen camera. Some
   cameras allow only a few at once. Choose a few cameras first.
 - **Disk space.** Main streams are much larger than the smaller ones. Use the
@@ -103,6 +114,9 @@ Nothing is switched on for you. After upgrading, a server that was working is wo
   detector and Camdwell. Use **New address** if one leaks.
 - **The detection address needs no sign-in.** The token is the only key. If Camdwell is reachable from the internet,
   allow that address only from the machine that runs the detector.
-- **Downgrading.** The settings that this version adds are ignored by older versions. The full-quality files are
-  ordinary MP4 files and stay where they are.
+- **Downgrading.** An older version reads `settings.json` and ignores the settings this version added (the
+  full-quality folder and cameras, the rules, the snapshot limits). It also writes the file afresh whenever it
+  saves a setting, and what it did not know about is not written back, so those settings and the rules' secret
+  addresses can be lost. Keep a copy of `settings.json` before you downgrade. The full-quality files are ordinary
+  MP4 files and stay where they are.
 - **Looking back in full quality has sound in the page**, also for moments the ordinary recording no longer holds.

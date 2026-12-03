@@ -87,7 +87,8 @@ and choose the folder under Settings in the web page.
 
 The recording described above keeps the smaller stream that the wall shows. Full-quality recording keeps each
 chosen camera's best stream instead, with its sound, as ordinary MP4 files that any video player opens. It is
-off until you choose a folder, and it costs a second connection to each camera you choose.
+off until you choose a folder, and it costs a second connection to each camera you choose. A view-only camera
+that you tick here is still recorded in full quality: view-only applies to the smaller recording.
 
 To switch it on: connect the disk or share, open Settings in the web page, find Full-quality recording, type the
 folder's full path (for example `/mnt/recordings`), choose Use this folder, then tick the cameras to keep. A
