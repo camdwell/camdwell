@@ -12,20 +12,22 @@ public struct EnhancerSettings: Equatable {
     public var boost: Double
     /// Cuts rumble and wind below the range of speech.
     public var rumble: Double
+    /// Turns down the ring of the room that follows every sound, which is what makes a far-off voice sound hollow.
+    public var echo: Double
 
-    public init(on: Bool = false, noise: Double = 0.6, voice: Double = 0.5, boost: Double = 0.5, rumble: Double = 0.4) {
-        self.on = on; self.noise = noise; self.voice = voice; self.boost = boost; self.rumble = rumble
+    public init(on: Bool = false, noise: Double = 0.7, voice: Double = 0.5, boost: Double = 0.5, rumble: Double = 0.4, echo: Double = 0.5) {
+        self.on = on; self.noise = noise; self.voice = voice; self.boost = boost; self.rumble = rumble; self.echo = echo
     }
 
     /// The keys the apps keep these under.
-    public static let keys = (on: "enhanceOn", noise: "enhanceNoise", voice: "enhanceVoice", boost: "enhanceBoost", rumble: "enhanceRumble")
+    public static let keys = (on: "enhanceOn", noise: "enhanceNoise", voice: "enhanceVoice", boost: "enhanceBoost", rumble: "enhanceRumble", echo: "enhanceEcho")
 
     /// What the user last chose, or the starting amounts where nothing has been chosen.
     public static func saved(_ d: UserDefaults = .standard) -> EnhancerSettings {
         var s = EnhancerSettings()
         s.on = d.bool(forKey: keys.on)
         func amount(_ k: String, _ v: inout Double) { if let n = d.object(forKey: k) as? Double { v = min(max(n, 0), 1) } }
-        amount(keys.noise, &s.noise); amount(keys.voice, &s.voice); amount(keys.boost, &s.boost); amount(keys.rumble, &s.rumble)
+        amount(keys.noise, &s.noise); amount(keys.voice, &s.voice); amount(keys.boost, &s.boost); amount(keys.rumble, &s.rumble); amount(keys.echo, &s.echo)
         return s
     }
 }
@@ -39,7 +41,7 @@ public final class Enhancer {
     public var settings: EnhancerSettings { didSet { if settings != oldValue { tune(was: oldValue) } } }
 
     // rumble cut and voice lift: two ordinary two-pole filters
-    private var cut = Biquad(), lift = Biquad()
+    private var cut = Biquad(), lift = Biquad(), box = Biquad()
     // noise: the sound is taken apart into `n/2 + 1` pitches, `hop` samples at a time
     private let n: Int, hop: Int
     private let window: [Float]
@@ -49,6 +51,8 @@ public final class Enhancer {
     private var tail: [Float]                         // the second half of the last frame put back together
     private var ready: [Float] = []                   // finished samples not yet handed back
     private var noise: [Float], smooth: [Float], gain: [Float], before: [Float]
+    private var earlier: [[Float]]                    // each pitch's strength in the last few frames, for the room's ring
+    private var ring: [Float]
     private var frames = 0
     private var presence: Float = 1                   // how much of the last frame was kept as sound rather than turned down as noise
     private var readyKept: [Float] = []               // the same, for each finished sample
@@ -68,6 +72,7 @@ public final class Enhancer {
         let bins = size / 2 + 1
         noise = [Float](repeating: 0, count: bins); smooth = noise; before = noise
         gain = [Float](repeating: 1, count: bins)
+        earlier = [[Float]](repeating: noise, count: 3); ring = noise
         ready = [Float](repeating: 0, count: hop)                             // the delay: one half-frame of silence first
         readyKept = [Float](repeating: 1, count: hop)
         tune(was: nil)
@@ -78,6 +83,8 @@ public final class Enhancer {
         cut = settings.rumble > 0.01 ? .highPass(60 + 340 * settings.rumble, rate: r, keeping: cut) : Biquad()
         let centre = min(2600, r * 0.32)
         lift = settings.voice > 0.01 ? .peak(centre, gainDB: 10 * settings.voice, q: 0.8, rate: r, keeping: lift) : Biquad()
+        // a small room piles sound up around 350 Hz, which is heard as a boxy, hollow voice; some of it is taken out
+        box = settings.voice > 0.01 ? .peak(350, gainDB: -6 * settings.voice, q: 1.0, rate: r, keeping: box) : Biquad()
     }
 
     /// Improves `x` where it stands. With the enhancer off nothing is touched.
@@ -85,7 +92,7 @@ public final class Enhancer {
         guard settings.on, !x.isEmpty else { return }
         for i in x.indices { x[i] = cut.run(x[i]) }
         denoise(&x)
-        for i in x.indices { x[i] = lift.run(x[i]) }
+        for i in x.indices { x[i] = lift.run(box.run(x[i])) }
         loudness(&x)
     }
 
@@ -109,14 +116,17 @@ public final class Enhancer {
         var re = [Float](repeating: 0, count: n), im = [Float](repeating: 0, count: n)
         for i in 0..<hop { re[i] = last[i] * window[i]; re[hop + i] = fresh[i] * window[hop + i] }
         last = fresh
-        let strength = Float(settings.noise)
-        if strength > 0.01 {
+        let strength = Float(settings.noise), echo = Float(settings.echo)
+        if strength > 0.01 || echo > 0.01 {
             fft.forward(&re, &im)
             frames += 1
             // The least each pitch can be turned down to. Never to nothing: a little of the room left in sounds natural,
             // and silence between words does not.
-            let floor = powf(10, -26 * strength / 20), over = 1 + 1.5 * strength
+            let floor = powf(10, -(38 * strength + 8 * echo) / 20), over = 1 + 2 * strength
             let start = frames <= 6                                           // the first tenth of a second is taken to be noise
+            // What a room adds to a sound is the same sound again a moment later, dying away. So what each pitch held
+            // a twentieth of a second ago, faded, is taken to be the room and not the voice.
+            let old = earlier.removeFirst()
             for k in 0...(n / 2) {
                 let p = re[k] * re[k] + im[k] * im[k]
                 smooth[k] = start ? p : 0.7 * smooth[k] + 0.3 * p
@@ -124,8 +134,9 @@ public final class Enhancer {
                 // so that a voice passing through does not get counted as noise.
                 if start { noise[k] = max(noise[k], smooth[k]) }
                 else if smooth[k] < noise[k] { noise[k] = 0.8 * noise[k] + 0.2 * smooth[k] }
-                else { noise[k] *= 1.004 }
-                let nz = max(noise[k] * 2.2 * over, 1e-12)
+                else { noise[k] *= 1.01 }
+                ring[k] = max(old[k], ring[k] * 0.72)                         // the ring dies away by 60 dB in about a third of a second
+                let nz = max((strength > 0.01 ? noise[k] * 2.2 * over : 0) + 0.45 * echo * ring[k], 1e-12)
                 let post = p / nz
                 let prior = 0.94 * gain[k] * gain[k] * before[k] + 0.06 * max(post - 1, 0)
                 before[k] = post
@@ -133,6 +144,7 @@ public final class Enhancer {
                 if g < floor { g = floor }
                 gain[k] = g
             }
+            earlier.append(smooth)
             // one pitch let through between quiet neighbours is heard as a chirp, so each is held near its neighbours
             var g0 = gain[0], heard: Float = 0, through: Float = 0
             for k in 0...(n / 2) {

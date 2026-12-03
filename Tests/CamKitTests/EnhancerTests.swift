@@ -44,7 +44,7 @@ final class EnhancerTests: XCTestCase {
 
     func testWithEveryAmountAtNothingTheSoundComesThroughAsItWas() {
         let x = speechOverHiss(rate: 16000, seconds: 2, tone: 0.2, hiss: 0.02)
-        let e = Enhancer(rate: 16000, settings: EnhancerSettings(on: true, noise: 0, voice: 0, boost: 0, rumble: 0))
+        let e = Enhancer(rate: 16000, settings: EnhancerSettings(on: true, noise: 0, voice: 0, boost: 0, rumble: 0, echo: 0))
         let y = run(e, x)
         let delay = 512                                                       // one 512-sample frame
         for i in stride(from: 4000, to: x.count - delay, by: 53) { XCTAssertEqual(y[i + delay], x[i], accuracy: 1e-3) }
@@ -53,7 +53,7 @@ final class EnhancerTests: XCTestCase {
     func testHissIsTurnedDownAndTheVoiceKept() {
         for rate in [8000, 16000, 48000] {
             let x = speechOverHiss(rate: rate, seconds: 8, tone: 0.2, hiss: 0.03)
-            let y = run(Enhancer(rate: rate, settings: EnhancerSettings(on: true, noise: 1, voice: 0, boost: 0, rumble: 0)), x)
+            let y = run(Enhancer(rate: rate, settings: EnhancerSettings(on: true, noise: 1, voice: 0, boost: 0, rumble: 0, echo: 0)), x)
             // the seventh second: quiet from 6.1 to 6.4, the tone from 6.6 to 6.9
             let q = (rate * 61 / 10)..<(rate * 64 / 10), t = (rate * 66 / 10)..<(rate * 69 / 10)
             XCTAssertLessThan(db(y[q]), db(x[q]) - 12, "hiss at \(rate)")
@@ -64,8 +64,8 @@ final class EnhancerTests: XCTestCase {
     func testHalfStrengthTakesLessThanFull() {
         let x = speechOverHiss(rate: 8000, seconds: 8, tone: 0.2, hiss: 0.03)
         let q = 48800..<51200
-        let half = run(Enhancer(rate: 8000, settings: EnhancerSettings(on: true, noise: 0.5, voice: 0, boost: 0, rumble: 0)), x)
-        let full = run(Enhancer(rate: 8000, settings: EnhancerSettings(on: true, noise: 1, voice: 0, boost: 0, rumble: 0)), x)
+        let half = run(Enhancer(rate: 8000, settings: EnhancerSettings(on: true, noise: 0.5, voice: 0, boost: 0, rumble: 0, echo: 0)), x)
+        let full = run(Enhancer(rate: 8000, settings: EnhancerSettings(on: true, noise: 1, voice: 0, boost: 0, rumble: 0, echo: 0)), x)
         XCTAssertLessThan(db(half[q]), db(x[q]) - 5)
         XCTAssertLessThan(db(full[q]), db(half[q]) - 4)
     }
@@ -74,7 +74,7 @@ final class EnhancerTests: XCTestCase {
         let rate = 8000
         let hum = (0..<(rate * 2)).map { Float(0.3 * sin(2 * Double.pi * 50 * Double($0) / Double(rate))) }
         let voice = (0..<(rate * 2)).map { Float(0.3 * sin(2 * Double.pi * 1000 * Double($0) / Double(rate))) }
-        let s = EnhancerSettings(on: true, noise: 0, voice: 0, boost: 0, rumble: 1)
+        let s = EnhancerSettings(on: true, noise: 0, voice: 0, boost: 0, rumble: 1, echo: 0)
         let a = run(Enhancer(rate: rate, settings: s), hum), b = run(Enhancer(rate: rate, settings: s), voice)
         XCTAssertLessThan(db(a[rate...]), db(hum[rate...]) - 24)
         XCTAssertGreaterThan(db(b[rate...]), db(voice[rate...]) - 1)
@@ -83,10 +83,10 @@ final class EnhancerTests: XCTestCase {
     func testVoiceLiftRaisesTheMiddleAndLeavesTheBottom() {
         let rate = 16000
         func tone(_ f: Double) -> [Float] { (0..<(rate * 2)).map { Float(0.05 * sin(2 * Double.pi * f * Double($0) / Double(rate))) } }
-        let s = EnhancerSettings(on: true, noise: 0, voice: 1, boost: 0, rumble: 0)
-        let mid = tone(2600), low = tone(200)
+        let s = EnhancerSettings(on: true, noise: 0, voice: 1, boost: 0, rumble: 0, echo: 0)
+        let mid = tone(2600), low = tone(60)
         XCTAssertGreaterThan(db(run(Enhancer(rate: rate, settings: s), mid)[rate...]), db(mid[rate...]) + 8)
-        XCTAssertEqual(db(run(Enhancer(rate: rate, settings: s), low)[rate...]), db(low[rate...]), accuracy: 0.6)
+        XCTAssertEqual(db(run(Enhancer(rate: rate, settings: s), low)[rate...]), db(low[rate...]), accuracy: 1)
     }
 
     func testQuietSoundIsBroughtUpAndNothingPassesFullVolume() {
@@ -94,7 +94,7 @@ final class EnhancerTests: XCTestCase {
         // a very quiet voice over quieter hiss, then a sudden bang
         var x = speechOverHiss(rate: rate, seconds: 8, tone: 0.006, hiss: 0.0005)
         for i in (rate * 7)..<(rate * 7 + 800) { x[i] = (i % 16 < 8 ? 0.9 : -0.9) }
-        let y = run(Enhancer(rate: rate, settings: EnhancerSettings(on: true, noise: 0, voice: 0, boost: 1, rumble: 0)), x)
+        let y = run(Enhancer(rate: rate, settings: EnhancerSettings(on: true, noise: 0, voice: 0, boost: 1, rumble: 0, echo: 0)), x)
         let t = (rate * 66 / 10)..<(rate * 69 / 10)
         XCTAssertGreaterThan(db(y[t]), db(x[t]) + 15)
         XCTAssertLessThanOrEqual(y.map { abs($0) }.max() ?? 0, 1.0)
@@ -106,7 +106,7 @@ final class EnhancerTests: XCTestCase {
     func testChangingAnAmountWhilePlayingDoesNotClick() {
         let rate = 8000
         let x = (0..<(rate * 2)).map { Float(0.2 * sin(2 * Double.pi * 440 * Double($0) / Double(rate))) }
-        let e = Enhancer(rate: rate, settings: EnhancerSettings(on: true, noise: 0, voice: 0.2, boost: 0, rumble: 0.2))
+        let e = Enhancer(rate: rate, settings: EnhancerSettings(on: true, noise: 0, voice: 0.2, boost: 0, rumble: 0.2, echo: 0))
         var out: [Float] = []
         var i = 0
         while i < x.count {
@@ -118,12 +118,28 @@ final class EnhancerTests: XCTestCase {
         XCTAssertLessThan(worst, 0.12)                                         // a 440 Hz tone at 0.2 steps by 0.07 at most
     }
 
+    /// A room's ring: every sound comes again, fading, for half a second after it.
+    func testTheRoomsRingIsTurnedDownAndTheVoiceItselfKept() {
+        let rate = 8000
+        var r = Rand()
+        var x = [Float](repeating: 0, count: rate * 6)
+        // a burst of sound every second, 0.2 s long, each followed by its own decaying ring
+        for sec in 0..<6 { for i in 0..<(rate / 5) { x[sec * rate + i] = 0.3 * r.next() } }
+        var room = x
+        for i in 0..<room.count { var j = 1; while j <= 40, i - j * 100 >= 0 { room[i] += 0.5 * powf(0.84, Float(j)) * x[i - j * 100] * (j % 2 == 0 ? 1 : -1); j += 1 } }
+        let y = run(Enhancer(rate: rate, settings: EnhancerSettings(on: true, noise: 0, voice: 0, boost: 0, rumble: 0, echo: 1)), room)
+        let d = 256
+        let burst = (4 * rate + 400)..<(4 * rate + 1500), tail = (4 * rate + 2200)..<(4 * rate + 4000)
+        XCTAssertGreaterThan(db(y[(burst.lowerBound + d)..<(burst.upperBound + d)]), db(room[burst]) - 5)
+        XCTAssertLessThan(db(y[(tail.lowerBound + d)..<(tail.upperBound + d)]), db(room[tail]) - 6)
+    }
+
     func testSavedSettings() {
         let d = UserDefaults(suiteName: "enhancer-test-\(UUID().uuidString)")!
         XCTAssertEqual(EnhancerSettings.saved(d), EnhancerSettings())
         d.set(true, forKey: EnhancerSettings.keys.on); d.set(0.9, forKey: EnhancerSettings.keys.noise); d.set(7.0, forKey: EnhancerSettings.keys.boost)
         let s = EnhancerSettings.saved(d)
-        XCTAssertTrue(s.on); XCTAssertEqual(s.noise, 0.9); XCTAssertEqual(s.boost, 1); XCTAssertEqual(s.voice, 0.5)
+        XCTAssertTrue(s.on); XCTAssertEqual(s.echo, 0.5); XCTAssertEqual(s.noise, 0.9); XCTAssertEqual(s.boost, 1); XCTAssertEqual(s.voice, 0.5)
     }
 }
 #endif

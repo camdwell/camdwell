@@ -191,6 +191,7 @@ struct EnhancerPanel: View {
     @AppStorage(EnhancerSettings.keys.voice) private var voice = EnhancerSettings().voice
     @AppStorage(EnhancerSettings.keys.boost) private var boost = EnhancerSettings().boost
     @AppStorage(EnhancerSettings.keys.rumble) private var rumble = EnhancerSettings().rumble
+    @AppStorage(EnhancerSettings.keys.echo) private var echo = EnhancerSettings().echo
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -199,14 +200,15 @@ struct EnhancerPanel: View {
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Group {
                 amount("Noise Reduction", "Turns down hiss, hum, fans and steady traffic.", $noise)
-                amount("Voice Clarity", "Brings out the part of a voice that carries the words.", $voice)
+                amount("Room Echo", "Turns down the ring of the room that makes a voice sound hollow.", $echo)
+                amount("Voice Clarity", "Brings out the words and takes out boxiness.", $voice)
                 amount("Loudness", "Brings quiet sound up, and holds loud sound back.", $boost)
                 amount("Rumble Cut", "Removes wind and low rumble.", $rumble)
             }
             .disabled(!on).opacity(on ? 1 : 0.5)
             HStack {
                 Spacer()
-                Button("Reset") { let d = EnhancerSettings(); noise = d.noise; voice = d.voice; boost = d.boost; rumble = d.rumble }
+                Button("Reset") { let d = EnhancerSettings(); noise = d.noise; voice = d.voice; boost = d.boost; rumble = d.rumble; echo = d.echo }
                     .disabled(!on).accessibilityLabel("Reset the sound enhancer to its starting amounts")
             }
         }
