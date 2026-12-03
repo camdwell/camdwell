@@ -12,7 +12,8 @@ released.
   a picture.
 - A snapshot library keeps those pictures for as long as you choose.
 - Mac and iPhone apps: live sound stays close behind the picture.
-- Mac and iPhone apps: a sound enhancer for poor camera microphones, and steadier live video on slow links.
+- Mac and iPhone apps and the web page: a sound enhancer for poor camera microphones. Apps: steadier live video on
+  slow links.
 
 The detail is in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
 
@@ -82,10 +83,27 @@ The detail is in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
   large and its sound on, Enhance (Mac: the Enhance button, or E, with the sliders button beside it; iPhone and
   iPad: the waveform button beside the speaker) cleans the sound up. Five amounts are adjusted by ear while the
   camera plays: Noise Reduction (hiss, hum, fans), Room Echo (the ring of the room that makes a voice hollow),
-  Voice Clarity, Loudness (quiet sound up, loud sound held back) and Rumble Cut. One setting serves every camera on
-  that device. It works on live and recorded sound and on videos saved on the iPhone, adds about a thirtieth of a
-  second of delay, and is done on your device. It starts switched off. Too much Noise Reduction muffles voices and
-  chops the background: start low. The web page plays sound as the camera sent it.
+  Voice Clarity, Loudness (quiet sound up, loud sound held back) and Rumble Cut. There is one usual setting for
+  every camera on that device, and a camera can have amounts of its own: move a slider while that camera is open.
+  Use the Usual gives a camera back the usual amounts, and Make These the Usual gives its amounts to every camera
+  without its own. It works on live and recorded sound and on videos saved on the iPhone, adds about a thirtieth
+  of a second of delay, and is done on your device. It starts switched off. Too much Noise Reduction muffles
+  voices and chops the background: start low.
+- **Sound enhancer in the web page.** The large view in the page has the same Enhance button and the same five
+  amounts, kept in that browser, for every camera or for one. Here the server cleans the sound before sending it
+  (`/audio/<id>.pcm?enh=noise,echo,voice,loudness,rumble`, each 0 to 100). It works for cameras that send
+  telephone-style sound (G.711), which is most of them. For a camera that sends AAC sound the page plays it as
+  the camera sent it.
+- **A camera that is full.** Many cameras serve only a few viewers at once. When a camera refuses another viewer,
+  Camdwell now says so ("This camera has no room for another viewer") instead of showing a fault. On the Mac the
+  large view keeps the wall's picture and sound, and Snapshot still works. On the iPhone and iPad the wall tile
+  gives its place to the large view and takes it back afterwards.
+- **Leaving a camera properly.** The apps and the server now tell a camera when they stop watching, so that the
+  camera frees the viewer's place at once instead of holding it until it notices. This cures a camera that
+  played in SD but refused HD after the app had been opened and closed a few times.
+- The iPhone app's demo camera has sound, so the enhancer can be tried without a camera.
+- Mac: in a narrow window the large view's buttons show their pictures only, so that the line saying what is
+  playing (such as "HD · 2560×1440 · 5.8 Mbit/s") is never cut short.
 - **Steadier live video.** A live picture that arrives in bursts, as it does over a slow or busy link, is now shown
   at an even pace a fraction of a second behind, instead of stuttering. The wait grows only as far as the link
   needs and eases back when the link is steady.
