@@ -174,8 +174,8 @@ an hour.
   shown as a pause.
 - If the camera's settings changed during the range (a different picture size or format), the clip stops at that
   point.
-- Look-back **sound** from full-quality files is not played in the page yet. The page plays the picture alone when
-  it plays full-quality footage. The sound is in the files and in saved clips.
+- Look-back **sound**: the page plays the sound that goes with the footage. It comes from the ordinary recording
+  when that holds the moment, and otherwise from the full-quality files themselves.
 - The footage band shows full-quality footage only, not the smaller recording.
 - The first seconds after a server start may have sound slightly out of step with the picture: see the next
   section.

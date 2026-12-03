@@ -105,4 +105,4 @@ Nothing is switched on for you. After upgrading, a server that was working is wo
   allow that address only from the machine that runs the detector.
 - **Downgrading.** The settings that this version adds are ignored by older versions. The full-quality files are
   ordinary MP4 files and stay where they are.
-- **Looking back in full quality has no sound in the page yet.** The sound is in the files and in saved clips.
+- **Looking back in full quality has sound in the page**, also for moments the ordinary recording no longer holds.
