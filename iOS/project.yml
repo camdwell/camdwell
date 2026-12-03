@@ -36,8 +36,8 @@ targets:
       properties:
         CFBundleDisplayName: Camdwell
         CFBundleName: Camdwell
-        CFBundleShortVersionString: "1.0.6"
-        CFBundleVersion: "12"
+        CFBundleShortVersionString: "1.0.7"
+        CFBundleVersion: "13"
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIRequiresFullScreen: false
