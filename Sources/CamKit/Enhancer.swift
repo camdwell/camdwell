@@ -83,7 +83,7 @@ public final class Enhancer {
         let r = Double(rate)
         cut = settings.rumble > 0.01 ? .highPass(60 + 340 * settings.rumble, rate: r, keeping: cut) : Biquad()
         let centre = min(2600, r * 0.32)
-        lift = settings.voice > 0.01 ? .peak(centre, gainDB: 10 * settings.voice, q: 0.8, rate: r, keeping: lift) : Biquad()
+        lift = settings.voice > 0.01 ? .peak(centre, gainDB: 7 * settings.voice, q: 0.8, rate: r, keeping: lift) : Biquad()
         // a small room piles sound up around 350 Hz, which is heard as a boxy, hollow voice; some of it is taken out
         box = settings.voice > 0.01 ? .peak(350, gainDB: -6 * settings.voice, q: 1.0, rate: r, keeping: box) : Biquad()
     }
@@ -123,11 +123,17 @@ public final class Enhancer {
             frames += 1
             // The least each pitch can be turned down to. Never to nothing: a little of the room left in sounds natural,
             // and silence between words does not.
-            let floor = powf(10, -(38 * strength + 8 * echo) / 20), over = 1 + 2 * strength
+            let floor = powf(10, -(38 * strength + 8 * echo) / 20), over = 1 + 0.5 * strength
             let start = frames <= 6                                           // the first tenth of a second is taken to be noise
             // What a room adds to a sound is the same sound again a moment later, dying away. So what each pitch held
             // a twentieth of a second ago, faded, is taken to be the room and not the voice.
             let old = earlier.removeFirst()
+            // A word starting shows at once as the whole frame being louder than the noise, before any one pitch can be
+            // trusted. Taking that as the sign keeps the starts of words from being clipped.
+            var whole: Float = 0, usual: Float = 0
+            for k in 0...(n / 2) { whole += re[k] * re[k] + im[k] * im[k]; usual += noise[k] }
+            let sudden = start || usual <= 0 ? 0 : min(max((whole / (usual * 2.5) - 1.6) / 1.2, 0), 1)
+            let trust = 0.94 - 0.3 * sudden
             for k in 0...(n / 2) {
                 let p = re[k] * re[k] + im[k] * im[k]
                 smooth[k] = start ? p : 0.7 * smooth[k] + 0.3 * p
@@ -137,9 +143,9 @@ public final class Enhancer {
                 else if smooth[k] < noise[k] { noise[k] = 0.8 * noise[k] + 0.2 * smooth[k] }
                 else { noise[k] *= 1.01 }
                 ring[k] = max(old[k], ring[k] * 0.72)                         // the ring dies away by 60 dB in about a third of a second
-                let nz = max((strength > 0.01 ? noise[k] * 2.2 * over : 0) + 0.45 * echo * ring[k], 1e-12)
+                let nz = max((strength > 0.01 ? noise[k] * 2.5 * over : 0) + 0.45 * echo * ring[k], 1e-12)
                 let post = p / nz
-                let prior = 0.96 * gain[k] * gain[k] * before[k] + 0.04 * max(post - 1, 0)
+                let prior = trust * gain[k] * gain[k] * before[k] + (1 - trust) * max(post - 1, 0)
                 before[k] = post
                 var g = prior / (1 + prior)
                 if g < floor { g = floor }
@@ -150,21 +156,27 @@ public final class Enhancer {
             // held near its neighbours, may open only so fast (a voice lasts longer than a chirp), and in a frame that
             // is nearly all noise is not let through at all.
             let bins = n / 2 + 1
-            var heard: Float = 0, through: Float = 0
+            var heard: Float = 0, raw: Float = 0
+            for k in 0..<bins { let p = re[k] * re[k] + im[k] * im[k]; heard += p; raw += gain[k] * gain[k] * p }
+            // 0 in a frame that is all noise, 1 once an eighth of it is sound
+            let open = heard > 0 ? max(min(max((raw / heard - 0.04) / 0.08, 0), 1), sudden) : 0
+            // While someone is speaking, the top of the voice is weaker than the noise around it, and turning that part
+            // right down is what makes a voice sound muffled. So during speech nothing is turned down very far: the
+            // little noise that is let through is hidden by the voice.
+            let least = floor + (max(floor, powf(10, -(6 + 4 * strength) / 20)) - floor) * open
+            let quick = 0.35 + 0.6 * open                                     // word starts are let through at once
+            var through: Float = 0
             for k in 0..<bins {
                 var g = 0.25 * gain[max(k - 1, 0)] + 0.5 * gain[k] + 0.25 * gain[min(k + 1, bins - 1)]
-                g = g > applied[k] ? 0.6 * applied[k] + 0.4 * g : 0.3 * applied[k] + 0.7 * g
+                g = g > applied[k] ? (1 - quick) * applied[k] + quick * g : 0.3 * applied[k] + 0.7 * g
                 applied[k] = g
+                g = max(floor + (g - floor) * open, least)
                 let p = re[k] * re[k] + im[k] * im[k]
-                heard += p; through += g * g * p
-            }
-            let some = heard > 0 ? through / heard : 0
-            let open = min(max((some - floor * floor) / 0.1, 0), 1)                  // 0 in a frame of noise, 1 once a tenth of it is sound
-            for k in 0..<bins {
-                let g = floor + (applied[k] - floor) * open
+                through += g * g * p
                 re[k] *= g; im[k] *= g
                 if k > 0, k < n / 2 { re[n - k] = re[k]; im[n - k] = -im[k] }
             }
+            let some = heard > 0 ? through / heard : 0
             fft.inverse(&re, &im)
             presence = some
         } else { presence = 1 }

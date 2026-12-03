@@ -85,7 +85,7 @@ final class EnhancerTests: XCTestCase {
         func tone(_ f: Double) -> [Float] { (0..<(rate * 2)).map { Float(0.05 * sin(2 * Double.pi * f * Double($0) / Double(rate))) } }
         let s = EnhancerSettings(on: true, noise: 0, voice: 1, boost: 0, rumble: 0, echo: 0)
         let mid = tone(2600), low = tone(60)
-        XCTAssertGreaterThan(db(run(Enhancer(rate: rate, settings: s), mid)[rate...]), db(mid[rate...]) + 8)
+        XCTAssertGreaterThan(db(run(Enhancer(rate: rate, settings: s), mid)[rate...]), db(mid[rate...]) + 5.5)
         XCTAssertEqual(db(run(Enhancer(rate: rate, settings: s), low)[rate...]), db(low[rate...]), accuracy: 1)
     }
 
