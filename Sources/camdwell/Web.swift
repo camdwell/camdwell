@@ -53,7 +53,7 @@ function play(video,cam,onState){
   const ms=new MS(); video.disableRemotePlayback=true; video.src=URL.createObjectURL(ms);
   ms.addEventListener('sourceopen',async()=>{
     let r; try{r=await fetch(src,{signal:ctl.signal})}catch(e){if(!stop)onState(past?'':'retry');return}
-    if(!r.ok){onState(past?'Nothing was recorded then':(cam.status||'No picture yet'));if(!past&&!stop)onState('retry');return}
+    if(!r.ok){onState(past?'Nothing was recorded then':(cam.status||'No picture yet'));if(!past&&!stop)onState('retry');if(past&&bigCam)setTimeout(()=>{if(!stop)skipOn()},1500);return}
     const mime=r.headers.get('X-Mime')||cam.mime;
     if(!mime||!MS.isTypeSupported(mime)){onState('This browser cannot play this camera\'s video format. Try Safari, Chrome or Edge.');return}
     let sb; try{sb=ms.addSourceBuffer(mime)}catch(e){onState('This browser cannot play this camera.');return}
@@ -67,7 +67,9 @@ function play(video,cam,onState){
       const rd=r.body.getReader(); onState('');
       for(;;){const{done,value}=await rd.read(); if(done||stop)break; q.push(value); if(q.length>400){q.splice(0,q.length-50)} pump(); if(video.paused)video.play().catch(()=>{})}
     }catch(e){}
-    if(!stop)onState(past?'':'retry')
+    if(!stop)onState(past?'':'retry');
+    // one camera filling the page and its footage ran out: on to what was recorded next
+    if(!stop&&past&&bigCam)setTimeout(()=>{if(stop)return;if(video._start){mode.t=Math.max(mode.t,video._start+video.currentTime);video._start=0}skipOn()},1500)
   },{once:true});
   return{stop(){stop=true;ctl.abort();try{video.removeAttribute('src');video.load()}catch(e){}}}
 }
@@ -89,8 +91,8 @@ function muxPlay(tiles){
       if(buf.length){const n=new Uint8Array(buf.length+value.length);n.set(buf);n.set(value,buf.length);buf=n}else buf=value;
       let o=0;while(buf.length-o>=6){const len=(buf[o+2]<<24|buf[o+3]<<16|buf[o+4]<<8|buf[o+5])>>>0;if(buf.length-o<6+len)break;const kind=buf[o],i=buf[o+1],p=buf.slice(o+6,o+6+len);o+=6+len;
         if(kind===9||!tiles[i])continue;
-        if(kind===1)begin(i,text(p));else if(kind===0){const s=st[i];if(!s.bad&&s.ms){s.q.push(p);if(s.q.length>400)s.q.splice(0,s.q.length-50);pump(i)}}
-        else if(kind===2){end(i);tiles[i].msg.textContent=past&&tiles[i].cam.liveOnly?'View only: this camera is not recorded here':(text(p)||(past?'':'Reconnecting…'))}else if(kind===3)tiles[i].video._start=parseFloat(text(p))}
+        if(kind===1){st[i].over=false;begin(i,text(p))}else if(kind===0){const s=st[i];if(!s.bad&&s.ms){s.q.push(p);if(s.q.length>400)s.q.splice(0,s.q.length-50);pump(i)}}
+        else if(kind===2){if(past){const v=tiles[i].video;if(v._start){mode.t=Math.max(mode.t,v._start+v.currentTime);v._start=0}st[i].over=true;if(st.every(x=>x.over)){clearTimeout(timer);timer=setTimeout(()=>{if(!stop)skipOn()},1500)}}end(i);tiles[i].msg.textContent=past&&tiles[i].cam.liveOnly?'View only: this camera is not recorded here':(text(p)||(past?'':'Reconnecting…'))}else if(kind===3)tiles[i].video._start=parseFloat(text(p))}
       buf=buf.subarray(o)}}catch(e){}
     retry()};
   run(); return{stop(){stop=true;clearTimeout(timer);ctl.abort();tiles.forEach((t,i)=>end(i))}}
@@ -141,13 +143,19 @@ function wall(){
 // ---- the timeline: one clock for every camera
 let recInfo=null,clock=null;
 const hm=t=>new Date(t*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}), hms=t=>new Date(t*1000).toLocaleTimeString();
-function nowShown(){if(!mode.past)return Date.now()/1000;const v=document.querySelector('.tile video');return v&&v._start&&!mode.paused?v._start+v.currentTime:mode.t}
+function nowShown(){if(!mode.past)return Date.now()/1000;const v=[...document.querySelectorAll('.tile video')].find(v=>v._start);return v&&!mode.paused?v._start+v.currentTime:mode.t}
+// The footage ran out under every tile (a break in the recording): on to what was recorded next, or back to live.
+let footage=[];
+function skipOn(){if(!mode.past||mode.paused)return;const t=mode.t,now=Date.now()/1000,n=footage.find(x=>x[1]>t+3);
+  if(!n){if(footage.length&&t>footage[footage.length-1][1]-5){mode={past:false,t:0,rate:1,paused:false};wall()}return}
+  mode.t=Math.min(Math.max(n[0]+.5,t+2),now-3);wall()}
 async function timeline(){
   const bar=$('#bar'); if(!bar)return;
   try{recInfo=await api('/api/recording')}catch(e){recInfo=null}
   const b=$('#banner'); if(b){const n=recInfo&&recInfo.on&&recInfo.notice;b.style.display=n?'block':'none';b.textContent=n||''}
   // full-quality footage can reach further back than the small recording, and can be there when that is switched off
   let have=[],haveCams=[],fullFrom=Infinity; try{const f=await api('/api/footage?from='+(Date.now()/1000-400*86400));haveCams=f.cameras.filter(c=>c.full).map(c=>c.id);const big=bigCam&&f.cameras.find(c=>c.id===bigCam.id);fullFrom=Math.min(...[].concat(...f.cameras.map(c=>c.full||[])).map(x=>x[0]));[].concat(...(big?[big]:f.cameras).map(c=>(c.full||[]).concat(c.small||[]))).sort((a,b)=>a[0]-b[0]).forEach(x=>{const l=have[have.length-1];if(l&&x[0]<=l[1]+2)l[1]=Math.max(l[1],x[1]);else have.push([x[0],x[1]])});if(recInfo&&!recInfo.now)recInfo.now=f.now}catch(e){}
+  footage=have;
   if(!recInfo||(!recInfo.on&&!isFinite(fullFrom))){bar.innerHTML='<span class="t">Recording is switched off, so there is nothing to look back at. Turn it on in Settings.</span>';return}
   if(isFinite(fullFrom))recInfo.start=Math.min(recInfo.on?recInfo.start:fullFrom,fullFrom);
   const start=Math.min(recInfo.start,recInfo.now-60);

@@ -1325,6 +1325,11 @@ final class Server {
     private func playTo(_ id: String, _ t: Double, _ rate: Double, full: Bool = false, _ emit: (UInt8, Data) -> Bool) {
         let small = rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) == true
         var other: FootageCursor? = full || !small ? fullAt(id, t) : nil
+        // just inside a break (cameras come back seconds apart after a restart): start from what was recorded next
+        if other == nil, !small {
+            lock.lock(); let v = vault; lock.unlock()
+            if let next = v?.spans(id, from: t, to: t + 20).first(where: { $0.start >= t }) { other = fullAt(id, next.start + 0.5) }
+        }
         if other == nil, !small, let cam = store.all().first(where: { $0.id == id }) { other = archived(cam, t) }
         if let cur = other, let track = FMP4.track(cur.codec, cur.sets) {
             let first = cur.t
