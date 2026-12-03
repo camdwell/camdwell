@@ -13,6 +13,8 @@ final class LivePlayer: ObservableObject {
     @Published var status = "Connecting…"
     /// Something the user should know about a stream that is playing, in plain words; empty when all is well.
     @Published var trouble = ""
+    /// The camera refused this player because it has no room for another viewer; cleared when a picture arrives.
+    @Published var full = false
     /// True when the player has stopped asking and waits for the user (a refused or missing login): no spinner then.
     @Published var halted = false
     /// True once the camera has sent sound in a form that can be played.
@@ -170,6 +172,20 @@ final class LivePlayer: ObservableObject {
         }
     }
 
+    /// Gives up this player's place at the camera without forgetting what it plays: a camera with room for few viewers
+    /// can then serve the large view of the same camera. `resume` takes the place back.
+    func yield() {
+        q.async {
+            self.gen += 1
+            self.client?.stop(); self.client = nil
+            self.sound.stop()
+            DispatchQueue.main.async { self.live = false }
+        }
+    }
+    func resume() {
+        q.async { if self.client == nil, self.server == nil, self.demo == nil, self.url != nil { self.failures = 0; self.connect() } }
+    }
+
     /// Connects again at once (the app came back to the front: its connections were cut while it was away).
     /// A picture that is still arriving is left alone (the app was only covered for a moment), and so is a refused login.
     func wake() {
@@ -277,12 +293,14 @@ final class LivePlayer: ObservableObject {
             self.lock.lock(); self.drawnCount += 1; let first = self.drawnCount == 1; self.lock.unlock()
             if first {
                 self.failures = 0; self.say("Live", live: true)
+                DispatchQueue.main.async { if self.full { self.full = false } }
                 if let u = self.url { LivePlayer.setRefused(LivePlayer.key(u, self.creds), false) }     // this login works
             }
         }
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }
-            let refused = c?.loginRefused == true
+            let refused = c?.loginRefused == true, noRoom = c?.refusedViewer == true
+            DispatchQueue.main.async { if self.full != noRoom { self.full = noRoom } }
             self.say(refused ? "The camera refused its login. The password may have been changed." : "No picture: \(LivePlayer.plain(why)). Trying again…", live: false, halted: refused)
             // a refused login is not tried again by itself (cameras count wrong passwords and lock the account);
             // anything else is retried, less and less often

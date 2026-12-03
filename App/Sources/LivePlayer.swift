@@ -12,6 +12,8 @@ final class LivePlayer: ObservableObject {
     @Published var status = "Connecting…"
     /// Something the user should know about a stream that is playing, in plain words; empty when all is well.
     @Published var trouble = ""
+    /// The camera refused this player because it has no room for another viewer; cleared when a picture arrives.
+    @Published var full = false
     private var lastKeyAt = 0.0
     // the newest complete picture as the camera sent it, kept for still images (remote viewing)
     private var keyCodec = RTSPClient.Codec.h264
@@ -124,6 +126,9 @@ final class LivePlayer: ObservableObject {
         q.async {
             // the same stream with a changed login is a new request
             guard url != self.url || creds != self.creds || self.client == nil else { return }
+            // what another stream sent says nothing about this one (a new try at the same stream keeps what is known,
+            // so the sound buttons do not come and go with every reconnection)
+            if url != self.url { self.audioFormat = nil; DispatchQueue.main.async { if self.hasSound { self.hasSound = false } } }
             self.url = url; self.creds = creds
             self.connect()
         }
@@ -171,9 +176,6 @@ final class LivePlayer: ObservableObject {
             return
         }
         say("Connecting…", live: false)
-        // what the last stream sent says nothing about this one
-        audioFormat = nil
-        DispatchQueue.main.async { if self.hasSound { self.hasSound = false } }
         let c = RTSPClient(url: url, credentials: creds, queue: q)
         c.onParams = { [weak self] codec, sets in
             guard let self, g == self.gen else { return }
@@ -208,7 +210,7 @@ final class LivePlayer: ObservableObject {
                 if gap > 0 { DispatchQueue.main.async { if self.trouble != t { self.trouble = t } } }
             }
             self.lock.lock(); self.count += 1; let first = self.count == 1; self.lock.unlock()
-            if first || !self.live { self.failures = 0; LivePlayer.clearRefused(loginKey); self.say("Live", live: true) }
+            if first || !self.live { self.failures = 0; LivePlayer.clearRefused(loginKey); self.say("Live", live: true); DispatchQueue.main.async { if self.full { self.full = false } } }
             if self.replaying { return }
             if self.waitKey { if !key { return }; self.waitKey = false }
             // shown at the camera's own pace, a moment behind, so frames that arrive in clumps do not freeze and rush
@@ -224,7 +226,8 @@ final class LivePlayer: ObservableObject {
         }
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }
-            let refused = c?.loginRefused == true
+            let refused = c?.loginRefused == true, noRoom = c?.refusedViewer == true
+            DispatchQueue.main.async { if self.full != noRoom { self.full = noRoom } }
             LivePlayer.log.notice("\(url.host ?? "", privacy: .public) steps: \((c?.trail ?? []).joined(separator: "; "), privacy: .public)")
             self.say(refused ? "The camera refused its login. The password may have been changed." : "No picture: \(why). Trying again…", live: false)
             // A refused login is asked again only rarely: cameras count wrong passwords and lock the account, and one

@@ -219,6 +219,10 @@ struct ServerTests {
             _ = s.ask("GET", "/audio/\(id).snd?\(q)", limit: 2_000, seconds: 3)
             _ = s.ask("GET", "/mux?ids=\(id)&\(q)", limit: 4_000, seconds: 3)
         }
+        // the sound enhancer's amounts, sensible and not: sound still comes and nothing falls over
+        for q in ["enh=15,25,70,45,50", "enh=nan,inf,-5,1e300,x", "enh=nan,nan,nan,nan,nan", "enh=1,2", "enh="] {
+            #expect(s.ask("GET", "/audio/\(id).snd?\(q)", limit: 2_000, seconds: 5).status == 200, "sound asked with \(q)")
+        }
         #expect(s.get("/api/state").status == 200, "a nonsense moment or speed stopped the server")
 
         // deleting the recording really empties the disk: what was there before is gone, and it then fills again

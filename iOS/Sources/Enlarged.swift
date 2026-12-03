@@ -49,6 +49,8 @@ struct EnlargedScreen: View {
     @AppStorage("sound") private var sound = false
     @AppStorage(EnhancerSettings.keys.on) private var enhanceOn = false
     @State private var enhancing = false
+    /// The wall tile of this camera has given up its place at the camera to this view (a camera with room for few viewers).
+    @State private var yielded = false
     @AppStorage("enhanceShown") private var enhanceShown = false
     /// Set when the camera could not deliver its full-quality picture and the lighter one is shown instead.
     @State private var lighter = false
@@ -191,7 +193,18 @@ struct EnlargedScreen: View {
             if live, recorded { askedAt = Date() }            // the recording's clock runs from its first picture
         }
         // when a swipe brings the next camera, its view may already have put its own player here
-        .onDisappear { player.stop(); if Players.enlarged?() === player { Players.enlarged = nil } }
+        .onDisappear {
+            player.stop(); if Players.enlarged?() === player { Players.enlarged = nil }
+            if yielded { Players.wall[cam.id]?.resume() }        // the tile takes its place at the camera back
+        }
+        // A camera with no room for another viewer: the tile behind this view gives up its place (it cannot be seen
+        // from here), so this view gets the full picture and the sound.
+        .onChange(of: player.full) { _, noRoom in
+            guard noRoom, !yielded, !recorded, let w = Players.wall[cam.id], w !== player else { return }
+            yielded = true
+            w.yield()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { player.retry() }
+        }
         .sheet(isPresented: $signing, onDismiss: { if !recorded { playLive() } }) { ChangeLoginForm(cam: current).environmentObject(lib).lockCovered() }
         .sheet(isPresented: $steering) { PTZSetupForm(cam: current) { steering = false }.environmentObject(lib).lockCovered() }
         .sheet(item: Binding(get: { recorderLogin.map { Named(id: $0) } }, set: { recorderLogin = $0?.id })) { h in

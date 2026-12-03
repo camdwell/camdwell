@@ -219,7 +219,7 @@ struct MatrixTests {
         #expect(!second.gotPicture)
         #expect(second.seconds < 5)
         #expect(second.refused == false)
-        if how == "453" { #expect(second.closed?.contains("453") == true, "\(second.closed ?? "-")") }
+        if how == "453" { #expect(second.closed?.contains("no room for another viewer") == true, "\(second.closed ?? "-")") }
         else { #expect(second.closed?.contains("viewers") == true, "\(second.closed ?? "-")") }
     }
 

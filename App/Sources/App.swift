@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import ServiceManagement
 import CamKit
 
@@ -101,6 +102,8 @@ struct CamdwellApp: App {
 /// What the Camera and Wall menus in the menu bar act on: the camera open large, and the wall on screen. The wall view fills it in.
 final class WallCommands: ObservableObject {
     static let shared = WallCommands()
+    /// Set once the "--open" launch argument has been acted on (a second window must not act on it again).
+    static var opened = false
     @Published var open: SavedCamera?
     /// True while the wall (not the setup pages) is on screen.
     @Published var shown = false
@@ -289,7 +292,8 @@ struct WallView: View {
             wc.renameWall = { newWallName = lib.wall; renamingWall = true }
             wc.open = enlarged
             // "--open Garden" on the command line starts with that camera filling the window
-            if let i = CommandLine.arguments.firstIndex(of: "--open"), i + 1 < CommandLine.arguments.count {
+            if !WallCommands.opened, let i = CommandLine.arguments.firstIndex(of: "--open"), i + 1 < CommandLine.arguments.count {
+                WallCommands.opened = true
                 let name = CommandLine.arguments[i + 1]
                 DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if enlarged == nil { enlarged = lib.visible.first { $0.name == name } } }
             }
@@ -470,22 +474,27 @@ struct EnlargedView: View {
     /// The wall's player of this camera while its picture stands in for this view's own (which has none yet, or cannot
     /// connect: a camera that allows few viewers, a slow link). Its sound is then the sound heard.
     private var standIn: LivePlayer? {
-        guard !recorded, pb.live, !player.live else { return nil }
-        let w = lib.player(cam)
+        guard !recorded, pb.live, !player.live, let w = Players.wall[cam.id] else { return nil }
         return w !== player && w.live ? w : nil
     }
     /// Whether the wall's player supplies the sound: its picture is standing in, or this view's own stream came
     /// without a sound track (a camera that lets only so many listen) while the wall's has one.
     private var lends: Bool {
         if standIn != nil { return true }
-        let w = lib.player(cam)
+        guard let w = Players.wall[cam.id] else { return false }
         return !recorded && pb.live && w !== player && w.live && w.hasSound && !player.hasSound
+    }
+    @State private var wallTurn = 0
+    private var wallChanges: AnyPublisher<String, Never> {
+        guard let w = Players.wall[cam.id] else { return Empty().eraseToAnyPublisher() }
+        return w.$live.combineLatest(w.$hasSound).map { "\($0) \($1)" }.removeDuplicates().dropFirst().eraseToAnyPublisher()
     }
     /// Sends the sound of whichever player's picture is on screen to the speaker, and of no other.
     private func hear() {
-        let w = lib.player(cam), borrowed = lends
-        player.soundOn = sound
-        guard w !== player else { return }
+        let borrowed = lends
+        // never both at once: sound can reach this view's player a moment before its first picture does
+        player.soundOn = sound && !borrowed
+        guard let w = Players.wall[cam.id], w !== player else { return }
         if borrowed { w.enhanceFor = cam.id.uuidString }
         if w.soundOn != (sound && borrowed) { w.soundOn = sound && borrowed }
     }
@@ -510,7 +519,7 @@ struct EnlargedView: View {
                     Button { step(1) } label: { Image(systemName: "chevron.right") }
                         .keyboardShortcut(.rightArrow, modifiers: []).help("The next camera on the wall (→)").accessibilityLabel("Next camera")
                 }
-                if player.hasSound || (lends && lib.player(cam).hasSound) {
+                if player.hasSound || (lends && Players.wall[cam.id]?.hasSound == true) {
                     Toggle(isOn: $sound) { Label(sound ? "Sound On" : "Sound Off", systemImage: sound ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: tight ? nil : 92, alignment: .leading) }
                         .toggleStyle(.button).modifier(Tight(on: tight)).accessibilityLabel(sound ? "Sound On" : "Sound Off").keyboardShortcut("m", modifiers: [])
                         .help(pb.live || pb.rate == 1 ? "Hear this camera (M)" : "Sound plays at normal speed only")
@@ -523,11 +532,15 @@ struct EnlargedView: View {
                         .popover(isPresented: $enhancing, arrowEdge: .top) { EnhancerPanel(camera: cam.id.uuidString, name: cam.name).frame(width: 320).foregroundStyle(.primary) }
                 }
                 Menu {
-                    Button("Save a Snapshot…") { EnlargedView.snapshot(cam, player, share: false) }
-                    Button("Share a Snapshot…") { EnlargedView.snapshot(cam, player, share: true) }
+                    // with no picture of this view's own, the snapshot is of the wall's, which is what is on screen
+                    Button("Save a Snapshot…") { EnlargedView.snapshot(cam, standIn ?? player, share: false) }
+                    Button("Share a Snapshot…") { EnlargedView.snapshot(cam, standIn ?? player, share: true) }
                 } label: { Label("Snapshot", systemImage: "camera") }
-                .modifier(Tight(on: tight)).fixedSize().disabled(!pb.live || !player.live).help("Save or share the live picture as it is now")
-                if lighter {
+                .modifier(Tight(on: tight)).fixedSize().disabled(!pb.live || !(player.live || standIn != nil)).help("Save or share the live picture as it is now")
+                if player.full, standIn != nil {
+                    Label(tight ? "Camera is full" : "This camera has no room for another viewer", systemImage: "person.2.slash").font(.callout).foregroundStyle(.yellow).lineLimit(1)
+                        .help("A camera serves only so many viewers at once, and this one has refused another. Other programs are watching it: a recorder, another copy of Camdwell, the camera's own web page. Until one of them lets go, Camdwell shows the picture and plays the sound it already has for the wall, which is the lighter one.")
+                } else if lighter {
                     Label("Showing the lighter picture", systemImage: "wifi.exclamationmark").font(.callout).foregroundStyle(.yellow).lineLimit(1)
                         .help("This camera's full-quality picture is not arriving fast enough to play, usually because its Wi-Fi or network link is slow or several programs are watching it at once. Camdwell is showing its lighter picture instead.")
                 }
@@ -597,13 +610,16 @@ struct EnlargedView: View {
         .onChange(of: sound) { _, _ in hear() }
         .onChange(of: player.live) { _, _ in hear() }
         .onChange(of: player.hasSound) { _, _ in hear() }
+        // the wall's player is not this view's to watch, yet its picture and sound coming or going changes who is heard
+        .onReceive(wallChanges) { _ in DispatchQueue.main.async { wallTurn &+= 1; hear() } }
         .onChange(of: pb.live) { _, _ in hear() }
         .onChange(of: recorded) { _, _ in hear() }
         .onChange(of: pb.rate) { _, r in player.replaySound = r == 1 }
         // when an arrow key brings the next camera, its view may already have put its own player here
         .onDisappear {
             player.stop(); if Players.enlarged?() === player { Players.enlarged = nil }
-            let w = lib.player(cam); if w !== player, w.soundOn { w.soundOn = false }
+            // (looked up, never made: the camera may just have been removed, or its wall put away)
+            if let w = Players.wall[cam.id], w !== player, w.soundOn { w.soundOn = false }
         }
         #if DEVTOOLS
         .onReceive(NotificationCenter.default.publisher(for: DevTest.lookBackNote)) { n in

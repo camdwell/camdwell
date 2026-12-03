@@ -1037,6 +1037,32 @@ final class Server {
         guard let cam = store.all().first(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
         var seq: UInt32 = 0, time: UInt64 = 0
         var sentHead = false
+        // "enh=noise,echo,voice,loudness,rumble" (each 0 to 100): the sound enhancer, for sound sent as plain samples.
+        // It is the apps' own enhancer, run here so that every browser hears the same thing.
+        let amounts = (r.query["enh"] ?? "").split(separator: ",").compactMap { Double($0) }.map { $0.isFinite ? min(max($0, 0), 100) / 100 : 0 }
+        var enhancer: Enhancer?
+        func enhanced(_ pcm: Data, _ rate: Int) -> Data {
+            guard amounts.count == 5, pcm.count >= 2 else { return pcm }
+            if enhancer == nil {
+                var set = EnhancerSettings()
+                set.on = true; set.noise = amounts[0]; set.echo = amounts[1]; set.voice = amounts[2]; set.boost = amounts[3]; set.rumble = amounts[4]
+                enhancer = Enhancer(rate: max(rate, 4000), settings: set)
+            }
+            let n = pcm.count / 2
+            var x = [Float](repeating: 0, count: n)
+            pcm.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
+                for i in 0..<n { x[i] = Float(Int16(bitPattern: UInt16(b[i * 2]) | UInt16(b[i * 2 + 1]) << 8)) / 32768 }
+            }
+            enhancer?.process(&x)
+            var out = Data(count: n * 2)
+            out.withUnsafeMutableBytes { (o: UnsafeMutableRawBufferPointer) in
+                for i in 0..<n {
+                    let v = UInt16(bitPattern: Int16(max(-1, min(1, x[i])) * 32767))
+                    o[i * 2] = UInt8(v & 0xff); o[i * 2 + 1] = UInt8(v >> 8)
+                }
+            }
+            return out
+        }
         // one packet of sound, in the form this listener asked for; false when the browser has gone
         func write(_ f: AudioFormat, _ d: Data) -> Bool {
             if either, !sentHead { aac = f.kind == .aac }
@@ -1049,7 +1075,7 @@ final class Server {
                 sentHead = true
             }
             if aac { out.append(FMP4.audioFragment(sequence: seq, time: time, frames: [d])); seq &+= 1; time += 1024 }
-            else { out.append(G711.pcm(d, alaw: f.kind == .pcma)) }
+            else { out.append(enhanced(G711.pcm(d, alaw: f.kind == .pcma), f.rate)) }
             return tcpWrite(r.fd, out)
         }
         if let t = moment(r), cam.liveOnly == true, cam.nvrHost != nil {

@@ -27,6 +27,8 @@ public final class RTSPClient {
     public var onClose: ((String) -> Void)?
     /// The last failure was the camera refusing the login.
     public private(set) var loginRefused = false
+    /// The camera would not take another viewer (503, or 453 "not enough bandwidth"): cameras serve only so many at once.
+    public private(set) var refusedViewer = false
 
     /// The longest body accepted on an RTSP reply.
     static let maxReplyBody = 1_000_000
@@ -295,15 +297,8 @@ public final class RTSPClient {
         }
         retriedAuth = false
         retriedStale = false
-        // A camera that refuses the sound track (some allow only so many listeners) still has a picture to give.
-        if step == .setupAudio, code != 200, !alone {
-            trail.append("sound refused (\(code))")
-            audio = nil
-            step = .play
-            send("PLAY", base, ["Range: npt=0.000-"])
-            return
-        }
         if code != 200 { trail.append("answered \(code) to \(step)") }
+        if code == 503 || code == 453 { refusedViewer = true; fail("the camera has no room for another viewer (it serves only so many at once)"); return }
         guard code == 200 else { fail(code == 404 ? "the camera has no stream at this address" : "the camera answered \(code) while starting the stream"); return }
         switch step {
         case .describe:

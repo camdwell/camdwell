@@ -38,7 +38,7 @@ select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--
   #bar{gap:6px;padding:8px}#bar #b10{display:none}#big .bar{flex-wrap:wrap;gap:6px;padding:8px}#big .bar button{padding:6px 9px}#bigRate{font-size:12px}#bigName{max-width:100%}#bigInfo{display:none}dialog{padding:14px}.field>span:first-child,.field>label:first-child{width:100%}.ev img,.ev .noimg{width:96px;height:54px}}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--dim);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}@keyframes s{to{transform:rotate(360deg)}}
 </style></head><body><div id="app"></div>
-<div id="big"><div class="bar"><button onclick="closeBig()">‹ All Cameras</button><button id="bigPrev" onclick="stepBig(-1)" title="The camera before this one on the wall (left arrow)" aria-label="Previous camera">◀</button><button id="bigNext" onclick="stepBig(1)" title="The next camera on the wall (right arrow)" aria-label="Next camera">▶</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><span id="bigRate" style="color:var(--dim);font-variant-numeric:tabular-nums" title="The stream now playing, the size of its picture, and how much data it is using"></span><span id="bigQ" role="group" aria-label="Picture quality" style="display:none"><button id="qHd" aria-pressed="false">HD</button><button id="qSd" aria-pressed="false">SD</button></span><button onclick="snap()" title="Share or save the picture as it is now">Snapshot</button><button id="bigSound" style="display:none"></button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigMsg" role="status"></div><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
+<div id="big"><div class="bar"><button onclick="closeBig()">‹ All Cameras</button><button id="bigPrev" onclick="stepBig(-1)" title="The camera before this one on the wall (left arrow)" aria-label="Previous camera">◀</button><button id="bigNext" onclick="stepBig(1)" title="The next camera on the wall (right arrow)" aria-label="Next camera">▶</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><span id="bigRate" style="color:var(--dim);font-variant-numeric:tabular-nums" title="The stream now playing, the size of its picture, and how much data it is using"></span><span id="bigQ" role="group" aria-label="Picture quality" style="display:none"><button id="qHd" aria-pressed="false">HD</button><button id="qSd" aria-pressed="false">SD</button></span><button onclick="snap()" title="Share or save the picture as it is now">Snapshot</button><button id="bigSound" style="display:none"></button><button id="bigEnh" style="display:none" title="Make this camera's sound clearer: less noise and echo, clearer voices"></button><button id="bigEnhAdj" style="display:none" title="Adjust the sound enhancer" aria-label="Adjust the sound enhancer">🎚</button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigMsg" role="status"></div><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
 <dialog id="dlg"></dialog><div id="toast" role="status"></div>
 <script>
 const $=s=>document.querySelector(s), app=$('#app'), dlg=$('#dlg');
@@ -457,6 +457,12 @@ function openBig(cam){
   const label=()=>{b.textContent=soundWanted?'🔊 Sound on':'🔈 Sound off';b.title=mode.past&&mode.rate!=1?'Sound plays at normal speed only':''};
   b.onclick=()=>{soundWanted=!soundWanted;label();if(soundWanted){unlockSound();soundOn(cam)}else soundOff()}; label();
   if(soundWanted&&cam.audio)soundOn(cam);
+  // the enhancer's switch and its sliders, for sound the server sends as plain samples (not AAC, which the browser plays itself)
+  const e=$('#bigEnh'),ea=$('#bigEnhAdj'),can=cam.audio==='pcm';
+  const eLabel=()=>{const show=can&&soundWanted;e.style.display=show?'':'none';ea.style.display=show&&enhOn?'':'none';e.textContent=enhOn?'🎙 Enhance on':'🎙 Enhance off';e.setAttribute('aria-pressed',enhOn)};
+  e.onclick=()=>{enhOn=!enhOn;localStorage.setItem('enhOn',enhOn?'1':'0');eLabel();if(soundWanted)soundOn(cam)};
+  ea.onclick=()=>enhPanel(cam);
+  const was=b.onclick; b.onclick=()=>{was();eLabel()}; eLabel();
 }
 // the arrow keys (and the two buttons) move to the camera before or after this one on the wall; past the last comes the first
 function wallCams(){return state.cameras.filter(c=>(c.group||'Home')===curWall)}
@@ -484,7 +490,8 @@ function soundOn(cam){
       sb.addEventListener('updateend',()=>{try{const b=el.buffered;if(b.length){const end=b.end(b.length-1);if(end-el.currentTime>1.5)el.currentTime=end-.3;if(!sb.updating&&b.start(0)<el.currentTime-20){sb.remove(b.start(0),el.currentTime-10);return}}}catch(e){}pump()});
       try{const rd=r.body.getReader();for(;;){const{done,value}=await rd.read();if(done||stop)break;qq.push(value);pump();if(el.paused)el.play().catch(()=>{})}}catch(e){}},{once:true});
     return}
-  (async()=>{let r;try{r=await fetch('/audio/'+cam.id+'.pcm'+q,{signal:ctl.signal})}catch(e){return} if(!r.ok)return;
+  const eq=[q.slice(1),enhQuery(cam)].filter(Boolean).join('&');
+  (async()=>{let r;try{r=await fetch('/audio/'+cam.id+'.pcm'+(eq?'?'+eq:''),{signal:ctl.signal})}catch(e){return} if(!r.ok)return;
     const rate=parseInt(r.headers.get('X-Rate'))||8000, up=Math.max(1,Math.ceil(24000/rate));     // some browsers refuse very low sample rates, so samples are spread out
     const ctx=actx||(actx=new (window.AudioContext||window.webkitAudioContext)()); if(ctx.state!=='running')ctx.resume().catch(()=>{});
     gain=ctx.createGain(); gain.connect(ctx.destination); let next=0,left=new Uint8Array(0),last=0;
@@ -493,6 +500,32 @@ function soundOn(cam){
       const ab=ctx.createBuffer(1,n*up,rate*up),ch=ab.getChannelData(0),dv=new DataView(buf.buffer,0,n*2);
       for(let i=0;i<n;i++){const v=dv.getInt16(i*2,true)/32768;for(let k=0;k<up;k++)ch[i*up+k]=last+(v-last)*(k+1)/up;last=v}
       const src=ctx.createBufferSource();src.buffer=ab;src.connect(gain);const now=ctx.currentTime;if(next<now+.03||next>now+1.2)next=now+.12;src.start(next);next+=n/rate}}catch(e){}})();
+}
+// ---- the sound enhancer. The server cleans the sound on its way here (the same enhancer as in the apps), told how
+// much of each by the address the sound is asked at. The amounts are kept in this browser: the usual ones, and a
+// camera's own once one of its sliders has been moved.
+const ENH=[['noise','Noise Reduction','Turns down hiss, hum, fans and steady traffic. Too much muffles voices.',15],['echo','Room Echo','Turns down the ring of the room that makes a voice sound hollow.',25],['voice','Voice Clarity','Brings out the words and takes out boxiness.',70],['boost','Loudness','Brings quiet sound up, and holds loud sound back.',45],['rumble','Rumble Cut','Removes wind and low rumble.',50]];
+let enhOn=localStorage.getItem('enhOn')==='1',enhTimer=0;
+const enhRead=k=>{try{const v=JSON.parse(localStorage.getItem(k)||'{}');return v&&typeof v==='object'?v:{}}catch(e){return{}}};
+const enhClean=o=>{const a={};for(const e of ENH){const v=+o[e[0]];a[e[0]]=Number.isFinite(v)?Math.min(100,Math.max(0,Math.round(v))):e[3]}return a};
+function enhUsual(){return enhClean(enhRead('enh'))}
+function enhFor(cam){const own=enhRead('enhCams')[cam.id];return own?enhClean(Object.assign(enhUsual(),own)):enhUsual()}
+function enhQuery(cam){if(!enhOn||cam.audio!=='pcm')return'';const a=enhFor(cam);return 'enh='+ENH.map(e=>a[e[0]]).join(',')}
+function enhPanel(cam){
+  const my=openDlg();
+  const draw=()=>{if(my!==dlgSeq)return;const a=enhFor(cam),own=!!enhRead('enhCams')[cam.id];
+    dlg.innerHTML='<h2>Enhance Sound</h2><p>Camera microphones are small and far from whoever is speaking. Adjust these while the camera is playing until it sounds right. Each change is heard after a moment.</p>'+
+      ENH.map(e=>'<label style="display:block;margin:10px 0 2px"><span style="display:flex"><b>'+e[1]+'</b><span class="sp" style="flex:1"></span><span id="ev_'+e[0]+'" style="font-variant-numeric:tabular-nums">'+a[e[0]]+'%</span></span><input type="range" min="0" max="100" step="1" value="'+a[e[0]]+'" data-k="'+e[0]+'" style="width:100%"></label><p style="margin:0;color:var(--dim);font-size:.9em">'+e[2]+'</p>').join('')+
+      '<p style="color:var(--dim)">'+(own?'These amounts are for '+esc(cam.name)+' only.':esc(cam.name)+' uses the usual amounts. Move a slider to give it its own.')+'</p>'+
+      '<div class="line"><button id="eUsual"'+(own?'':' disabled')+'>Use the Usual</button><button id="eMake"'+(own?'':' disabled')+'>Make These the Usual</button><span class="sp"></span><button id="close">Done</button></div>';
+    const again=()=>{clearTimeout(enhTimer);enhTimer=setTimeout(()=>{if(bigCam&&bigCam.id===cam.id&&soundWanted)soundOn(cam)},350)};
+    dlg.querySelectorAll('input[type=range]').forEach(i=>{
+      i.oninput=()=>{$('#ev_'+i.dataset.k).textContent=i.value+'%'};
+      i.onchange=()=>{const all=enhRead('enhCams'),mine=enhFor(cam);mine[i.dataset.k]=+i.value;all[cam.id]=mine;localStorage.setItem('enhCams',JSON.stringify(all));again();draw()}});
+    $('#eUsual').onclick=()=>{const all=enhRead('enhCams');delete all[cam.id];localStorage.setItem('enhCams',JSON.stringify(all));again();draw()};
+    $('#eMake').onclick=()=>{localStorage.setItem('enh',JSON.stringify(enhFor(cam)));const all=enhRead('enhCams');delete all[cam.id];localStorage.setItem('enhCams',JSON.stringify(all));draw()};
+    $('#close').onclick=()=>dlg.close()};
+  draw();
 }
 // a double click, or a double tap on a phone, on the large picture goes back to all cameras
 {const v=$('#bigVideo');let lastTap=0;v.addEventListener('dblclick',()=>closeBig());
