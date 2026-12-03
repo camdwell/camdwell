@@ -49,7 +49,8 @@ let mode={past:false,t:0,rate:1,paused:false};   // what every tile is showing: 
 function play(video,cam,onState){
   const past=mode.past, src=past?'/play/'+cam.id+'.mp4?t='+mode.t+'&rate='+mode.rate:'/live/'+cam.id+'.mp4';
   const MS=window.ManagedMediaSource||window.MediaSource; let stop=false,ctl=new AbortController();
-  if(!MS||(!past&&(!cam.mime||!MS.isTypeSupported(cam.mime)))){onState(cam.mime?'This browser cannot play this camera\'s video format ('+cam.mime.replace(/.*codecs="|"/g,'')+'). Try Safari, Chrome or Edge.':cam.status);return{stop(){}}}
+  // a camera whose format is not known yet (one that connects only when watched) is asked for all the same: the answer names the format
+  if(!MS||(!past&&cam.mime&&!MS.isTypeSupported(cam.mime))){onState(MS?'This browser cannot play this camera\'s video format ('+cam.mime.replace(/.*codecs="|"/g,'')+'). Try Safari, Chrome or Edge.':'This browser cannot play live video.');return{stop(){}}}
   const ms=new MS(); video.disableRemotePlayback=true; video.src=URL.createObjectURL(ms);
   ms.addEventListener('sourceopen',async()=>{
     let r; try{r=await fetch(src,{signal:ctl.signal})}catch(e){if(!stop)onState(past?'':'retry');return}
@@ -351,7 +352,8 @@ let bigCam=null,sound=null,soundWanted=false;
 function openBig(cam){
   bigPlayer&&bigPlayer.stop(); soundOff(); bigCam=cam;
   $('#big').style.display='flex';$('#bigName').textContent=cam.name;$('#bigInfo').textContent=[cam.maker,cam.model,cam.ip].filter(Boolean).join(' · ');
-  bigPlayer=mode.paused?null:play($('#bigVideo'),cam,()=>{});ptzControls(cam);
+  const again=()=>{if(bigCam!==cam||mode.paused)return;bigPlayer&&bigPlayer.stop();bigPlayer=play($('#bigVideo'),cam,s=>{if(s==='retry'&&!mode.past)setTimeout(again,3000)})};
+  bigPlayer=null;again();ptzControls(cam);
   const b=$('#bigSound'); b.style.display=cam.audio?'':'none';
   const label=()=>{b.textContent=soundWanted?'🔊 Sound on':'🔈 Sound off';b.title=mode.past&&mode.rate!=1?'Sound plays at normal speed only':''};
   b.onclick=()=>{soundWanted=!soundWanted;label();if(soundWanted){unlockSound();soundOn(cam)}else soundOff()}; label();
