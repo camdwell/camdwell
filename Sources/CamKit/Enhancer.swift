@@ -1,0 +1,263 @@
+import Foundation
+
+/// How much of each kind of help a camera's sound is given. Every amount runs from 0 (none) to 1 (as much as there is).
+public struct EnhancerSettings: Equatable {
+    /// Off: sound is played exactly as the camera sent it.
+    public var on: Bool
+    /// Hiss, hum and the steady rush of a fan or traffic are turned down, and what changes (voices, a door) is kept.
+    public var noise: Double
+    /// Lifts the part of a voice that carries the words.
+    public var voice: Double
+    /// Quiet sound is brought up towards a comfortable level, and loud sound is held back from distorting.
+    public var boost: Double
+    /// Cuts rumble and wind below the range of speech.
+    public var rumble: Double
+
+    public init(on: Bool = false, noise: Double = 0.6, voice: Double = 0.5, boost: Double = 0.5, rumble: Double = 0.4) {
+        self.on = on; self.noise = noise; self.voice = voice; self.boost = boost; self.rumble = rumble
+    }
+
+    /// The keys the apps keep these under.
+    public static let keys = (on: "enhanceOn", noise: "enhanceNoise", voice: "enhanceVoice", boost: "enhanceBoost", rumble: "enhanceRumble")
+
+    /// What the user last chose, or the starting amounts where nothing has been chosen.
+    public static func saved(_ d: UserDefaults = .standard) -> EnhancerSettings {
+        var s = EnhancerSettings()
+        s.on = d.bool(forKey: keys.on)
+        func amount(_ k: String, _ v: inout Double) { if let n = d.object(forKey: k) as? Double { v = min(max(n, 0), 1) } }
+        amount(keys.noise, &s.noise); amount(keys.voice, &s.voice); amount(keys.boost, &s.boost); amount(keys.rumble, &s.rumble)
+        return s
+    }
+}
+
+/// Makes a camera's sound easier to listen to. Camera microphones are small, far from whoever is speaking, and hiss;
+/// this cuts the rumble, turns down whatever noise is steady, lifts the part of a voice that carries the words, and
+/// evens out the loudness. One of these serves one stream of sound at one sample rate, a piece at a time, and gives
+/// back exactly as many samples as it is given (about a twentieth of a second behind, while it is switched on).
+public final class Enhancer {
+    public let rate: Int
+    public var settings: EnhancerSettings { didSet { if settings != oldValue { tune(was: oldValue) } } }
+
+    // rumble cut and voice lift: two ordinary two-pole filters
+    private var cut = Biquad(), lift = Biquad()
+    // noise: the sound is taken apart into `n/2 + 1` pitches, `hop` samples at a time
+    private let n: Int, hop: Int
+    private let window: [Float]
+    private let fft: FFT
+    private var pending: [Float] = []                 // samples waiting to make up the next frame
+    private var last: [Float]                         // the frame before, for the half that overlaps
+    private var tail: [Float]                         // the second half of the last frame put back together
+    private var ready: [Float] = []                   // finished samples not yet handed back
+    private var noise: [Float], smooth: [Float], gain: [Float], before: [Float]
+    private var frames = 0
+    private var presence: Float = 1                   // how much of the last frame was kept as sound rather than turned down as noise
+    private var readyKept: [Float] = []               // the same, for each finished sample
+    private var kept: [Float] = []                    // and for each sample of the piece being worked on
+    // loudness
+    private var level: Float = 0, quiet: Float = 0, lifted: Float = 1, held: Float = 1
+
+    public init(rate: Int, settings: EnhancerSettings = EnhancerSettings()) {
+        self.rate = max(rate, 4000)
+        self.settings = settings
+        var size = 128
+        while Double(size) < Double(self.rate) * 0.03 { size *= 2 }          // about a thirtieth of a second
+        n = size; hop = size / 2
+        window = (0..<size).map { Float(sin(Double.pi * (Double($0) + 0.5) / Double(size))) }
+        fft = FFT(size)
+        last = [Float](repeating: 0, count: hop); tail = [Float](repeating: 0, count: hop)
+        let bins = size / 2 + 1
+        noise = [Float](repeating: 0, count: bins); smooth = noise; before = noise
+        gain = [Float](repeating: 1, count: bins)
+        ready = [Float](repeating: 0, count: hop)                             // the delay: one half-frame of silence first
+        readyKept = [Float](repeating: 1, count: hop)
+        tune(was: nil)
+    }
+
+    private func tune(was: EnhancerSettings?) {
+        let r = Double(rate)
+        cut = settings.rumble > 0.01 ? .highPass(60 + 340 * settings.rumble, rate: r, keeping: cut) : Biquad()
+        let centre = min(2600, r * 0.32)
+        lift = settings.voice > 0.01 ? .peak(centre, gainDB: 10 * settings.voice, q: 0.8, rate: r, keeping: lift) : Biquad()
+    }
+
+    /// Improves `x` where it stands. With the enhancer off nothing is touched.
+    public func process(_ x: inout [Float]) {
+        guard settings.on, !x.isEmpty else { return }
+        for i in x.indices { x[i] = cut.run(x[i]) }
+        denoise(&x)
+        for i in x.indices { x[i] = lift.run(x[i]) }
+        loudness(&x)
+    }
+
+    // MARK: noise
+
+    private func denoise(_ x: inout [Float]) {
+        pending.append(contentsOf: x)
+        var at = 0
+        while pending.count - at >= hop {
+            frame(Array(pending[at..<(at + hop)])); at += hop
+        }
+        pending.removeFirst(at)
+        let c = x.count
+        for i in 0..<c { x[i] = ready[i] }                                   // `ready` always holds at least as many as came in
+        kept = Array(readyKept[0..<c])
+        ready.removeFirst(c); readyKept.removeFirst(c)
+    }
+
+    /// One more half-frame of sound: it is joined to the half before, cleaned, and the half that is now complete handed on.
+    private func frame(_ fresh: [Float]) {
+        var re = [Float](repeating: 0, count: n), im = [Float](repeating: 0, count: n)
+        for i in 0..<hop { re[i] = last[i] * window[i]; re[hop + i] = fresh[i] * window[hop + i] }
+        last = fresh
+        let strength = Float(settings.noise)
+        if strength > 0.01 {
+            fft.forward(&re, &im)
+            frames += 1
+            // The least each pitch can be turned down to. Never to nothing: a little of the room left in sounds natural,
+            // and silence between words does not.
+            let floor = powf(10, -26 * strength / 20), over = 1 + 1.5 * strength
+            let start = frames <= 6                                           // the first tenth of a second is taken to be noise
+            for k in 0...(n / 2) {
+                let p = re[k] * re[k] + im[k] * im[k]
+                smooth[k] = start ? p : 0.7 * smooth[k] + 0.3 * p
+                // The noise is whatever each pitch keeps falling back to: followed down quickly, and up only slowly,
+                // so that a voice passing through does not get counted as noise.
+                if start { noise[k] = max(noise[k], smooth[k]) }
+                else if smooth[k] < noise[k] { noise[k] = 0.8 * noise[k] + 0.2 * smooth[k] }
+                else { noise[k] *= 1.004 }
+                let nz = max(noise[k] * 2.2 * over, 1e-12)
+                let post = p / nz
+                let prior = 0.94 * gain[k] * gain[k] * before[k] + 0.06 * max(post - 1, 0)
+                before[k] = post
+                var g = prior / (1 + prior)
+                if g < floor { g = floor }
+                gain[k] = g
+            }
+            // one pitch let through between quiet neighbours is heard as a chirp, so each is held near its neighbours
+            var g0 = gain[0], heard: Float = 0, through: Float = 0
+            for k in 0...(n / 2) {
+                let g1 = gain[k], g2 = k < n / 2 ? gain[k + 1] : gain[k]
+                let g = 0.25 * g0 + 0.5 * g1 + 0.25 * g2
+                g0 = g1
+                let p = re[k] * re[k] + im[k] * im[k]
+                heard += p; through += g * g * p
+                re[k] *= g; im[k] *= g
+                if k > 0, k < n / 2 { re[n - k] = re[k]; im[n - k] = -im[k] }
+            }
+            fft.inverse(&re, &im)
+            presence = heard > 0 ? through / heard : 0
+        } else { presence = 1 }
+        for i in 0..<hop { ready.append(tail[i] + re[i] * window[i]); tail[i] = re[hop + i] * window[hop + i] }
+        readyKept.append(contentsOf: [Float](repeating: presence, count: hop))
+    }
+
+    // MARK: loudness
+
+    private func loudness(_ x: inout [Float]) {
+        let boost = Float(settings.boost)
+        let r = Float(rate)
+        let most = powf(10, 30 * boost / 20)                                  // up to 30 dB of lift
+        let target: Float = 0.1                                               // about -20 dB: a clear speaking level
+        let follow = 1 - expf(-1 / (0.05 * r)), up = 1 - expf(-1 / (1.5 * r)), down = 1 - expf(-1 / (0.04 * r))
+        let rise = powf(2, 1 / (20 * r)), recover = 1 - expf(-1 / (0.25 * r))
+        for i in x.indices {
+            let v = x[i]
+            level += follow * (v * v - level)
+            let rms = level.squareRoot()
+            // how quiet this microphone gets when nothing is happening: nothing that close to it is lifted,
+            // or the gaps between words would fill up with hiss
+            if quiet == 0 || rms < quiet { quiet = max(rms, 1e-5) } else { quiet *= rise }
+            if boost > 0.01 {
+                if rms > quiet * 4, kept[i] > 0.3 {
+                    let want = min(max(target / max(rms, 1e-5), 1), most)
+                    lifted += (want < lifted ? down : up) * (want - lifted)
+                }
+            } else { lifted = 1 }
+            var y = v * lifted
+            // nothing is ever allowed past full volume: it is turned down for a moment instead of being clipped
+            held += recover * (1 - held)
+            let a = abs(y) * held
+            if a > 0.95 { held *= 0.95 / a }
+            y *= held
+            x[i] = y
+        }
+    }
+}
+
+/// A two-pole filter.
+struct Biquad {
+    var b0: Float = 1, b1: Float = 0, b2: Float = 0, a1: Float = 0, a2: Float = 0
+    var z1: Float = 0, z2: Float = 0
+
+    mutating func run(_ x: Float) -> Float {
+        let y = b0 * x + z1
+        z1 = b1 * x - a1 * y + z2
+        z2 = b2 * x - a2 * y
+        return y
+    }
+
+    /// Lets through what is above `f` Hz.
+    static func highPass(_ f: Double, rate: Double, keeping old: Biquad) -> Biquad {
+        let w = 2 * Double.pi * min(f, rate * 0.45) / rate, c = cos(w), alpha = sin(w) / (2 * 0.7071)
+        let a0 = 1 + alpha
+        var q = Biquad(b0: Float((1 + c) / 2 / a0), b1: Float(-(1 + c) / a0), b2: Float((1 + c) / 2 / a0), a1: Float(-2 * c / a0), a2: Float((1 - alpha) / a0))
+        q.z1 = old.z1; q.z2 = old.z2
+        return q
+    }
+
+    /// Raises what is around `f` Hz by `gainDB`.
+    static func peak(_ f: Double, gainDB: Double, q: Double, rate: Double, keeping old: Biquad) -> Biquad {
+        let a = pow(10, gainDB / 40), w = 2 * Double.pi * min(f, rate * 0.45) / rate, c = cos(w), alpha = sin(w) / (2 * q)
+        let a0 = 1 + alpha / a
+        var r = Biquad(b0: Float((1 + alpha * a) / a0), b1: Float(-2 * c / a0), b2: Float((1 - alpha * a) / a0), a1: Float(-2 * c / a0), a2: Float((1 - alpha / a) / a0))
+        r.z1 = old.z1; r.z2 = old.z2
+        return r
+    }
+}
+
+/// Takes a short piece of sound apart into its pitches and puts it back together. The length is a power of two.
+struct FFT {
+    let n: Int
+    private let cosT: [Float], sinT: [Float], rev: [Int]
+
+    init(_ n: Int) {
+        self.n = n
+        cosT = (0..<(n / 2)).map { Float(cos(2 * Double.pi * Double($0) / Double(n))) }
+        sinT = (0..<(n / 2)).map { Float(sin(2 * Double.pi * Double($0) / Double(n))) }
+        var bits = 0
+        while (1 << bits) < n { bits += 1 }
+        rev = (0..<n).map { i in
+            var r = 0
+            for b in 0..<bits where i & (1 << b) != 0 { r |= 1 << (bits - 1 - b) }
+            return r
+        }
+    }
+
+    func forward(_ re: inout [Float], _ im: inout [Float]) { run(&re, &im, sign: -1) }
+
+    func inverse(_ re: inout [Float], _ im: inout [Float]) {
+        run(&re, &im, sign: 1)
+        let s = 1 / Float(n)
+        for i in 0..<n { re[i] *= s; im[i] *= s }
+    }
+
+    private func run(_ re: inout [Float], _ im: inout [Float], sign: Float) {
+        for i in 0..<n where rev[i] > i { re.swapAt(i, rev[i]); im.swapAt(i, rev[i]) }
+        var len = 2
+        while len <= n {
+            let half = len / 2, step = n / len
+            var i = 0
+            while i < n {
+                for j in 0..<half {
+                    let wr = cosT[j * step], wi = sign * sinT[j * step]
+                    let a = i + j, b = a + half
+                    let tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr
+                    re[b] = re[a] - tr; im[b] = im[a] - ti
+                    re[a] += tr; im[a] += ti
+                }
+                i += len
+            }
+            len *= 2
+        }
+    }
+}

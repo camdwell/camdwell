@@ -47,6 +47,8 @@ struct EnlargedScreen: View {
     var step: (Int) -> Void = { _ in }
     @StateObject private var player = LivePlayer()
     @AppStorage("sound") private var sound = false
+    @AppStorage(EnhancerSettings.keys.on) private var enhanceOn = false
+    @State private var enhancing = false
     /// Set when the camera could not deliver its full-quality picture and the lighter one is shown instead.
     @State private var lighter = false
     /// Looking back through the recorder: true while recorded footage (not the live picture) is on screen.
@@ -243,6 +245,16 @@ struct EnlargedScreen: View {
                         .background(sound ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle)
                 }
                 .accessibilityLabel(sound ? "Sound is on. Turn it off" : "Sound is off. Turn it on")
+                if sound {
+                    Button { enhancing = true } label: {
+                        Image(systemName: "waveform").font(.title3).frame(width: 44, height: 44)
+                            .background(enhanceOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle)
+                    }
+                    .accessibilityLabel("Sound enhancer")
+                    .sheet(isPresented: $enhancing) {
+                        ScrollView { EnhancerPanel() }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+                    }
+                }
             }
             if !filling {
                 Button { withAnimation { full = true; bare = false } } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.title3).frame(width: 44, height: 44).background(.white.opacity(0.12), in: .circle) }

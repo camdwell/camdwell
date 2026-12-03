@@ -1,4 +1,5 @@
 import AVFoundation
+import SwiftUI
 import CamKit
 
 /// Plays a camera's sound through the Mac's speakers. G.711 is decoded here; AAC is handed to the system's decoder.
@@ -11,6 +12,7 @@ final class SoundPlayer {
     private var pcm: AVAudioFormat?
     private var converter: AVAudioConverter?
     private var aac: AVAudioFormat?
+    private var enhancer: Enhancer?            // the sound enhancer, while the user has it switched on
     private var backlog = SoundBacklog()       // what is waiting for the speakers, and the catch-up rule (under `lock`)
     /// Sample frames that have finished playing since launch, over every player (for the tests).
     static var played = 0
@@ -47,6 +49,7 @@ final class SoundPlayer {
             guard let node, let pcm else { return }
             SoundPlayer.packets += 1; SoundPlayer.lastFormat = "\(f.kind) \(f.rate) Hz x\(f.channels), \(d.count) bytes"
             guard let buf = f.kind == .aac ? decodeAAC(d) : decodeG711(f, d, pcm), buf.frameLength > 0 else { SoundPlayer.undecoded += 1; return }
+            enhance(buf)
             tap?(buf)
             guard audible else { return }
             // sound that has fallen too far behind is dropped rather than played late
@@ -79,6 +82,7 @@ final class SoundPlayer {
                     for c in 0..<Int(pcm.channelCount) { ch[c][i] = v }
                 }
             }
+            enhance(buf)
             tap?(buf)
             guard audible else { return }
             guard admit(n, rate: rate) else { return }
@@ -98,7 +102,7 @@ final class SoundPlayer {
     func stop() {
         q.async { [self] in
             node?.stop(); engine?.stop()
-            node = nil; engine = nil; format = nil; converter = nil
+            node = nil; engine = nil; format = nil; converter = nil; enhancer = nil
             lock.lock(); backlog.clear(); lock.unlock()
         }
     }
@@ -111,8 +115,25 @@ final class SoundPlayer {
         }
     }
 
+    /// The user's sound enhancer, applied to one decoded piece where it stands. What is saved into a video is the
+    /// sound as it was heard, so this comes before the tap. Cameras send one microphone, so two channels are treated as one.
+    private func enhance(_ buf: AVAudioPCMBuffer) {
+        let s = EnhancerSettings.saved()
+        guard s.on else { enhancer = nil; return }
+        guard let ch = buf.floatChannelData else { return }
+        let rate = Int(buf.format.sampleRate), n = Int(buf.frameLength), chans = Int(buf.format.channelCount)
+        if enhancer?.rate != rate { enhancer = Enhancer(rate: rate, settings: s) }
+        guard let e = enhancer, n > 0, chans > 0 else { return }
+        e.settings = s
+        var x = [Float](repeating: 0, count: n)
+        for c in 0..<chans { for i in 0..<n { x[i] += ch[c][i] / Float(chans) } }
+        e.process(&x)
+        for c in 0..<chans { for i in 0..<n { ch[c][i] = x[i] } }
+    }
+
     private func start(_ f: AudioFormat) -> Bool {
         node?.stop(); engine?.stop()
+        enhancer = nil
         guard let out = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(f.rate), channels: AVAudioChannelCount(max(1, min(f.channels, 2))), interleaved: false) else { return false }
         let e = AVAudioEngine(), n = AVAudioPlayerNode()
         e.attach(n)
@@ -159,5 +180,44 @@ final class SoundPlayer {
             return inBuf
         }
         return status == .error ? nil : out
+    }
+}
+
+/// The sound enhancer's switch and its four amounts. The same panel serves the Mac and the iPhone, and what is chosen
+/// here is heard at once on whichever camera is playing.
+struct EnhancerPanel: View {
+    @AppStorage(EnhancerSettings.keys.on) private var on = false
+    @AppStorage(EnhancerSettings.keys.noise) private var noise = EnhancerSettings().noise
+    @AppStorage(EnhancerSettings.keys.voice) private var voice = EnhancerSettings().voice
+    @AppStorage(EnhancerSettings.keys.boost) private var boost = EnhancerSettings().boost
+    @AppStorage(EnhancerSettings.keys.rumble) private var rumble = EnhancerSettings().rumble
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Toggle(isOn: $on) { Text("Enhance Sound").font(.headline) }
+            Text("Camera microphones are small and far from whoever is speaking. Adjust these while a camera is playing until it sounds right; the same settings are used for every camera.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Group {
+                amount("Noise Reduction", "Turns down hiss, hum, fans and steady traffic.", $noise)
+                amount("Voice Clarity", "Brings out the part of a voice that carries the words.", $voice)
+                amount("Loudness", "Brings quiet sound up, and holds loud sound back.", $boost)
+                amount("Rumble Cut", "Removes wind and low rumble.", $rumble)
+            }
+            .disabled(!on).opacity(on ? 1 : 0.5)
+            HStack {
+                Spacer()
+                Button("Reset") { let d = EnhancerSettings(); noise = d.noise; voice = d.voice; boost = d.boost; rumble = d.rumble }
+                    .disabled(!on).accessibilityLabel("Reset the sound enhancer to its starting amounts")
+            }
+        }
+        .padding(18)
+    }
+
+    private func amount(_ name: String, _ what: String, _ v: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack { Text(name); Spacer(); Text("\(Int((v.wrappedValue * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary) }
+            Slider(value: v, in: 0...1).accessibilityLabel(name).accessibilityValue("\(Int((v.wrappedValue * 100).rounded())) percent")
+            Text(what).font(.caption).foregroundStyle(.secondary)
+        }
     }
 }

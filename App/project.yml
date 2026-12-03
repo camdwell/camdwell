@@ -22,8 +22,8 @@ targets:
       properties:
         CFBundleDisplayName: Camdwell
         CFBundleName: Camdwell
-        CFBundleShortVersionString: "0.4.9"
-        CFBundleVersion: "16"
+        CFBundleShortVersionString: "0.5.0"
+        CFBundleVersion: "17"
         CFBundleIconFile: AppIcon
         NSHighResolutionCapable: true
         LSApplicationCategoryType: public.app-category.utilities

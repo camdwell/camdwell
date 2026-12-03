@@ -433,6 +433,8 @@ struct EnlargedView: View {
     var step: (Int) -> Void = { _ in }
     @StateObject private var player = LivePlayer()
     @AppStorage("sound") private var sound = false
+    @AppStorage(EnhancerSettings.keys.on) private var enhanceOn = false
+    @State private var enhancing = false
     /// Set when the camera could not deliver its full-quality picture and the lighter one is shown instead.
     @State private var lighter = false
     /// Looking back through the recorder: true while recorded footage (not the live picture) is on screen.
@@ -473,6 +475,9 @@ struct EnlargedView: View {
                     Toggle(isOn: $sound) { Label(sound ? "Sound On" : "Sound Off", systemImage: sound ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: 92, alignment: .leading) }
                         .toggleStyle(.button).keyboardShortcut("m", modifiers: [])
                         .help(pb.live || pb.rate == 1 ? "Hear this camera (M)" : "Sound plays at normal speed only")
+                    Button { enhancing.toggle() } label: { Label("Enhance", systemImage: enhanceOn ? "waveform.badge.plus" : "waveform") }
+                        .help("Make this camera's sound clearer: noise reduction, voice clarity, loudness")
+                        .popover(isPresented: $enhancing, arrowEdge: .top) { EnhancerPanel().frame(width: 320).foregroundStyle(.primary) }
                 }
                 Menu {
                     Button("Save a Snapshot…") { EnlargedView.snapshot(cam, player, share: false) }
