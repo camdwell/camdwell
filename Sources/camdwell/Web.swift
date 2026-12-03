@@ -36,7 +36,7 @@ select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--
   #bar{gap:6px;padding:8px}#bar #b10{display:none}#big .bar{flex-wrap:wrap;gap:8px}#bigInfo{display:none}dialog{padding:14px}.field>span:first-child{width:100%}.ev img,.ev .noimg{width:96px;height:54px}}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--dim);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}@keyframes s{to{transform:rotate(360deg)}}
 </style></head><body><div id="app"></div>
-<div id="big"><div class="bar"><button onclick="closeBig()">‹ All cameras</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><button onclick="snap()" title="Share or save the picture as it is now">Snapshot</button><button id="bigSound" style="display:none"></button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
+<div id="big"><div class="bar"><button onclick="closeBig()">‹ All cameras</button><button id="bigPrev" onclick="stepBig(-1)" title="The camera before this one on the wall (left arrow)" aria-label="Previous camera">◀</button><button id="bigNext" onclick="stepBig(1)" title="The next camera on the wall (right arrow)" aria-label="Next camera">▶</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><button onclick="snap()" title="Share or save the picture as it is now">Snapshot</button><button id="bigSound" style="display:none"></button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
 <dialog id="dlg"></dialog>
 <script>
 const $=s=>document.querySelector(s), app=$('#app'), dlg=$('#dlg');
@@ -358,7 +358,7 @@ async function settings(note,where){
 let bigCam=null,sound=null,soundWanted=false;
 function openBig(cam){
   bigPlayer&&bigPlayer.stop(); soundOff(); bigCam=cam;
-  $('#big').style.display='flex';$('#bigName').textContent=cam.name;$('#bigInfo').textContent=[cam.maker,cam.model,cam.ip].filter(Boolean).join(' · ');
+  $('#big').style.display='flex';$('#bigName').textContent=cam.name;{const many=wallCams().length>1;$('#bigPrev').style.display=$('#bigNext').style.display=many?'':'none'}$('#bigInfo').textContent=[cam.maker,cam.model,cam.ip].filter(Boolean).join(' · ');
   const again=()=>{if(bigCam!==cam||mode.paused)return;bigPlayer&&bigPlayer.stop();bigPlayer=play($('#bigVideo'),cam,s=>{if(s==='retry'&&!mode.past)setTimeout(again,3000)})};
   bigPlayer=null;again();ptzControls(cam);
   const b=$('#bigSound'); b.style.display=cam.audio?'':'none';
@@ -366,6 +366,9 @@ function openBig(cam){
   b.onclick=()=>{soundWanted=!soundWanted;label();if(soundWanted){unlockSound();soundOn(cam)}else soundOff()}; label();
   if(soundWanted&&cam.audio)soundOn(cam);
 }
+// the arrow keys (and the two buttons) move to the camera before or after this one on the wall; past the last comes the first
+function wallCams(){return state.cameras.filter(c=>(c.group||'Home')===curWall)}
+function stepBig(by){if(!bigCam)return;const l=wallCams(),i=l.findIndex(c=>c.id===bigCam.id);if(i<0||l.length<2)return;openBig(l[((i+by)%l.length+l.length)%l.length])}
 function closeBig(){$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null;bigCam=null;soundOff();$('#bigCtl').innerHTML=''}
 // ---- sound: G.711 arrives as plain samples and is played through Web Audio; AAC goes to the browser's own player
 // Phones only allow sound that starts inside a tap. The tap on the speaker button therefore creates the audio
@@ -402,7 +405,8 @@ function soundOn(cam){
 // a double click, or a double tap on a phone, on the large picture goes back to all cameras
 {const v=$('#bigVideo');let lastTap=0;v.addEventListener('dblclick',()=>closeBig());
  v.addEventListener('touchend',e=>{if(e.touches.length||e.changedTouches.length!==1)return;const now=Date.now();if(now-lastTap<350){e.preventDefault();lastTap=0;closeBig()}else lastTap=now},{passive:false})}
-addEventListener('keydown',e=>{if(e.key==='Escape')closeBig()}); addEventListener('resize',()=>{const g=$('#grid');if(g)g.style.gridTemplateColumns='repeat('+cols(state.cameras.length)+',1fr)'});
+addEventListener('keydown',e=>{if(e.key==='Escape')closeBig();
+ else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&bigCam&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!dlg.open&&!/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement&&document.activeElement.tagName||'')){e.preventDefault();stepBig(e.key==='ArrowLeft'?-1:1)}}); addEventListener('resize',()=>{const g=$('#grid');if(g)g.style.gridTemplateColumns='repeat('+cols(state.cameras.length)+',1fr)'});
 
 function passwordScreen(first){
   app.innerHTML='<div class="center"><h1>'+(first?'Welcome to Camdwell':'Camdwell')+'</h1><p>'+(first?'Choose a password for this page. Anyone who can reach this address will need it to see your cameras.':'Type the password for this page.')+'</p>'+

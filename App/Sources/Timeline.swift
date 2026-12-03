@@ -69,6 +69,8 @@ struct RatePicker: View, Equatable {
 /// One clock for every camera: drag to look back, press Live to return.
 struct TimelineBar: View {
     @EnvironmentObject var pb: Playback
+    /// With a camera open large the plain arrow keys move between cameras, so the ten-second steps take Shift.
+    var camOpen = false
 
     var body: some View {
         let now = Date().timeIntervalSince1970
@@ -78,9 +80,9 @@ struct TimelineBar: View {
             Button { pb.playPause() } label: { Image(systemName: (pb.live || pb.playing) ? "pause.fill" : "play.fill").frame(width: 16) }
                 .keyboardShortcut(.space, modifiers: []).help("Pause and look back (space)")
             Button { pb.step(-10) } label: { Image(systemName: "gobackward.10") }.buttonStyle(.plain)
-                .keyboardShortcut(.leftArrow, modifiers: []).help("Back 10 seconds (←)")
+                .keyboardShortcut(.leftArrow, modifiers: camOpen ? [.shift] : []).help(camOpen ? "Back 10 seconds (⇧←)" : "Back 10 seconds (←)")
             Button { pb.step(10) } label: { Image(systemName: "goforward.10") }.buttonStyle(.plain)
-                .keyboardShortcut(.rightArrow, modifiers: []).help("Forward 10 seconds (→)")
+                .keyboardShortcut(.rightArrow, modifiers: camOpen ? [.shift] : []).help(camOpen ? "Forward 10 seconds (⇧→)" : "Forward 10 seconds (→)")
             Text(Date(timeIntervalSince1970: start), format: .dateTime.hour().minute()).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             GeometryReader { g in
                 let w = g.size.width

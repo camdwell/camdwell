@@ -130,7 +130,13 @@ struct WallView: View {
             Color.black.ignoresSafeArea()
             VStack(spacing: 0) {
                 if let cam = enlarged, lib.cameras.contains(where: { $0.id == cam.id }) {
-                    EnlargedView(cam: lib.cameras.first { $0.id == cam.id } ?? cam) { enlarged = nil }
+                    // the arrow keys move to the camera before or after this one on the wall; past the last comes the first
+                    EnlargedView(cam: lib.cameras.first { $0.id == cam.id } ?? cam, close: { enlarged = nil }, step: { by in
+                        let l = lib.visible
+                        guard l.count > 1, let i = l.firstIndex(where: { $0.id == cam.id }) else { return }
+                        enlarged = l[((i + by) % l.count + l.count) % l.count]
+                    })
+                    .id(cam.id)
                 } else {
                     GeometryReader { g in
                         let cols = across > 0 ? across : WallView.columns(lib.visible.count, g.size)
@@ -167,7 +173,7 @@ struct WallView: View {
                 // the recording strip belongs only to walls that are actually recorded here, not to view-only walls from a recorder
                 if UserDefaults.standard.bool(forKey: "record"), lib.visible.contains(where: { lib.alwaysOn($0) }) {
                     RecordingNotice()
-                    TimelineBar().padding(.horizontal, 10).padding(.bottom, 10)
+                    TimelineBar(camOpen: enlarged != nil).padding(.horizontal, 10).padding(.bottom, 10)
                 }
             }
         }
@@ -335,6 +341,8 @@ struct EnlargedView: View {
     @EnvironmentObject var pb: Playback
     let cam: SavedCamera
     var close: () -> Void
+    /// Moves to the next camera on the wall (1) or the one before (-1).
+    var step: (Int) -> Void = { _ in }
     @StateObject private var player = LivePlayer()
     @AppStorage("sound") private var sound = false
     /// Set when the camera could not deliver its full-quality picture and the lighter one is shown instead.
@@ -349,6 +357,12 @@ struct EnlargedView: View {
             HStack {
                 Button { close() } label: { Label("All Cameras", systemImage: "chevron.left") }
                     .keyboardShortcut(.cancelAction).help("Back to all cameras (esc)")
+                if lib.visible.count > 1 {
+                    Button { step(-1) } label: { Image(systemName: "chevron.left") }
+                        .keyboardShortcut(.leftArrow, modifiers: []).help("The camera before this one on the wall (←)").accessibilityLabel("Previous camera")
+                    Button { step(1) } label: { Image(systemName: "chevron.right") }
+                        .keyboardShortcut(.rightArrow, modifiers: []).help("The next camera on the wall (→)").accessibilityLabel("Next camera")
+                }
                 if player.hasSound {
                     Toggle(isOn: $sound) { Label(sound ? "Sound On" : "Sound Off", systemImage: sound ? "speaker.wave.2.fill" : "speaker.slash.fill") }
                         .toggleStyle(.button).keyboardShortcut("m", modifiers: [])
@@ -409,7 +423,8 @@ struct EnlargedView: View {
         }
         .onChange(of: sound) { _, on in player.soundOn = on }
         .onChange(of: pb.rate) { _, r in player.replaySound = r == 1 }
-        .onDisappear { player.stop(); Players.enlarged = nil }
+        // when an arrow key brings the next camera, its view may already have put its own player here
+        .onDisappear { player.stop(); if Players.enlarged?() === player { Players.enlarged = nil } }
         #if DEVTOOLS
         .onReceive(NotificationCenter.default.publisher(for: DevTest.lookBackNote)) { n in
             if let ago = n.object as? Double { if ago > 0 { lookWhen = Date().addingTimeInterval(-ago); playRecorded() } else { playLive() } }

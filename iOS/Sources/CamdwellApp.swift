@@ -121,7 +121,7 @@ struct RootView: View {
             }
         }
         .fullScreenCover(item: $enlarged, onDismiss: { tick += 1 }) { cam in
-            EnlargedScreen(cam: lib.cameras.first { $0.id == cam.id } ?? cam)
+            EnlargedPager(cam: lib.cameras.first { $0.id == cam.id } ?? cam)
         }
         .alert("Rename this wall", isPresented: $renamingWall) {
             TextField("Wall name", text: $text)

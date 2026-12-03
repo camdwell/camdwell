@@ -1,6 +1,37 @@
 import SwiftUI
 import CamKit
 
+/// The enlarged view of one camera after another: a swipe sideways moves to the camera before or after it on the wall,
+/// and past the last one comes the first again.
+struct EnlargedPager: View {
+    @EnvironmentObject var lib: Library
+    @ObservedObject private var plus = Plus.shared
+    @State var cam: SavedCamera
+    /// Full screen is kept from one camera to the next.
+    @State private var full = false
+    @State private var forward = true
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            EnlargedScreen(cam: lib.cameras.first { $0.id == cam.id } ?? cam, full: $full, step: step)
+                .id(cam.id)
+                .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading), removal: .move(edge: forward ? .leading : .trailing)))
+        }
+    }
+
+    /// The cameras of this wall that may be opened, in the order of their tiles.
+    private var list: [SavedCamera] { lib.visible.filter { plus.open || !lib.beyondFree($0, free: Plus.freeCameras) } }
+
+    private func step(_ by: Int) {
+        let l = list
+        guard l.count > 1, let i = l.firstIndex(where: { $0.id == cam.id }) else { return }
+        let next = l[((i + by) % l.count + l.count) % l.count]
+        forward = by > 0                                   // the direction is set first, so the leaving picture slides the right way
+        DispatchQueue.main.async { withAnimation(.easeInOut(duration: 0.25)) { cam = next } }
+    }
+}
+
 /// One camera filling the screen in full quality, with its controls. The wall keeps running behind it.
 struct EnlargedScreen: View {
     @EnvironmentObject var lib: Library
@@ -8,6 +39,10 @@ struct EnlargedScreen: View {
     @Environment(\.verticalSizeClass) private var vertical
     @Environment(\.horizontalSizeClass) private var horizontal
     let cam: SavedCamera
+    /// The picture fills the screen because its button was pressed (a phone held upright, or a tablet).
+    @Binding var full: Bool
+    /// Moves to the next camera on the wall (1) or the one before (-1).
+    var step: (Int) -> Void = { _ in }
     @StateObject private var player = LivePlayer()
     @AppStorage("sound") private var sound = false
     /// Set when the camera could not deliver its full-quality picture and the lighter one is shown instead.
@@ -27,8 +62,6 @@ struct EnlargedScreen: View {
     @State private var shown = CGSize.zero
     /// With the picture filling the screen the controls stay out of its way until asked for.
     @State private var panel = false
-    /// The picture fills the screen because its button was pressed (a phone held upright, or a tablet).
-    @State private var full = false
     /// In full screen a tap hides the buttons over the picture, and another brings them back.
     @State private var bare = false
     @State private var signing = false
@@ -110,7 +143,8 @@ struct EnlargedScreen: View {
             if live { lib.rest(cam) }
             if live, recorded { askedAt = Date() }            // the recording's clock runs from its first picture
         }
-        .onDisappear { player.stop(); Players.enlarged = nil }
+        // when a swipe brings the next camera, its view may already have put its own player here
+        .onDisappear { player.stop(); if Players.enlarged?() === player { Players.enlarged = nil } }
         .sheet(isPresented: $signing) { ChangeLoginForm(cam: current).environmentObject(lib) }
         .sheet(item: Binding(get: { recorderLogin.map { Named(id: $0) } }, set: { recorderLogin = $0?.id })) { h in
             NavigationStack {
@@ -185,19 +219,26 @@ struct EnlargedScreen: View {
             .offset(held(CGSize(width: moved.width + drag.width, height: moved.height + drag.height)))
             .gesture(MagnifyGesture().onChanged { pinch = $0.magnification }.onEnded { _ in zoom = min(max(zoom * pinch, 1), 6); pinch = 1; withAnimation { moved = held(moved) } })
             // a zoomed picture is dragged about to see its other parts; at full size a pull downwards closes the view
+            // and a swipe sideways moves to the next camera on the wall or the one before
             .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { drag = $0.translation }
                 .onEnded { v in moved = held(CGSize(width: moved.width + v.translation.width, height: moved.height + v.translation.height)); drag = .zero },
                 including: zoom * pinch > 1.01 ? .all : .subviews)
             .simultaneousGesture(DragGesture(minimumDistance: 30, coordinateSpace: .global).onEnded { v in
-                if zoom * pinch <= 1.01, v.translation.height > 110, abs(v.translation.width) < 90 { dismiss() }
+                guard zoom * pinch <= 1.01 else { return }
+                // the swipe is judged along the picture: a picture turned on its side takes its swipes turned too
+                let along = turned ? v.translation.height : v.translation.width, down = turned ? -v.translation.width : v.translation.height
+                if down > 110, abs(along) < 90 { dismiss() }
+                else if abs(along) > 80, abs(down) < 70 { step(along < 0 ? 1 : -1) }
             })
             .onTapGesture(count: 2) { withAnimation { if zoom > 1 { zoom = 1; moved = .zero } else { zoom = 2.5 } } }
             .onTapGesture { if filling, !panel { withAnimation { bare.toggle() } } }
             .clipped()
             .frame(maxWidth: .infinity)
             .accessibilityLabel(recorded ? "Recorded picture from \(cam.name)" : "Live picture from \(cam.name)")
-            .accessibilityHint("Pinch or double tap to zoom. Pull down to go back")
+            .accessibilityHint("Pinch or double tap to zoom. Swipe sideways for the next or previous camera. Pull down to go back")
             .accessibilityAction(.escape) { dismiss() }
+            .accessibilityAction(named: "Next camera") { step(1) }
+            .accessibilityAction(named: "Previous camera") { step(-1) }
     }
 
     @ViewBuilder private var controls: some View {
