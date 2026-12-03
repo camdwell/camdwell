@@ -11,6 +11,9 @@ import Foundation
 public struct Pacer {
     /// The shortest and longest wait, in seconds.
     public static let floor = 0.08, ceiling = 1.0
+    /// How long a wait that was once needed is kept after it was last needed, in seconds. A link that slowed once
+    /// tends to slow again; giving the wait back after a quiet spell only shows the next dip.
+    public static let hold = 300.0
 
     /// The wait in force now.
     public private(set) var wait = Pacer.floor
@@ -54,7 +57,7 @@ public struct Pacer {
         let late = max(0, now - (host0 + rel))
         if late > wait - 0.03 { wait = min(late + 0.06, Pacer.ceiling); needed = now }   // a clump: wait longer from now on
         else if late > wait * 0.5, late > 0.03 { needed = now }                           // the wait is still earning its keep
-        else if now - needed > 20, wait > Pacer.floor { wait = max(Pacer.floor, wait - 0.0004) }  // steady for a while: ease back, too slowly to see
+        else if now - needed > Pacer.hold, wait > Pacer.floor { wait = max(Pacer.floor, wait - 0.0004) }  // steady for minutes: ease back, too slowly to see
         // keep the anchor from growing stale against a clock that wraps
         if rel > 3600 { host0 += rel; ts0 = ts; mins = mins.map { ($0.second, $0.offset + rel) }; rel = 0 }
         var t = host0 + rel + wait

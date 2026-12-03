@@ -56,7 +56,7 @@ final class PacerTests: XCTestCase {
         _ = p.due(ts: 0, now: 0)
         _ = p.due(ts: 3600, now: 0.54)                              // half a second late
         XCTAssertGreaterThan(p.wait, 0.5)
-        for i in 2..<4000 { _ = p.due(ts: UInt32(i) * 3600, now: Double(i) * 0.04) }
+        for i in 2..<10000 { _ = p.due(ts: UInt32(i) * 3600, now: Double(i) * 0.04) }
         XCTAssertEqual(p.wait, Pacer.floor, accuracy: 0.001)
     }
     /// A camera that makes fewer frames a second than its clock claims (24.1 stamped as 25) is followed, not fought:
