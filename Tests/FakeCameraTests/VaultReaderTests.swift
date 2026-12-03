@@ -239,7 +239,7 @@ struct VaultReaderTests {
         // once the recorder has the measure of the camera's clock (and never a second out, even before)
         let settled = off.dropFirst(off.count / 3)
         #expect((settled.max() ?? 9) < 0.15, "furthest from the true time: \(settled.max() ?? 9) s")
-        #expect((off.max() ?? 9) < 1.05)
+        #expect((off.max() ?? 9) < 0.2, "furthest at the start: \(off.max() ?? 9) s")
         #expect(zip(keys, keys.dropFirst()).allSatisfy { $1 > $0 })
     }
 }

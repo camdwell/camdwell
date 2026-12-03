@@ -841,15 +841,17 @@ final class Server {
             if b["test"] as? Bool == true { out["test"] = testDetector() }
             json(r, out)
         case ("GET", "/api/footage"):
-            // where there is full-quality footage to look back at: for each camera, the stretches recorded
+            // where there is footage to look back at: for each camera, the stretches recorded, in full quality and small
             let now = Date().timeIntervalSince1970
             let from = Double(r.query["from"] ?? "") ?? now - 86_400, to = Double(r.query["to"] ?? "") ?? now + 60
             lock.lock(); let v = vault; lock.unlock()
             var cams = [[String: Any]]()
-            if let v, from.isFinite, to.isFinite {
+            if from.isFinite, to.isFinite {
                 for c in store.all() {
-                    let s = v.spans(c.id, from: from, to: to)
-                    if !s.isEmpty { cams.append(["id": c.id, "full": s.suffix(2000).map { [$0.start, $0.end] }]) }
+                    var one: [String: Any] = ["id": c.id]
+                    if let s = v?.spans(c.id, from: from, to: to), !s.isEmpty { one["full"] = s.suffix(2000).map { [$0.start, $0.end] } }
+                    if let s = rec?.spans(c.id, from: from, to: to), !s.isEmpty { one["small"] = s.suffix(2000).map { [$0.start, $0.end] } }
+                    if one.count > 1 { cams.append(one) }
                 }
             }
             json(r, ["now": now, "cameras": cams])

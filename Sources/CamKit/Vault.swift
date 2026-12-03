@@ -84,6 +84,7 @@ public final class Vault {
         var group = [FMP4.Picture]()              // the piece being gathered: a complete picture and what follows
         var groupAt = 0.0
         var pace = 1.0                            // this machine's seconds for each second of the camera's clock
+        var paced = 0                             // how many pieces the pace has been measured over
         var groupBytes = 0
         var packets = [Data]()
         var lastRTP: UInt32?
@@ -521,7 +522,9 @@ public final class Vault {
             let natural = Double(t.group.reduce(UInt64(0)) { $0 + UInt64($1.duration) })
             if !t.mid, natural > 9000, now > t.groupAt, t.groupAt >= t.fileStart {
                 let seen = (now - t.groupAt) * 90_000 / natural
-                if seen > 0.5, seen < 2 { t.pace += (seen - t.pace) / 8 }
+                // the first few pieces after a start are taken at their word, so a camera far from the mark is not
+                // a second out while the measure settles
+                if seen > 0.5, seen < 2 { t.paced += 1; t.pace += (seen - t.pace) / Double(min(t.paced, 8)) }
             }
             var wanted = natural * t.pace
             let apart = (now - t.fileStart) * 90_000 - (Double(t.videoTime) + wanted)

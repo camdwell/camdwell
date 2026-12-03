@@ -52,6 +52,7 @@ public final class Recording {
         var lastSeen = 0.0                        // when the camera last sent anything at all (guarded by `pl`)
         var current = [Frame]()
         var cache = [(Int32, [Frame])]()          // a few recently read chunks, newest first
+        var covered = [Int32: [(Double, Double)]]()   // the stretches found in pieces that are finished, by piece
         var written: Int64 = 0                    // bytes since launch, for the space estimate
         var since = 0.0
         var dead = false                          // the folder was changed: whatever is still queued is let go
@@ -841,6 +842,42 @@ public final class Recording {
         }
         t.lock.unlock()
         return f
+    }
+
+    /// The stretches of a camera's recording between two moments, oldest first: where pictures follow one another
+    /// with no more than five seconds between them.
+    ///
+    /// A finished piece is read once and what it holds is remembered. Reading takes time when there are days of
+    /// pieces nobody has asked about yet, so a call reads for a third of a second at most, the newest first, and
+    /// takes any piece it has not got to as whole; asking again later gets the rest exactly.
+    public func spans(_ id: String, from: Double, to: Double) -> [(start: Double, end: Double)] {
+        guard let t = known(id), to > from else { return [] }
+        t.lock.lock()
+        let all = t.chunks.filter { Double($0 + 1) * Recording.chunkLen > from && Double($0) * Recording.chunkLen < to }
+        let open = t.chunk
+        var known = t.covered
+        if known.count > t.chunks.count + 64 { let have = Set(t.chunks); t.covered = t.covered.filter { have.contains($0.key) }; known = t.covered }
+        t.lock.unlock()
+        func stretches(_ f: [Frame]) -> [(Double, Double)] {
+            var out = [(Double, Double)]()
+            for x in f { if let l = out.last, x.t - l.1 <= 5, x.t >= l.1 { out[out.count - 1].1 = x.t } else { out.append((x.t, x.t)) } }
+            return out
+        }
+        let began = Date()
+        var per = [Int32: [(Double, Double)]]()
+        for c in all.reversed() {
+            if c == open { per[c] = stretches(frames(t, c)); continue }
+            if let k = known[c] { per[c] = k; continue }
+            guard Date().timeIntervalSince(began) < 0.3 else { per[c] = [(Double(c) * Recording.chunkLen, Double(c + 1) * Recording.chunkLen)]; continue }
+            let found = stretches(Recording.readIndex(t.idx(c), chunk: c, binSize: Recording.size(t.bin(c))))
+            per[c] = found
+            t.lock.lock(); if c != t.chunk, t.chunks.contains(c) { t.covered[c] = found }; t.lock.unlock()
+        }
+        var out = [(start: Double, end: Double)]()
+        for c in all { for s in per[c] ?? [] where s.1 > from && s.0 < to {
+            if let l = out.last, s.0 - l.end <= 5 { out[out.count - 1].end = max(l.end, s.1) } else { out.append((s.0, s.1)) }
+        } }
+        return out
     }
 
     /// The last complete picture recorded at or before `time`, looking back at most twenty minutes.

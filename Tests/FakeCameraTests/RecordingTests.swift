@@ -69,6 +69,32 @@ struct RecordingTests {
         return out
     }
 
+    @Test("the stretches recorded are told apart: a break inside a piece and a break between pieces both show")
+    func stretches() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let r = rig.recorder()
+        r.params("cam", .h264, Self.sets)
+        let a = rig.time
+        Self.feed(r, rig, count: 100)                 // ten seconds
+        rig.advance(30)                               // away for half a minute, in the same piece
+        let b = rig.time
+        Self.feed(r, rig, from: 100, count: 100)
+        rig.advance(3600)                             // and for an hour
+        let c = rig.time
+        Self.feed(r, rig, from: 200, count: 100)
+        r.drain()
+        for _ in 0..<2 {                              // read from the files the first time, remembered the second
+            let s = r.spans("cam", from: a - 1, to: rig.time + 1)
+            try #require(s.count == 3)
+            #expect(abs(s[0].start - a) < 0.2 && abs(s[0].end - (a + 10)) < 0.3)
+            #expect(abs(s[1].start - b) < 0.2 && abs(s[1].end - (b + 10)) < 0.3)
+            #expect(abs(s[2].start - c) < 0.2 && abs(s[2].end - (c + 10)) < 0.3)
+        }
+        #expect(r.spans("cam", from: c - 5, to: rig.time + 1).count == 1)
+        #expect(r.spans("cam", from: a - 100, to: a - 1).isEmpty)
+        #expect(r.spans("nobody", from: 0, to: rig.time + 1).isEmpty)
+    }
+
     @Test("what goes in comes back out, frame for frame")
     func roundTrip() {
         let rig = Rig(); defer { rig.clean() }
