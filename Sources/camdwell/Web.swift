@@ -36,7 +36,7 @@ select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--
   #bar{gap:6px;padding:8px}#bar #b10{display:none}#big .bar{flex-wrap:wrap;gap:8px}#bigInfo{display:none}dialog{padding:14px}.field>span:first-child{width:100%}.ev img,.ev .noimg{width:96px;height:54px}}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--dim);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}@keyframes s{to{transform:rotate(360deg)}}
 </style></head><body><div id="app"></div>
-<div id="big"><div class="bar"><button onclick="closeBig()">‹ All cameras</button><button id="bigPrev" onclick="stepBig(-1)" title="The camera before this one on the wall (left arrow)" aria-label="Previous camera">◀</button><button id="bigNext" onclick="stepBig(1)" title="The next camera on the wall (right arrow)" aria-label="Next camera">▶</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><button onclick="snap()" title="Share or save the picture as it is now">Snapshot</button><button id="bigSound" style="display:none"></button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
+<div id="big"><div class="bar"><button onclick="closeBig()">‹ All cameras</button><button id="bigPrev" onclick="stepBig(-1)" title="The camera before this one on the wall (left arrow)" aria-label="Previous camera">◀</button><button id="bigNext" onclick="stepBig(1)" title="The next camera on the wall (right arrow)" aria-label="Next camera">▶</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><span id="bigRate" style="color:var(--dim);font-variant-numeric:tabular-nums" title="The stream now playing, the size of its picture, and how much data it is using"></span><button id="bigQ" style="display:none"></button><button onclick="snap()" title="Share or save the picture as it is now">Snapshot</button><button id="bigSound" style="display:none"></button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
 <dialog id="dlg"></dialog>
 <script>
 const $=s=>document.querySelector(s), app=$('#app'), dlg=$('#dlg');
@@ -46,8 +46,10 @@ let state={cameras:[]},players={},bigPlayer=null,devices=[],curWall=localStorage
 
 // ---- playing a camera: the server sends the camera's own video in pieces a browser can play
 let mode={past:false,t:0,rate:1,paused:false};   // what every tile is showing: now, or the recording from a moment on
-function play(video,cam,onState){
-  const past=mode.past, src=past?'/play/'+cam.id+'.mp4?t='+mode.t+'&rate='+mode.rate:'/live/'+cam.id+'.mp4';
+// `big`: the one camera filling the page. It is asked for in the quality chosen there, and `big.info` is told every
+// second what is arriving: which stream the server says it is, and how many bits a second.
+function play(video,cam,onState,big){
+  const past=mode.past, src=past?'/play/'+cam.id+'.mp4?t='+mode.t+'&rate='+mode.rate+(big&&wantQ?'&q='+wantQ:''):'/live/'+cam.id+'.mp4'+(big&&wantQ==='hd'&&cam.hd&&!big.sd?'?q=hd':'');
   const MS=window.ManagedMediaSource||window.MediaSource; let stop=false,ctl=new AbortController();
   // a camera whose format is not known yet (one that connects only when watched) is asked for all the same: the answer names the format
   if(!MS||(!past&&cam.mime&&!MS.isTypeSupported(cam.mime))){onState(MS?'This browser cannot play this camera\'s video format ('+cam.mime.replace(/.*codecs="|"/g,'')+'). Try Safari, Chrome or Edge.':'This browser cannot play live video.');return{stop(){}}}
@@ -66,7 +68,9 @@ function play(video,cam,onState){
     try{
       if(past){video.playbackRate=mode.rate;video._start=parseFloat(r.headers.get('X-Start'))||mode.t}
       const rd=r.body.getReader(); onState('');
-      for(;;){const{done,value}=await rd.read(); if(done||stop)break; q.push(value); if(q.length>400){q.splice(0,q.length-50)} pump(); if(video.paused)video.play().catch(()=>{})}
+      const quality=r.headers.get('X-Quality')||''; let got=0,since=performance.now();
+      if(big&&big.info){big.info({quality,bps:-1});const tick=setInterval(()=>{if(stop){clearInterval(tick);return}const now=performance.now();big.info({quality,bps:got*8000/(now-since)});got=0;since=now},2000)}
+      for(;;){const{done,value}=await rd.read(); if(done||stop)break; got+=value.length; q.push(value); if(q.length>400){q.splice(0,q.length-50)} pump(); if(video.paused)video.play().catch(()=>{})}
     }catch(e){}
     if(!stop)onState(past?'':'retry');
     // one camera filling the page and its footage ran out: on to what was recorded next
@@ -355,11 +359,27 @@ async function settings(note,where){
   $('#pwGo').onclick=async()=>{try{await api('/api/password',{old:$('#pwOld').value,new:$('#pwNew').value});settings('The password was changed.')}catch(e){settings(e.message)}};
   $('#close').onclick=()=>{dlg.close();refresh()};
 }
-let bigCam=null,sound=null,soundWanted=false;
+let bigCam=null,sound=null,soundWanted=false,bigTurn=0,wantQ=['hd','sd'].includes(localStorage.getItem('q'))?localStorage.getItem('q'):'',nowQ='';
+// what is said about the stream now playing: "HD · 1920×1080 · 3.2 Mbit/s"
+function rateWords(i){const v=$('#bigVideo'),b=i.bps;return[i.quality?i.quality.toUpperCase():'',v.readyState&&v.videoWidth?v.videoWidth+'×'+v.videoHeight:'',b<0?'':b>=1e6?(b/1e6).toFixed(1)+' Mbit/s':Math.round(b/1e3)+' kbit/s'].filter(Boolean).join(' · ')}
 function openBig(cam){
   bigPlayer&&bigPlayer.stop(); soundOff(); bigCam=cam;
   $('#big').style.display='flex';$('#bigName').textContent=cam.name;{const many=wallCams().length>1;$('#bigPrev').style.display=$('#bigNext').style.display=many?'':'none'}$('#bigInfo').textContent=[cam.maker,cam.model,cam.ip].filter(Boolean).join(' · ');
-  const again=()=>{if(bigCam!==cam||mode.paused)return;bigPlayer&&bigPlayer.stop();bigPlayer=play($('#bigVideo'),cam,s=>{if(s==='retry'&&!mode.past)setTimeout(again,3000)})};
+  // a full-quality stream that never arrives gives way to the lighter one, and the words beside the name say so
+  let lost=false;
+  const again=()=>{if(bigCam!==cam||mode.paused)return;bigPlayer&&bigPlayer.stop();$('#bigRate').textContent='';const v=$('#bigVideo'),mine=++bigTurn,hd=!mode.past&&wantQ==='hd'&&cam.hd&&!lost;
+    const fall=()=>{if(mine!==bigTurn||bigCam!==cam||!hd||v.currentTime>0.1)return false;lost=true;again();return true};
+    if(hd)setTimeout(fall,10000);
+    bigPlayer=play(v,cam,s=>{if(s==='retry'&&!mode.past&&mine===bigTurn&&!fall())setTimeout(()=>{if(mine===bigTurn)again()},3000)},{sd:lost,info:i=>{if(bigCam!==cam||mine!==bigTurn)return;nowQ=i.quality;qLabel();
+      // a recording that does not hold the stream asked for plays the other, and that is said
+      $('#bigRate').textContent=(lost?'HD is not arriving · ':mode.past&&wantQ&&i.quality&&wantQ!==i.quality?'No '+wantQ.toUpperCase()+' footage of this time · ':'')+rateWords(i)}})};
+  // the full-quality stream or the lighter one: offered for a live camera that has both, and for any recording (the
+  // server plays the other when it does not hold the one asked for, and says which)
+  // (until one has been chosen, a live camera shows its lighter stream and a recording plays as the server gives it)
+  nowQ='';const qb=$('#bigQ'),qLabel=()=>{const hd=(nowQ||wantQ||'sd')==='hd';qb.textContent=hd?'HD ▸ SD':'SD ▸ HD';
+    qb.title=hd?'The full-quality stream is playing. Press for the lighter one, which uses less data.':'The lighter stream is playing. Press for the full-quality one.'};
+  {qb.style.display=cam.hd||mode.past?'':'none';qLabel();
+   qb.onclick=()=>{wantQ=(nowQ||wantQ||'sd')==='hd'?'sd':'hd';localStorage.setItem('q',wantQ);const v=$('#bigVideo');if(mode.past&&v._start){mode.t=Math.max(mode.t,v._start+v.currentTime);v._start=0}openBig(cam)}}
   bigPlayer=null;again();ptzControls(cam);
   const b=$('#bigSound'); b.style.display=cam.audio?'':'none';
   const label=()=>{b.textContent=soundWanted?'🔊 Sound on':'🔈 Sound off';b.title=mode.past&&mode.rate!=1?'Sound plays at normal speed only':''};
@@ -369,7 +389,7 @@ function openBig(cam){
 // the arrow keys (and the two buttons) move to the camera before or after this one on the wall; past the last comes the first
 function wallCams(){return state.cameras.filter(c=>(c.group||'Home')===curWall)}
 function stepBig(by){if(!bigCam)return;const l=wallCams(),i=l.findIndex(c=>c.id===bigCam.id);if(i<0||l.length<2)return;openBig(l[((i+by)%l.length+l.length)%l.length])}
-function closeBig(){$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null;bigCam=null;soundOff();$('#bigCtl').innerHTML=''}
+function closeBig(){bigTurn++;$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null;bigCam=null;soundOff();$('#bigCtl').innerHTML=''}
 // ---- sound: G.711 arrives as plain samples and is played through Web Audio; AAC goes to the browser's own player
 // Phones only allow sound that starts inside a tap. The tap on the speaker button therefore creates the audio
 // output once and wakes it; everything played later goes through it. "playback" keeps an iPhone's silent switch from muting it.

@@ -599,6 +599,9 @@ final class Server {
 
     func body(_ r: Request) -> [String: Any] { (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any] ?? [:] }
 
+    /// Whether a camera has a full-quality stream apart from the lighter one the wall shows.
+    static func twoStreams(_ c: Camera) -> Bool { c.mainURL != c.subURL && URL(string: c.mainURL)?.host != nil }
+
     private func cameraJSON(_ c: Camera) -> [String: Any] {
         let i = feed(c.id)?.info
         let viaRecorder = c.nvrHost != nil && c.nvrTrack != nil && store.current().recorders?[c.nvrHost ?? ""] != nil
@@ -615,7 +618,7 @@ final class Server {
                 "mime": i?.mime ?? "", "width": i?.width ?? 0, "height": i?.height ?? 0, "frames": i?.frames ?? 0, "ptz": (c.ptzProfile != nil && c.ptzService != nil) || (c.ptzChannel != nil && viaRecorder),
                 "trouble": i?.trouble ?? "", "detect": c.detect ?? "", "audio": kind, "audioRate": rate,
                 // turn and zoom through the recorder: whether it is set up that way, and whether it could be (a Hikvision recorder whose login is saved)
-                "ptzRecorder": c.ptzChannel != nil, "ptzRecorderCan": viaRecorder && c.nvrVendor == "hik" && (Int(c.nvrTrack ?? "") ?? 0) >= 100]
+                "hd": Server.twoStreams(c), "ptzRecorder": c.ptzChannel != nil, "ptzRecorderCan": viaRecorder && c.nvrVendor == "hik" && (Int(c.nvrTrack ?? "") ?? 0) >= 100]
     }
 
     func handle(_ r: Request) {
@@ -1111,13 +1114,14 @@ final class Server {
     private func playBack(_ r: Request, _ id: String) {
         // only a camera that is really here: the name goes into a folder path, and must not be able to point elsewhere
         guard let cam = store.all().first(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
-        if cam.liveOnly == true, cam.nvrHost != nil, let t = moment(r) { recorderPlay(r, cam, t); return }
+        if cam.liveOnly == true, cam.nvrHost != nil, let t = moment(r) { recorderPlay(r, cam, t, lighter: r.query["q"] == "sd"); return }
         let rate = speed(r)
         // a moment this server did not record itself may be in the recordings another recorder keeps
         // Camdwell's own full-quality recording is played when it is asked for by name (`q=full`), and when the small
         // recording does not reach that far back
         let small = moment(r).flatMap { t in rec?.keyframe(id, atOrBefore: t).map { t - $0.t <= 15 } } == true
-        if let t = moment(r), r.query["q"] == "full" || !small, let cur = fullAt(id, t) { archivePlay(r, cur, rate); return }
+        // (`q=hd` asks for the best there is, `q=sd` or nothing for the small recording first; the answer says which it is)
+        if let t = moment(r), r.query["q"] == "full" || r.query["q"] == "hd" || !small, let cur = fullAt(id, t) { archivePlay(r, cur, rate); return }
         if let t = moment(r), !small, let cur = archived(cam, t) {
             archivePlay(r, cur, rate); return
         }
@@ -1125,7 +1129,7 @@ final class Server {
         guard let k = rec.keyframe(id, atOrBefore: t), t - k.t <= 15, let p = rec.paramSet(id, k.pv), let track = FMP4.track(p.0, p.1) else {
             fail(r, "404 Not Found", "Nothing was recorded then."); return
         }
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(k.t)\r\nX-Mime: \(track.mime)\r\n\r\n"
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(k.t)\r\nX-Quality: sd\r\nX-Mime: \(track.mime)\r\n\r\n"
         guard tcpWrite(r.fd, Data(head.utf8) + FMP4.initSegment(track)) else { return }
         var f = k, seq: UInt32 = 0, time: UInt64 = 0
         let began = Date().timeIntervalSince1970
@@ -1216,7 +1220,7 @@ final class Server {
     private func archivePlay(_ r: Request, _ cur: FootageCursor, _ rate: Double) {
         guard let track = FMP4.track(cur.codec, cur.sets) else { fail(r, "404 Not Found", "That recording is in a form Camdwell cannot play."); return }
         let first = cur.t
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(first)\r\nX-Mime: \(track.mime)\r\n\r\n"
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(first)\r\nX-Quality: hd\r\nX-Mime: \(track.mime)\r\n\r\n"
         guard tcpWrite(r.fd, Data(head.utf8) + FMP4.initSegment(track)) else { return }
         var seq: UInt32 = 0, time: UInt64 = 0
         let began = Date().timeIntervalSince1970
@@ -1241,10 +1245,11 @@ final class Server {
 
     /// Where a recorder's footage of a camera from a moment on is fetched from: the recorder itself, or, when it sits on
     /// a network this machine cannot reach, the relay that carries the camera's live picture (asked to fetch it for a while).
-    private func recorderSource(_ cam: Camera, _ t: Double, zone: TimeZone) -> Result<RecorderSource, RecorderProblem> {
-        guard let host = cam.nvrHost, let track = cam.nvrTrack, let login = store.current().recorders?[host], let user = login["user"], let pass = login["pass"] else {
+    private func recorderSource(_ cam: Camera, _ t: Double, zone: TimeZone, lighter: Bool = false) -> Result<RecorderSource, RecorderProblem> {
+        guard let host = cam.nvrHost, let main = cam.nvrTrack, let login = store.current().recorders?[host], let user = login["user"], let pass = login["pass"] else {
             return .failure(RecorderProblem(status: "404 Not Found", message: "No login is saved for this camera's recorder."))
         }
+        let track = lighter ? RecorderPlayback.lighterTrack(vendor: cam.nvrVendor, track: main) ?? main : main
         guard let direct = RecorderPlayback.url(host: host, vendor: cam.nvrVendor, track: track, from: Date(timeIntervalSince1970: t), span: 7200, zone: zone) else {
             return .failure(RecorderProblem(status: "404 Not Found", message: "That camera's recorder is not described well enough to ask it."))
         }
@@ -1260,16 +1265,42 @@ final class Server {
         return .success(RecorderSource(url: u, creds: nil, borrowed: (relay, name)))
     }
 
-    private func recorderPlay(_ r: Request, _ cam: Camera, _ t: Double) {
+    /// Recorders that sent nothing when asked for lighter footage.
+    private var noLighter = Set<String>()
+
+    private func recorderPlay(_ r: Request, _ cam: Camera, _ t: Double, lighter: Bool = false) {
         let zone = Int(r.query["tz"] ?? "").flatMap { TimeZone(secondsFromGMT: $0) } ?? .current
-        let src: RecorderSource
-        switch recorderSource(cam, t, zone: zone) {
-        case .failure(let why): fail(r, why.status, why.message); return
-        case .success(let s): src = s
+        // the lighter stream is tried first when it is asked for; many recorders keep only the full-quality one, and
+        // then that is what is played
+        // (a recorder found to send none is not asked for it again while the server runs)
+        lock.lock(); let none = noLighter.contains(cam.nvrHost ?? ""); lock.unlock()
+        let sd = lighter && !none && cam.nvrTrack.flatMap({ RecorderPlayback.lighterTrack(vendor: cam.nvrVendor, track: $0) }) != nil
+        for light in (sd ? [true, false] : [false]) {
+            let src: RecorderSource
+            switch recorderSource(cam, t, zone: zone, lighter: light) {
+            case .failure(let why): fail(r, why.status, why.message); return
+            case .success(let s): src = s
+            }
+            defer { if let b = src.borrowed { StreamRelay.remove(host: b.host, name: b.name) } }
+            if pass(r, src.url, src.creds, head: "X-Start: \(t)\r\nX-Quality: \(light ? "sd" : "hd")\r\n", limit: 7300, patience: light ? 8 : nil) { return }
+            if light, let host = cam.nvrHost { lock.lock(); noLighter.insert(host); lock.unlock() }
         }
-        let url = src.url, creds = src.creds, borrowed = src.borrowed
-        defer { if let b = borrowed { StreamRelay.remove(host: b.host, name: b.name) } }
-        let q = DispatchQueue(label: "recorder.play")
+        fail(r, "404 Not Found", "The recorder sent nothing for that time.")
+    }
+
+    /// A camera's full-quality stream, live, for one viewer: a connection of its own to the camera for as long as the
+    /// viewer stays. (The wall and the recording share the lighter stream; this one is asked for by name, `q=hd`.)
+    private func liveFull(_ r: Request, _ cam: Camera) {
+        guard let url = URL(string: cam.mainURL) else { fail(r, "404 Not Found", "This camera has no full-quality stream."); return }
+        if !pass(r, url, cam.user.isEmpty ? nil : Credentials(user: cam.user, password: cam.password), head: "X-Quality: hd\r\nX-Content-Type-Options: nosniff\r\n", limit: 86_400, patience: 12) {
+            fail(r, "503 Service Unavailable", "This camera's full-quality picture did not arrive.")
+        }
+    }
+
+    /// Passes a stream on to one viewer as it arrives, until either side leaves or `limit` seconds are up. False when
+    /// nothing was sent at all, so the caller can say why. `patience`: how long to wait for the stream's first word.
+    private func pass(_ r: Request, _ url: URL, _ creds: Credentials?, head extra: String, limit: Double, patience: Double? = nil) -> Bool {
+        let q = DispatchQueue(label: "stream.pass")
         let over = DispatchSemaphore(value: 0)
         var sentHead = false, started = false, alive = true
         var seq: UInt32 = 0, time: UInt64 = 0, lastRTP: UInt32?
@@ -1277,7 +1308,7 @@ final class Server {
         c.onParams = { codec, sets in
             guard alive, !sentHead, let tr = FMP4.track(codec, sets) else { return }
             sentHead = true
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(t)\r\nX-Mime: \(tr.mime)\r\n\r\n"
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\n\(extra)X-Mime: \(tr.mime)\r\n\r\n"
             if !tcpWrite(r.fd, Data(head.utf8) + FMP4.initSegment(tr)) { alive = false; over.signal() }
         }
         c.onFrame = { nals, key, rtp in
@@ -1291,9 +1322,11 @@ final class Server {
         }
         c.onClose = { _ in alive = false; over.signal() }
         c.start()
-        _ = over.wait(timeout: .now() + 7300)
-        q.sync { alive = false; c.stop() }
-        if !sentHead { fail(r, "404 Not Found", "The recorder sent nothing for that time.") }
+        if let patience {
+            // a live stream that has said nothing after a fair wait is given up, so the viewer can be shown the lighter one
+            if over.wait(timeout: .now() + patience) == .timedOut, q.sync(execute: { sentHead }) { _ = over.wait(timeout: .now() + limit) }
+        } else { _ = over.wait(timeout: .now() + limit) }
+        return q.sync { alive = false; c.stop(); return sentHead }
     }
 
     /// Every camera on the wall down one connection. A browser opens at most six connections to a site, so a wall of
@@ -1468,6 +1501,7 @@ final class Server {
 
     /// Streams one camera to a browser for as long as the browser stays. The connection's own thread does the writing.
     private func live(_ r: Request, _ id: String) {
+        if r.query["q"] == "hd", let cam = store.all().first(where: { $0.id == id }), Server.twoStreams(cam) { liveFull(r, cam); return }
         guard let f = demand(id) else { fail(r, "404 Not Found", "That camera is not here."); return }
         let cond = NSCondition()
         var queue = [Data](), queued = 0, over = false
@@ -1484,7 +1518,7 @@ final class Server {
         }
         guard let s = started else { fail(r, "503 Service Unavailable", "This camera has no picture yet."); return }
         defer { f.unwatch(s.id) }
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Mime: \(f.info.mime ?? "")\r\n\r\n"
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Quality: \(store.all().first(where: { $0.id == id }).map { Server.twoStreams($0) } == true ? "sd" : "")\r\nX-Mime: \(f.info.mime ?? "")\r\n\r\n"
         var first = Data(head.utf8)
         for d in s.first { first.append(d) }
         guard tcpWrite(r.fd, first) else { return }

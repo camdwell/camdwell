@@ -70,6 +70,19 @@ final class LivePlayer: ObservableObject {
         layer.backgroundColor = NSColor.black.cgColor
     }
 
+
+    /// How much video is arriving (kilobits a second, measured two seconds at a time) and the size of its picture.
+    @Published var kbps = 0
+    @Published var picture = ""
+    private var meter = RateMeter()
+
+    /// Called on the player's queue for every picture that arrives.
+    private func tally(_ bytes: Int, _ fmt: CMVideoFormatDescription) {
+        guard let k = meter.add(bytes) else { return }
+        let d = CMVideoFormatDescriptionGetDimensions(fmt), size = d.width > 0 ? "\(d.width)×\(d.height)" : ""
+        DispatchQueue.main.async { if self.kbps != k { self.kbps = k }; if self.picture != size { self.picture = size } }
+    }
+
     func play(_ url: URL, _ creds: Credentials?) {
         q.async {
             guard url != self.url || self.client == nil else { return }
@@ -104,6 +117,8 @@ final class LivePlayer: ObservableObject {
         client?.stop()
         format = nil; waitKey = true; lastKeyAt = 0
         lock.lock(); drawnCount = 0; lock.unlock()
+        meter.reset()
+        DispatchQueue.main.async { self.kbps = 0 }
         guard let url else { return }
         say("Connecting…", live: false)
         let c = RTSPClient(url: url, credentials: creds, queue: q)
@@ -126,6 +141,7 @@ final class LivePlayer: ObservableObject {
         }
         c.onAU = { [weak self] nals, key in
             guard let self, g == self.gen, let fmt = self.format else { return }
+            self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
             if let id = self.recordAs { Recorder.shared.append(id, nals, key: key) }
             if key { self.lock.lock(); self.keyNals = nals; let sets = self.keySets, codec = self.keyCodec; self.lock.unlock()
                 if let id = self.recordAs { Detection.shared.keyframe(id, codec: codec, sets: sets, nals: nals) } }
@@ -176,6 +192,7 @@ final class LivePlayer: ObservableObject {
         guard let fmt = rFormat, let fh = rFH, (try? fh.seek(toOffset: UInt64(e.off))) != nil,
               let d = try? fh.read(upToCount: Int(e.size)), d.count == Int(e.size) else { return }
         rLastT = e.t
+        tally(d.count, fmt)
         guard let sb = LivePlayer.sample(LivePlayer.split(d), key: e.key, fmt) else { return }
         let r = layer.sampleBufferRenderer
         if r.status == .failed { r.flush(); rPV = -1; return }

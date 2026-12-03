@@ -15,6 +15,13 @@ public enum RecorderPlayback {
         return "/Streaming/tracks/\(track)?starttime=\(f.string(from: from))&endtime=\(f.string(from: from.addingTimeInterval(span)))"
     }
 
+    /// The track of the same camera's lighter (second) stream, where the recorder numbers its tracks so: beside a
+    /// Hikvision recorder's "301" there is "302". Whether the recorder keeps that stream is for it to say when asked.
+    public static func lighterTrack(vendor: String?, track: String) -> String? {
+        guard vendor != "uniview", let n = Int(track), n >= 101, n % 100 == 1 else { return nil }
+        return String(n + 1)
+    }
+
     public static func url(host: String, vendor: String?, track: String, from: Date, span: TimeInterval = 7200, zone: TimeZone = .current) -> URL? {
         URL(string: "rtsp://\(host):554" + path(vendor: vendor, track: track, from: from, span: span, zone: zone))
     }

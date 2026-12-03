@@ -66,6 +66,26 @@ struct EnlargedScreen: View {
     @State private var bare = false
     @State private var signing = false
     @State private var recorderLogin: String?
+    /// The stream chosen with the HD and SD buttons, kept from one camera to the next ("" until it is first chosen).
+    @AppStorage("bigQuality") private var pref = ""
+    /// Set when lighter footage was asked of a recorder that sent none, and its full-quality footage is shown instead.
+    @State private var fuller = false
+    /// Goes up with every stream asked for, so that a wait for an earlier one does not act on this one.
+    @State private var asked = 0
+
+    private var wantHD: Bool { StreamChoice.wantsHD(pref, current) }
+    /// Whether what is on screen now has another stream to change to.
+    private var canSwap: Bool { recorded ? lib.twoRecorded(current) : lib.twoStreams(current) }
+    /// Which button shows as chosen: until one has been, recorded footage comes as its source gives it.
+    private var chosenHD: Bool { recorded && pref.isEmpty ? current.server == nil && current.recServer == nil : wantHD }
+    /// Which stream is on screen, where that is known: a server says so itself.
+    private var quality: String {
+        if !player.served.isEmpty { return player.served }
+        if recorded { return fuller ? "hd" : lib.twoRecorded(current) ? (chosenHD ? "hd" : "sd") : "" }
+        return lighter ? "sd" : lib.twoStreams(current) ? (wantHD ? "hd" : "sd") : ""
+    }
+    /// "HD · 1920×1080 · 3.2 Mbit/s", once there is a picture.
+    private var streamWords: String { player.live ? StreamChoice.words(quality: quality, picture: player.picture, kbps: player.kbps) : "" }
 
     /// The picture fills the screen: a phone on its side, or the full-screen button.
     private var filling: Bool { vertical == .compact || full }
@@ -89,6 +109,11 @@ struct EnlargedScreen: View {
                     VStack {
                         HStack(alignment: .top) {
                             round("chevron.down", "Back to all cameras") { dismiss() }
+                            if !streamWords.isEmpty {
+                                Text(streamWords).font(.caption.weight(.medium)).monospacedDigit().padding(.horizontal, 10).padding(.vertical, 6)
+                                    .background(.black.opacity(0.45), in: .capsule).padding(.top, 8)
+                                    .accessibilityLabel("Stream: \(streamWords)")
+                            }
                             Spacer()
                             if full { round("arrow.down.right.and.arrow.up.left", "Leave full screen") { withAnimation { full = false; panel = false } } }
                             if !panel { round("slider.horizontal.3", "Show the controls") { withAnimation { panel = true } } }
@@ -129,12 +154,6 @@ struct EnlargedScreen: View {
             player.soundOn = sound
             Players.enlarged = { [weak player] in player }
             playLive()
-            // A camera on a slow link may never get a complete full-quality picture through: after a fair wait, stay on its lighter one.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak player] in
-                guard let player, !recorded, player.drawn == 0, !player.halted, let (url, c) = lib.stream(cam, main: false), url != lib.stream(cam, main: true)?.0 else { return }
-                lighter = true
-                player.play(url, c)
-            }
         }
         .onChange(of: sound) { _, on in player.soundOn = on }
         // Once this view's own picture is here the tile's is let go: many cameras serve only two or three viewers at a
@@ -183,6 +202,10 @@ struct EnlargedScreen: View {
                 Text(cam.name).font(.headline).lineLimit(2).minimumScaleFactor(0.75)
                 let a = EnlargedScreen.about(cam)
                 if !a.isEmpty { Text(a).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if !streamWords.isEmpty {
+                    Text(streamWords).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                        .accessibilityLabel("Stream: \(streamWords)")
+                }
             }
             Spacer()
             if player.hasSound {
@@ -257,6 +280,20 @@ struct EnlargedScreen: View {
             }
             if lighter, player.live {
                 Label("Showing the lighter picture: the full-quality one is not arriving fast enough.", systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(.yellow)
+            }
+            if fuller, player.live {
+                Label("This recorder keeps no lighter footage, so its full-quality footage is playing.", systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary)
+            }
+            if canSwap, pausedAt == nil {
+                HStack(spacing: 10) {
+                    Text("Stream").font(.footnote).foregroundStyle(.secondary)
+                    Picker("Stream", selection: Binding(get: { chosenHD ? "hd" : "sd" }, set: { pref = $0; swap() })) {
+                        Text("HD").tag("hd"); Text("SD").tag("sd")
+                    }
+                    .pickerStyle(.segmented).frame(maxWidth: 180)
+                    .accessibilityHint("HD is the camera's full-quality stream. SD is its lighter one, which uses less data.")
+                    Spacer(minLength: 0)
+                }
             }
             if !player.trouble.isEmpty, player.live {
                 Label(player.trouble, systemImage: "tortoise").font(.footnote).foregroundStyle(.yellow)
@@ -445,9 +482,21 @@ struct EnlargedScreen: View {
     }
 
     private func playRecorded() {
-        guard let (url, c) = lib.lookBack(current, from: lookWhen) else { return }
-        recorded = true; lighter = false; askedAt = Date(); pausedAt = nil
+        // until HD or SD has been chosen, the source plays what it would by itself
+        let light = !pref.isEmpty && !wantHD && lib.twoRecorded(current)
+        guard let (url, c) = lib.lookBack(current, from: lookWhen, main: pref.isEmpty ? nil : !light) else { return }
+        recorded = true; lighter = false; fuller = false; askedAt = Date(); pausedAt = nil; asked += 1
         player.play(url, c)
+        // A recorder asked for lighter footage it does not keep sends nothing: after a fair wait its full-quality
+        // footage is played, and it is not asked for the lighter again. (A Camdwell server does this itself.)
+        guard light, url.scheme == "rtsp" else { return }
+        let mine = asked
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak player] in
+            guard let player, mine == asked, recorded, pausedAt == nil, player.drawn == 0, let (full, c) = lib.lookBack(current, from: lookWhen, main: true) else { return }
+            if let host = current.nvrHost { StreamChoice.noLighter.insert(host) }
+            fuller = true
+            player.play(full, c)
+        }
     }
 
     /// One of the range buttons: the timeline shows that many hours, and the picture goes back that far and plays.
@@ -461,9 +510,22 @@ struct EnlargedScreen: View {
     }
 
     private func playLive() {
-        recorded = false; pausedAt = nil
-        if let (url, c) = lib.stream(current, main: true) { player.play(url, c) }
+        recorded = false; pausedAt = nil; lighter = false; fuller = false; asked += 1
+        if let (url, c) = lib.stream(current, main: wantHD) { player.play(url, c) }
         else { player.halt("This camera's login is not saved on this device. Change its login to type it again.") }
+        // A camera on a slow link may never get a complete full-quality picture through: after a fair wait, stay on its lighter one.
+        let mine = asked
+        guard wantHD else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak player] in
+            guard let player, mine == asked, !recorded, player.drawn == 0, !player.halted, let (url, c) = lib.stream(current, main: false), url != lib.stream(current, main: true)?.0 else { return }
+            lighter = true
+            player.play(url, c)
+        }
+    }
+
+    /// The HD or SD button: the other stream of what is on screen, a recording from where its picture has got to.
+    private func swap() {
+        if recorded { lookWhen = position(at: Date()); playRecorded() } else { playLive() }
     }
 
     private func pause() {

@@ -29,5 +29,23 @@ final class RecorderPTZTests: XCTestCase {
         XCTAssertNil(RecorderPTZ(host: "192.168.2.105", channel: 0, Credentials(user: "a", password: "b")))
         XCTAssertEqual(RecorderPTZ(host: "192.168.2.105:8080", channel: 27, Credentials(user: "a", password: "b"))?.port, 8080)
     }
+
+    func testLighterTrack() {
+        XCTAssertEqual(RecorderPlayback.lighterTrack(vendor: "hik", track: "2701"), "2702")
+        XCTAssertEqual(RecorderPlayback.lighterTrack(vendor: nil, track: "101"), "102")
+        XCTAssertNil(RecorderPlayback.lighterTrack(vendor: "hik", track: "302"))
+        XCTAssertNil(RecorderPlayback.lighterTrack(vendor: "uniview", track: "3"))
+        XCTAssertNil(RecorderPlayback.lighterTrack(vendor: "hik", track: "main"))
+    }
+
+    func testRateMeter() {
+        var m = RateMeter()
+        XCTAssertNil(m.add(1000, now: 10))
+        XCTAssertNil(m.add(249_000, now: 11.5))
+        XCTAssertEqual(m.add(250_000, now: 12), 2000)          // 500 000 bytes in two seconds
+        XCTAssertNil(m.add(100, now: 12.5))
+        XCTAssertEqual(RateMeter.words(850), "850 kbit/s")
+        XCTAssertEqual(RateMeter.words(3240), "3.2 Mbit/s")
+    }
 }
 #endif

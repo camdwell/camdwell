@@ -38,6 +38,7 @@ struct SavedCamera: Codable, Identifiable, Equatable {
     var server: String?
     var serverID: String?
     var serverRecords: Bool?
+    var serverHD: Bool?             // the server has a full-quality stream of this camera apart from the lighter one
     /// For a camera this device reaches directly: a Camdwell server that records the same camera, and its name there,
     /// so that looking back plays the server's recording.
     var recServer: String?
@@ -285,6 +286,7 @@ final class Library: ObservableObject {
             c.liveOnly = true
             c.mainURL = live; c.subURL = live
             c.server = base; c.serverID = id
+            c.serverHD = e["hd"] as? Bool
             c.serverRecords = e["lookBack"] as? Bool ?? !(e["liveOnly"] as? Bool ?? false)
             let turns = e["ptz"] as? Bool ?? false
             c.ptzService = turns ? "server" : nil; c.ptzProfile = turns ? id : nil
@@ -513,10 +515,29 @@ final class Library: ObservableObject {
     /// Where to play a camera from. `main` is the full picture, otherwise the light one for the wall.
     func stream(_ cam: SavedCamera, main: Bool) -> (URL, Credentials)? {
         if let direct = main ? cam.mainURL : cam.subURL, let u = URL(string: direct) {
+            // a Camdwell server sends a camera's lighter stream unless the full-quality one is asked for by name
+            if main, cam.server != nil, cam.serverHD == true, var c = URLComponents(url: u, resolvingAgainstBaseURL: false) {
+                c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "q", value: "hd")]
+                if let hd = c.url { return (hd, Credentials(user: "", password: "", allowPlain: true)) }
+            }
             return (u, Credentials(user: "", password: "", allowPlain: true))
         }
         guard let s = secret(cam.ip), cam.picture < s.streams.count, let u = URL(string: s.streams[cam.picture][main ? 0 : 1]) else { return nil }
         return (u, Credentials(user: s.user, password: s.password, allowPlain: s.allowPlain ?? false))
+    }
+
+    /// Whether a camera has a full-quality stream and a lighter one to choose between.
+    func twoStreams(_ cam: SavedCamera) -> Bool {
+        guard let a = stream(cam, main: true)?.0, let b = stream(cam, main: false)?.0 else { return false }
+        return a != b
+    }
+
+    /// Whether a camera's recorded footage can be asked for in full quality or lighter. A recorder found to keep no
+    /// lighter footage is not asked for it again.
+    func twoRecorded(_ cam: SavedCamera) -> Bool {
+        let t = Date(timeIntervalSince1970: 1_700_000_000)
+        guard let a = lookBack(cam, from: t, main: true)?.0, let b = lookBack(cam, from: t, main: false)?.0, a != b else { return false }
+        return !(a.scheme == "rtsp" && StreamChoice.noLighter.contains(cam.nvrHost ?? ""))
     }
 
     func login(_ cam: SavedCamera) -> Credentials? { secret(cam.ip).map { Credentials(user: $0.user, password: $0.password, allowPlain: $0.allowPlain ?? false) } }
@@ -525,16 +546,19 @@ final class Library: ObservableObject {
     func canLookBack(_ cam: SavedCamera) -> Bool { if cam.server != nil { return cam.serverRecords == true }; if cam.recServer != nil, cam.recID != nil { return true }; return cam.nvrHost != nil && cam.nvrTrack != nil && nvrSecret(cam.nvrHost ?? "") != nil }
 
     /// The recorded-video stream for a time, straight from the camera's recorder. `span` seconds are asked for.
-    func lookBack(_ cam: SavedCamera, from: Date, span: TimeInterval = 7200) -> (URL, Credentials)? {
+    /// `main`: the full-quality footage (true), the lighter (false), or whichever the source gives by itself (nil). A
+    /// source that does not hold the one asked for plays the other.
+    func lookBack(_ cam: SavedCamera, from: Date, span: TimeInterval = 7200, main: Bool? = nil) -> (URL, Credentials)? {
         // A camera this device reaches itself, with a recorder whose login is saved here, is looked back through that
         // recorder directly: its footage comes with its sound, which a server passing the footage on does not carry.
         let direct = cam.server == nil && cam.nvrHost != nil && cam.nvrTrack != nil && cam.nvrHost.flatMap({ nvrSecret($0) }) != nil
         if !direct, let base = cam.server ?? cam.recServer, let id = cam.server != nil ? cam.serverID : cam.recID {
             // the server's own recording, from the nearest complete picture at or before that moment
-            guard let u = URL(string: "\(base)/play/\(id).mp4?t=\(Int(from.timeIntervalSince1970))&tz=\(TimeZone.current.secondsFromGMT(for: from))") else { return nil }
+            guard let u = URL(string: "\(base)/play/\(id).mp4?t=\(Int(from.timeIntervalSince1970))&tz=\(TimeZone.current.secondsFromGMT(for: from))" + (main.map { $0 ? "&q=hd" : "&q=sd" } ?? "")) else { return nil }
             return (u, Credentials(user: "", password: ""))
         }
-        guard let host = cam.nvrHost, let track = cam.nvrTrack, let s = nvrSecret(host) else { return nil }
+        guard let host = cam.nvrHost, let full = cam.nvrTrack, let s = nvrSecret(host) else { return nil }
+        let track = main == false ? RecorderPlayback.lighterTrack(vendor: cam.nvrVendor, track: full) ?? full : full
         guard let u = RecorderPlayback.url(host: host, vendor: cam.nvrVendor, track: track, from: from, span: span) else { return nil }
         return (u, Credentials(user: s.user, password: s.password, allowPlain: s.allowPlain ?? false))
     }
@@ -632,5 +656,21 @@ final class Library: ObservableObject {
         save()
         settleWall()
         startStreams()
+    }
+}
+
+/// The choice between a camera's full-quality stream (HD) and its lighter one (SD) where one camera fills the view.
+enum StreamChoice {
+    /// Recorders that sent nothing when asked for lighter footage (main thread).
+    static var noLighter = Set<String>()
+
+    /// `pref` is the choice kept from one camera to the next: "hd", "sd", or nothing while it has never been made. Until
+    /// then a camera this device reaches itself is shown in full quality, and one that comes through a server (often
+    /// over the internet) in the lighter stream.
+    static func wantsHD(_ pref: String, _ cam: SavedCamera) -> Bool { pref == "hd" || (pref.isEmpty && cam.server == nil) }
+
+    /// What is said about the stream on screen: "HD · 1920×1080 · 3.2 Mbit/s".
+    static func words(quality: String, picture: String, kbps: Int) -> String {
+        [quality.uppercased(), picture, kbps > 0 ? RateMeter.words(kbps) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

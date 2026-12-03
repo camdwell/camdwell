@@ -36,6 +36,8 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
     var onParams: ((RTSPClient.Codec, [Data]) -> Void)?
     var onAU: (([Data], Bool) -> Void)?
     var onClose: ((String) -> Void)?
+    /// Which stream the server says this is: "hd" or "sd".
+    var onQuality: ((String) -> Void)?
     private(set) var loginRefused = false
     /// For recorded footage: the moment the first picture was recorded (seconds since 1970), as the server said it.
     private(set) var startTime: Double?
@@ -94,6 +96,7 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         status = (response as? HTTPURLResponse)?.statusCode ?? 0
         startTime = ((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Start")).flatMap { Double($0) }
+        if let s = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Quality"), !s.isEmpty { onQuality?(s) }
         if status == 401, !retried {
             // the sign-in ran out: sign in again once with the saved password, then ask again
             retried = true

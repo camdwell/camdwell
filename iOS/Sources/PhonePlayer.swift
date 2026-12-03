@@ -64,6 +64,21 @@ final class LivePlayer: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(true)
     }
 
+
+    /// How much video is arriving (kilobits a second, measured two seconds at a time) and the size of its picture.
+    @Published var kbps = 0
+    @Published var picture = ""
+    private var meter = RateMeter()
+
+    /// Called on the player's queue for every picture that arrives.
+    private func tally(_ bytes: Int, _ fmt: CMVideoFormatDescription) {
+        guard let k = meter.add(bytes) else { return }
+        let d = CMVideoFormatDescriptionGetDimensions(fmt), size = d.width > 0 ? "\(d.width)×\(d.height)" : ""
+        DispatchQueue.main.async { if self.kbps != k { self.kbps = k }; if self.picture != size { self.picture = size } }
+    }
+    /// Which stream a Camdwell server says it is sending: "hd", "sd", or nothing when it did not say.
+    @Published var served = ""
+
     func play(_ url: URL, _ creds: Credentials?) {
         q.async {
             guard url != self.url || self.client == nil else { return }
@@ -122,6 +137,8 @@ final class LivePlayer: ObservableObject {
         demo?.stop(); demo = nil
         format = nil; waitKey = true; lastKeyAt = 0
         lock.lock(); drawnCount = 0; lock.unlock()
+        meter.reset()
+        DispatchQueue.main.async { self.kbps = 0; self.served = "" }
         guard let url else { return }
         say("Connecting…", live: false)
         if url.scheme?.hasPrefix("http") == true { connectServer(url, g); return }
@@ -157,6 +174,7 @@ final class LivePlayer: ObservableObject {
         }
         c.onAU = { [weak self] nals, key in
             guard let self, g == self.gen, let fmt = self.format else { return }
+            self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
             if key {
                 // a camera that sends a full picture only every ten seconds takes that long to start and to recover
                 let now = CACurrentMediaTime()
@@ -197,6 +215,7 @@ final class LivePlayer: ObservableObject {
         }
         c.onAU = { [weak self] nals, key in
             guard let self, g == self.gen, let fmt = self.format else { return }
+            self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
             if self.waitKey { if !key { return }; self.waitKey = false }
             guard let sb = LivePlayer.sample(nals, key: key, fmt) else { return }
             let r = self.layer.sampleBufferRenderer
@@ -218,6 +237,10 @@ final class LivePlayer: ObservableObject {
     /// The picture comes from a Camdwell server over its web address.
     private func connectServer(_ url: URL, _ g: Int) {
         let c = ServerStream(url: url, queue: q)
+        c.onQuality = { [weak self] s in
+            guard let self, g == self.gen else { return }
+            DispatchQueue.main.async { if self.served != s { self.served = s } }
+        }
         c.onParams = { [weak self] codec, sets in
             guard let self, g == self.gen else { return }
             self.format = LivePlayer.describe(codec, sets)
@@ -225,6 +248,7 @@ final class LivePlayer: ObservableObject {
         }
         c.onAU = { [weak self] nals, key in
             guard let self, g == self.gen, let fmt = self.format else { return }
+            self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
             if self.waitKey { if !key { return }; self.waitKey = false }
             guard let sb = LivePlayer.sample(nals, key: key, fmt) else { return }
             let r = self.layer.sampleBufferRenderer

@@ -351,6 +351,24 @@ struct EnlargedView: View {
     @State private var recorded = false
     @State private var showLookBack = false
     @State private var lookWhen = Date().addingTimeInterval(-300)
+    /// When the recorder's footage now playing began to show: with `lookWhen` this tells where in it the picture is.
+    @State private var askedAt = Date()
+    /// The stream chosen with the HD and SD buttons, kept from one camera to the next ("" until it is first chosen).
+    @AppStorage("bigQuality") private var pref = ""
+    /// Set when lighter footage was asked of a recorder that sent none, and its full-quality footage is shown instead.
+    @State private var fuller = false
+    /// Goes up with every stream asked for, so that a wait for an earlier one does not act on this one.
+    @State private var asked = 0
+
+    private var wantHD: Bool { StreamChoice.wantsHD(pref, cam) }
+    /// Whether what is on screen now has another stream to change to. (This Mac's own recording is of the lighter stream only.)
+    private var canSwap: Bool { recorded ? lib.twoRecorded(cam) : pb.live && lib.twoStreams(cam) }
+    /// Which stream is on screen, where that is known.
+    private var quality: String {
+        if recorded { return fuller ? "hd" : lib.twoRecorded(cam) ? (pref.isEmpty || wantHD ? "hd" : "sd") : "" }
+        if !pb.live { return "sd" }
+        return lighter ? "sd" : lib.twoStreams(cam) ? (wantHD ? "hd" : "sd") : ""
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -377,8 +395,22 @@ struct EnlargedView: View {
                     Label("Showing the lighter picture", systemImage: "wifi.exclamationmark").font(.callout).foregroundStyle(.yellow)
                         .help("This camera's full-quality picture is not arriving fast enough to play, usually because its Wi-Fi or network link is slow or several programs are watching it at once. Camdwell is showing its lighter picture instead.")
                 }
+                if fuller {
+                    Label("This recorder keeps no lighter footage", systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Text(EnlargedView.about(cam)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                if player.live || !pb.live {
+                    Text(StreamChoice.words(quality: quality, picture: player.picture, kbps: player.kbps)).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                        .help("The stream now playing, the size of its picture, and how much data it is using")
+                }
+                if canSwap {
+                    Picker("", selection: Binding(get: { (recorded && pref.isEmpty) || wantHD ? "hd" : "sd" }, set: { pref = $0; swap() })) {
+                        Text("HD").tag("hd"); Text("SD").tag("sd")
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .help("HD is the camera's full-quality stream. SD is its lighter one, which uses less data.")
+                }
             }
             .padding(.horizontal, 12).padding(.top, 10)
             // while recorded footage is asked for, the live picture must not stand in for it
@@ -412,15 +444,11 @@ struct EnlargedView: View {
             player.replayAs = cam.id.uuidString
             player.soundOn = sound; player.replaySound = pb.rate == 1
             Players.enlarged = { [weak player] in player }
-            if let (url, c) = lib.stream(cam, main: true) { player.play(url, c); pb.join(player) }
+            if let (url, c) = lib.stream(cam, main: wantHD) { player.play(url, c); pb.join(player) }
             else { player.status = "This camera's login is missing from the Keychain. Remove it and add it again." }
-            // A camera on a slow link may never get a complete full-quality picture through: after a fair wait, show its lighter one.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak player] in
-                guard let player, !recorded, pb.live, player.drawn == 0, let (url, c) = lib.stream(cam, main: false), url != lib.stream(cam, main: true)?.0 else { return }
-                lighter = true
-                player.play(url, c)
-            }
+            waitForHD()
         }
+        .onChange(of: player.live) { _, live in if live, recorded { askedAt = Date() } }      // the recording's clock runs from its first picture
         .onChange(of: sound) { _, on in player.soundOn = on }
         .onChange(of: pb.rate) { _, r in player.replaySound = r == 1 }
         // when an arrow key brings the next camera, its view may already have put its own player here
@@ -442,13 +470,44 @@ struct EnlargedView: View {
     }
 
     private func playRecorded() {
-        guard let (url, c) = lib.lookBack(cam, from: lookWhen) else { return }
-        recorded = true; lighter = false
+        // until HD or SD has been chosen, the source plays what it would by itself
+        let light = !pref.isEmpty && !wantHD && lib.twoRecorded(cam)
+        guard let (url, c) = lib.lookBack(cam, from: lookWhen, main: pref.isEmpty ? nil : !light) else { return }
+        recorded = true; lighter = false; fuller = false; askedAt = Date(); asked += 1
         player.play(url, c)
+        // A recorder asked for lighter footage it does not keep sends nothing: after a fair wait its full-quality
+        // footage is played, and it is not asked for the lighter again. (A Camdwell server does this itself.)
+        guard light, url.scheme == "rtsp" else { return }
+        let mine = asked
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak player] in
+            guard let player, mine == asked, recorded, player.drawn == 0, let (full, c) = lib.lookBack(cam, from: lookWhen, main: true) else { return }
+            if let host = cam.nvrHost { StreamChoice.noLighter.insert(host) }
+            fuller = true
+            player.play(full, c)
+        }
     }
     private func playLive() {
-        recorded = false
-        if let (url, c) = lib.stream(cam, main: true) { player.play(url, c) }
+        recorded = false; lighter = false; fuller = false
+        if let (url, c) = lib.stream(cam, main: wantHD) { player.play(url, c) }
+        waitForHD()
+    }
+    /// A camera on a slow link may never get a complete full-quality picture through: after a fair wait, show its lighter one.
+    private func waitForHD() {
+        asked += 1
+        let mine = asked
+        guard wantHD else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak player] in
+            guard let player, mine == asked, !recorded, pb.live, player.drawn == 0, let (url, c) = lib.stream(cam, main: false), url != lib.stream(cam, main: true)?.0 else { return }
+            lighter = true
+            player.play(url, c)
+        }
+    }
+    /// The HD or SD button: the other stream of what is on screen, a recording from where its picture has got to.
+    private func swap() {
+        if recorded {
+            if player.live { lookWhen = lookWhen.addingTimeInterval(Date().timeIntervalSince(askedAt)) }
+            playRecorded()
+        } else if pb.live { playLive() }
     }
 }
 
