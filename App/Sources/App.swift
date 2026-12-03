@@ -475,8 +475,12 @@ struct EnlargedView: View {
                     Toggle(isOn: $sound) { Label(sound ? "Sound On" : "Sound Off", systemImage: sound ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: 92, alignment: .leading) }
                         .toggleStyle(.button).keyboardShortcut("m", modifiers: [])
                         .help(pb.live || pb.rate == 1 ? "Hear this camera (M)" : "Sound plays at normal speed only")
-                    Button { enhancing.toggle() } label: { Label("Enhance", systemImage: enhanceOn ? "waveform.badge.plus" : "waveform") }
-                        .help("Make this camera's sound clearer: noise reduction, voice clarity, loudness")
+                    // the switch and its settings are two buttons: pressing "Enhance" turns it on and off, like "Sound" beside it
+                    Toggle(isOn: $enhanceOn) { Label(enhanceOn ? "Enhance On" : "Enhance Off", systemImage: "waveform").frame(width: 104, alignment: .leading) }
+                        .toggleStyle(.button).keyboardShortcut("e", modifiers: [])
+                        .help("Make this camera's sound clearer: less noise and echo, clearer voices (E)")
+                    Button { enhancing.toggle() } label: { Image(systemName: "slider.horizontal.3") }
+                        .help("Adjust the sound enhancer").accessibilityLabel("Adjust the sound enhancer")
                         .popover(isPresented: $enhancing, arrowEdge: .top) { EnhancerPanel().frame(width: 320).foregroundStyle(.primary) }
                 }
                 Menu {
