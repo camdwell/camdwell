@@ -53,6 +53,7 @@ public final class Enhancer {
     private var noise: [Float], smooth: [Float], gain: [Float], before: [Float]
     private var earlier: [[Float]]                    // each pitch's strength in the last few frames, for the room's ring
     private var ring: [Float]
+    private var applied: [Float]                      // how far each pitch was let through in the last frame
     private var frames = 0
     private var presence: Float = 1                   // how much of the last frame was kept as sound rather than turned down as noise
     private var readyKept: [Float] = []               // the same, for each finished sample
@@ -72,7 +73,7 @@ public final class Enhancer {
         let bins = size / 2 + 1
         noise = [Float](repeating: 0, count: bins); smooth = noise; before = noise
         gain = [Float](repeating: 1, count: bins)
-        earlier = [[Float]](repeating: noise, count: 3); ring = noise
+        earlier = [[Float]](repeating: noise, count: 3); ring = noise; applied = gain
         ready = [Float](repeating: 0, count: hop)                             // the delay: one half-frame of silence first
         readyKept = [Float](repeating: 1, count: hop)
         tune(was: nil)
@@ -138,26 +139,34 @@ public final class Enhancer {
                 ring[k] = max(old[k], ring[k] * 0.72)                         // the ring dies away by 60 dB in about a third of a second
                 let nz = max((strength > 0.01 ? noise[k] * 2.2 * over : 0) + 0.45 * echo * ring[k], 1e-12)
                 let post = p / nz
-                let prior = 0.94 * gain[k] * gain[k] * before[k] + 0.06 * max(post - 1, 0)
+                let prior = 0.96 * gain[k] * gain[k] * before[k] + 0.04 * max(post - 1, 0)
                 before[k] = post
                 var g = prior / (1 + prior)
                 if g < floor { g = floor }
                 gain[k] = g
             }
             earlier.append(smooth)
-            // one pitch let through between quiet neighbours is heard as a chirp, so each is held near its neighbours
-            var g0 = gain[0], heard: Float = 0, through: Float = 0
-            for k in 0...(n / 2) {
-                let g1 = gain[k], g2 = k < n / 2 ? gain[k + 1] : gain[k]
-                let g = 0.25 * g0 + 0.5 * g1 + 0.25 * g2
-                g0 = g1
+            // Odd pitches let through for a moment between quiet neighbours are heard as tinny chirps. So each pitch is
+            // held near its neighbours, may open only so fast (a voice lasts longer than a chirp), and in a frame that
+            // is nearly all noise is not let through at all.
+            let bins = n / 2 + 1
+            var heard: Float = 0, through: Float = 0
+            for k in 0..<bins {
+                var g = 0.25 * gain[max(k - 1, 0)] + 0.5 * gain[k] + 0.25 * gain[min(k + 1, bins - 1)]
+                g = g > applied[k] ? 0.6 * applied[k] + 0.4 * g : 0.3 * applied[k] + 0.7 * g
+                applied[k] = g
                 let p = re[k] * re[k] + im[k] * im[k]
                 heard += p; through += g * g * p
+            }
+            let some = heard > 0 ? through / heard : 0
+            let open = min(max((some - floor * floor) / 0.1, 0), 1)                  // 0 in a frame of noise, 1 once a tenth of it is sound
+            for k in 0..<bins {
+                let g = floor + (applied[k] - floor) * open
                 re[k] *= g; im[k] *= g
                 if k > 0, k < n / 2 { re[n - k] = re[k]; im[n - k] = -im[k] }
             }
             fft.inverse(&re, &im)
-            presence = heard > 0 ? through / heard : 0
+            presence = some
         } else { presence = 1 }
         for i in 0..<hop { ready.append(tail[i] + re[i] * window[i]); tail[i] = re[hop + i] * window[hop + i] }
         readyKept.append(contentsOf: [Float](repeating: presence, count: hop))

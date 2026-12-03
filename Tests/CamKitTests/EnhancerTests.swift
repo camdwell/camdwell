@@ -134,6 +134,20 @@ final class EnhancerTests: XCTestCase {
         XCTAssertLessThan(db(y[(tail.lowerBound + d)..<(tail.upperBound + d)]), db(room[tail]) - 6)
     }
 
+    /// Noise reduction's own fault is "musical noise": odd pitches let through for an instant, heard as tinny chirps.
+    func testSteadyNoiseComesOutSteadyNotChirping() {
+        let rate = 8000
+        var r = Rand()
+        let x = (0..<(rate * 8)).map { _ in 0.05 * r.next() }
+        let y = run(Enhancer(rate: rate, settings: EnhancerSettings(on: true, noise: 0.8, voice: 0, boost: 0, rumble: 0, echo: 0.5)), x)
+        var blocks: [Double] = []
+        var k = rate * 2
+        while k + 160 <= y.count { blocks.append(db(y[k..<(k + 160)])); k += 160 }
+        blocks.sort()
+        XCTAssertLessThan(blocks[blocks.count * 99 / 100] - blocks[blocks.count / 2], 5)
+        XCTAssertLessThan(blocks[blocks.count / 2], db(x[(rate * 2)...]) - 25)
+    }
+
     func testSavedSettings() {
         let d = UserDefaults(suiteName: "enhancer-test-\(UUID().uuidString)")!
         XCTAssertEqual(EnhancerSettings.saved(d), EnhancerSettings())
