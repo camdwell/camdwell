@@ -83,10 +83,14 @@ final class LivePlayer: ObservableObject {
         DispatchQueue.main.async { if self.kbps != k { self.kbps = k }; if self.picture != size { self.picture = size } }
     }
 
+    /// How many times in a row the login was refused (player's queue).
+    private var refusals = 0
+
     func play(_ url: URL, _ creds: Credentials?) {
         q.async {
-            guard url != self.url || self.client == nil else { return }
-            self.url = url; self.creds = creds
+            // the same stream with a changed login is a new request
+            guard url != self.url || creds != self.creds || self.client == nil else { return }
+            self.url = url; self.creds = creds; self.refusals = 0
             self.connect()
         }
     }
@@ -167,9 +171,11 @@ final class LivePlayer: ObservableObject {
             guard let self, g == self.gen else { return }
             let refused = c?.loginRefused == true
             self.say(refused ? "The camera refused the login" : "No picture: \(why). Trying again…", live: false)
-            // a refused login is not hammered (cameras lock the account); anything else is retried
+            // A refused login is asked again only rarely: cameras count wrong passwords and lock the account, and one
+            // try every half hour stays under every count we know of. Anything else is retried, less and less often.
             self.failures += 1
-            let wait = refused ? 60.0 : min(3.0 * Double(self.failures), 30)          // a camera that stays down is asked less and less often
+            if refused { self.refusals += 1 } else { self.refusals = 0 }
+            let wait = refused ? (self.refusals == 1 ? 600.0 : 1800.0) : min(3.0 * Double(self.failures), 30)
             self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
         }
         client = c

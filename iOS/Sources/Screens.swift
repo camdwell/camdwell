@@ -9,6 +9,14 @@ struct FindScreen: View {
     @ObservedObject var model: SetupModel
     @Environment(\.dismiss) private var dismiss
     @State private var reviewing = false
+    @ObservedObject private var plus = Plus.shared
+
+    /// Why the sign-in button cannot be pressed yet, so it is not left to be guessed.
+    private var whyNot: String {
+        if model.phase == .connecting { return "" }
+        if model.waiting == 0 { return model.rows.isEmpty ? "" : " Switch on at least one camera below to sign in to it." }
+        return model.password.isEmpty ? " Type the password to sign in." : ""
+    }
 
     var body: some View {
         NavigationStack {
@@ -56,10 +64,15 @@ struct FindScreen: View {
                 .disabled(model.phase == .connecting || model.password.isEmpty || model.waiting == 0)
             } header: { Text("The cameras' login") } footer: {
                 Text(model.refused > 0 ? "\(model.refused) refused that login. Type their login and sign in again: only those are asked. Cameras lock after a few wrong passwords, so nothing is tried twice for you."
-                     : "The user name and password you use for the cameras themselves. Each camera is asked once per press.")
+                     : "The user name and password you use for the cameras themselves. Each camera is asked once per press." + whyNot)
+            }
+            if !plus.open, lib.cameras.count + model.rows.filter({ $0.state != .have }).count > Plus.freeCameras {
+                Section { Label("Camdwell shows \(Plus.freeCameras) cameras for free. More can be added now; they are shown once Camdwell Plus is unlocked.", systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary) }
             }
             Section {
-                if model.rows.isEmpty { Text("No cameras were found. Check that this device is on the same Wi-Fi as the cameras and that Camdwell is allowed to find devices on your local network (Settings, Privacy & Security, Local Network).").foregroundStyle(.secondary) }
+                if model.rows.isEmpty { Text("No cameras were found. Check that this device is on the same Wi-Fi as the cameras and that Camdwell is allowed to find devices on your local network (Settings, Privacy & Security, Local Network).").foregroundStyle(.secondary)
+                    Button("Open Settings") { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
+                }
                 ForEach($model.rows) { $row in
                     Toggle(isOn: $row.selected) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -398,6 +411,7 @@ struct SettingsScreen: View {
 struct RecorderLoginScreen: View {
     @EnvironmentObject var lib: Library
     let host: String
+    @State private var confirmRemove = false
     @State private var user = "admin"
     @State private var password = ""
     @State private var checking = false
@@ -417,7 +431,11 @@ struct RecorderLoginScreen: View {
             }
             if lib.recorders.contains(where: { $0.host == host && $0.saved }) {
                 Section {
-                    Button("Remove This Login", role: .destructive) { lib.removeNVRLogin(host: host); password = ""; good = true; outcome = "Removed from this device." }
+                    Button("Remove This Login", role: .destructive) { confirmRemove = true }
+                        .confirmationDialog("Remove this recorder's login from this device?", isPresented: $confirmRemove, titleVisibility: .visible) {
+                            Button("Remove", role: .destructive) { lib.removeNVRLogin(host: host); password = ""; good = true; outcome = "Removed from this device." }
+                            Button("Cancel", role: .cancel) {}
+                        } message: { Text("The recorder itself is not changed.") }
                 } footer: { Text("Looking back through this recorder stops until a login is saved again.") }
             }
         }
@@ -535,6 +553,9 @@ struct ServerScreen: View {
             var n = (added: 0, removed: 0)
             DispatchQueue.main.sync {
                 n = lib.syncServer(a.base, list)
+                // pictures the server had refused are asked for again now that it has accepted the password
+                for c in lib.cameras where c.server == a.base { Players.wall[c.id]?.retry() }
+                Players.enlarged?()?.retry(server: a.base)
                 // the first time, the wall the server's cameras went to is the one shown
                 if n.added > 0, n.added == list.count, let c = lib.cameras.first(where: { $0.server == a.base }) { lib.show(wall: lib.group(of: c)) }
             }

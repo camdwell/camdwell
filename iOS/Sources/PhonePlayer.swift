@@ -72,18 +72,57 @@ final class LivePlayer: ObservableObject {
 
     /// Called on the player's queue for every picture that arrives.
     private func tally(_ bytes: Int, _ fmt: CMVideoFormatDescription) {
+        lastPicture = CACurrentMediaTime()
         guard let k = meter.add(bytes) else { return }
         let d = CMVideoFormatDescriptionGetDimensions(fmt), size = d.width > 0 ? "\(d.width)×\(d.height)" : ""
         DispatchQueue.main.async { if self.kbps != k { self.kbps = k }; if self.picture != size { self.picture = size } }
     }
+    /// True when recorded footage from a server played to its end.
+    @Published var ended = false
     /// Which stream a Camdwell server says it is sending: "hd", "sd", or nothing when it did not say.
     @Published var served = ""
 
+    /// False for a wall tile: its sound is never played, so it is not asked of the camera (which saves data).
+    var listens = true
+    /// Set when the camera or server refused the login: nothing more is asked until the login changes or the user
+    /// asks, because a device counts wrong passwords and locks the account. (Player's queue.)
+    private var refusedLogin = false
+    /// When the last picture arrived (player's queue).
+    private var lastPicture = 0.0
+
     func play(_ url: URL, _ creds: Credentials?) {
         q.async {
-            guard url != self.url || self.client == nil else { return }
-            self.url = url; self.creds = creds
+            // the same stream with a changed login is a new request: that is how Change Login takes effect
+            let same = url == self.url && creds == self.creds
+            // a login that was refused is not offered again by itself: only a changed one, or Try Again
+            if same, self.refusedLogin { return }
+            guard !same || (self.client == nil && self.server == nil && self.demo == nil) else { return }
+            self.url = url; self.creds = creds; self.refusedLogin = false
             self.connect()
+        }
+    }
+
+    /// The user asked for another try (Try Again, or a login saved afresh): one attempt, also after a refusal.
+    func retry() {
+        q.async { if self.url != nil { self.refusedLogin = false; self.failures = 0; self.connect() } }
+    }
+
+    /// The same, if what is playing comes from this server (its password has just been accepted).
+    func retry(server base: String) {
+        q.async { if let u = self.url, u.scheme != "rtsp", ServerLink.base(of: u) == base { self.refusedLogin = false; self.failures = 0; self.connect() } }
+    }
+
+    /// `keepPicture`: the last pictures stay, so that a paused recording can still be saved as a snapshot.
+    func stop(keepPicture: Bool) {
+        q.async {
+            self.gen += 1
+            self.client?.stop(); self.client = nil; self.url = nil
+            self.server?.stop(); self.server = nil
+            self.serverAudio?.stop(); self.serverAudio = nil
+            if self.clip != nil { self.endClip(nil) }
+            if !keepPicture { self.gop = []; self.gopFormat = nil }
+            self.sound.stop()
+            DispatchQueue.main.async { self.live = false }
         }
     }
 
@@ -102,8 +141,12 @@ final class LivePlayer: ObservableObject {
     }
 
     /// Connects again at once (the app came back to the front: its connections were cut while it was away).
+    /// A picture that is still arriving is left alone (the app was only covered for a moment), and so is a refused login.
     func wake() {
-        q.async { if self.url != nil { self.failures = 0; self.connect() } }
+        q.async {
+            guard self.url != nil, !self.refusedLogin, CACurrentMediaTime() - self.lastPicture > 3 else { return }
+            self.failures = 0; self.connect()
+        }
     }
 
     /// Says why there will be no picture until the user does something about it.
@@ -138,7 +181,7 @@ final class LivePlayer: ObservableObject {
         format = nil; waitKey = true; lastKeyAt = 0
         lock.lock(); drawnCount = 0; lock.unlock()
         meter.reset()
-        DispatchQueue.main.async { self.kbps = 0; self.served = "" }
+        DispatchQueue.main.async { self.kbps = 0; self.served = ""; if self.ended { self.ended = false } }
         guard let url else { return }
         say("Connecting…", live: false)
         if url.scheme?.hasPrefix("http") == true { connectServer(url, g); return }
@@ -150,6 +193,7 @@ final class LivePlayer: ObservableObject {
         let u = url.absoluteString.lowercased()
         sound.live = !(u.contains("starttime=") || u.contains("/replay"))
         let c = RTSPClient(url: url, credentials: creds, queue: q)
+        c.wantAudio = listens
         c.onParams = { [weak self] codec, sets in
             guard let self, g == self.gen else { return }
             self.format = LivePlayer.describe(codec, sets)
@@ -196,9 +240,11 @@ final class LivePlayer: ObservableObject {
             guard let self, g == self.gen else { return }
             let refused = c?.loginRefused == true
             self.say(refused ? "The camera refused its login. The password may have been changed." : "No picture: \(LivePlayer.plain(why)). Trying again…", live: false, halted: refused)
-            // a refused login is not hammered (cameras lock the account); anything else is retried, less and less often
+            // a refused login is not tried again by itself (cameras count wrong passwords and lock the account);
+            // anything else is retried, less and less often
+            if refused { self.refusedLogin = true; return }
             self.failures += 1
-            let wait = refused ? 60.0 : min(3.0 * Double(self.failures), 30)
+            let wait = min(3.0 * Double(self.failures), 30)
             self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
         }
         client = c
@@ -262,10 +308,12 @@ final class LivePlayer: ObservableObject {
             guard let self, g == self.gen else { return }
             let refused = c?.loginRefused == true
             self.say("No picture: \(LivePlayer.plain(why))." + (refused ? "" : " Trying again…"), live: false, halted: refused)
+            // a refused sign-in is not tried again by itself: a server shuts everyone out after a few wrong passwords
+            if refused { self.refusedLogin = true; return }
             self.failures += 1
             // recorded footage that has run out is not asked for again and again
-            if url.path.hasPrefix("/play/"), self.drawn > 0 { return }
-            let wait = refused ? 60.0 : min(3.0 * Double(self.failures), 30)
+            if url.path.hasPrefix("/play/"), self.drawn > 0 { DispatchQueue.main.async { self.ended = true }; return }
+            let wait = min(3.0 * Double(self.failures), 30)
             self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
         }
         server = c
@@ -392,10 +440,14 @@ final class LivePlayer: ObservableObject {
         serverSound()
         DispatchQueue.main.async { self.clipSeconds = nil }
         guard let c else { DispatchQueue.main.async { done?(nil) }; return }
-        c.finish { url in DispatchQueue.main.async { if let done { done(url) } else { LivePlayer.interrupted?(url) } } }
+        c.finish { url in DispatchQueue.main.async { if let done { done(url) } else if let told = LivePlayer.interrupted { told(url) }
+            // nobody is there to be told (the view was closed or moved to another camera): the video is still kept
+            else if let url { PhotoShelf.save(video: url) { _ in } } } } }
     }
     /// Told when a video being saved ended by itself (the picture's format changed, the ten-minute limit, the view closed).
     static var interrupted: ((URL?) -> Void)?
+    /// Which capture row set `interrupted` (see `CaptureRow`).
+    static var interruptedFor: UUID?
 
     static func describe(_ codec: RTSPClient.Codec, _ sets: [Data]) -> CMVideoFormatDescription? {
         let ptrs: [UnsafeMutablePointer<UInt8>] = sets.map { d in

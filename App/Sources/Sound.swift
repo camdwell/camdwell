@@ -56,6 +56,10 @@ final class SoundPlayer {
                 guard let self else { return }
                 self.lock.lock(); self.backlog.played(n); SoundPlayer.played += n; self.lock.unlock()
             }
+            // A phone call, Siri or a change of headphones stops the sound engine under us. Playing into a stopped
+            // engine ends the app, so it is started again first, and this packet is let go if it will not start.
+            if let engine, !engine.isRunning { try? engine.start() }
+            guard engine?.isRunning == true else { return }
             if !node.isPlaying { node.play() }
         }
     }
@@ -82,6 +86,10 @@ final class SoundPlayer {
                 guard let self else { return }
                 self.lock.lock(); self.backlog.played(n); SoundPlayer.played += n; self.lock.unlock()
             }
+            // A phone call, Siri or a change of headphones stops the sound engine under us. Playing into a stopped
+            // engine ends the app, so it is started again first, and this packet is let go if it will not start.
+            if let engine, !engine.isRunning { try? engine.start() }
+            guard engine?.isRunning == true else { return }
             if !node.isPlaying { node.play() }
         }
     }

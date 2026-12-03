@@ -108,6 +108,10 @@ struct Shared: Identifiable { let id = UUID(); let items: [Any] }
 struct CaptureRow: View {
     let cam: SavedCamera
     @ObservedObject var player: LivePlayer
+    /// A recording held still: its picture can still be taken as a snapshot.
+    var paused = false
+    /// Tells this row's claim on `LivePlayer.interrupted` from the next camera's, which appears before this one goes.
+    @State private var mine = UUID()
     @State private var note = ""
     @State private var sharing: Shared?
     @State private var lastClip: URL?
@@ -121,25 +125,27 @@ struct CaptureRow: View {
                 row(words: false)
             }
             // a video being saved can always be stopped, also when the picture has just dropped
-            .buttonStyle(.bordered).font(.footnote).disabled(busy || (player.clipSeconds == nil && !(player.live || Players.wall[cam.id]?.live == true)))
+            .buttonStyle(.bordered).font(.footnote).disabled(busy || (player.clipSeconds == nil && !(paused || player.live || Players.wall[cam.id]?.live == true)))
             if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
         }
         .padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 14))
         .sheet(item: $sharing) { s in ShareSheet(items: s.items) }
         .onAppear {
             // a video that ends by itself (ten minutes, or the picture changed) is still saved
+            LivePlayer.interruptedFor = mine
             LivePlayer.interrupted = { url in
                 guard let url else { note = "The video ended before anything was saved."; return }
                 lastClip = url
                 PhotoShelf.save(video: url) { note = "The video ended by itself. " + $0 }
             }
         }
-        .onDisappear { LivePlayer.interrupted = nil }
+        // a swipe to the next camera shows its row before this one goes: only this row's own claim is given up
+        .onDisappear { if LivePlayer.interruptedFor == mine { LivePlayer.interrupted = nil; LivePlayer.interruptedFor = nil } }
     }
 
     @ViewBuilder private func mark(_ title: String, _ icon: String, _ words: Bool) -> some View {
-        if words { Label(title, systemImage: icon).lineLimit(1).fixedSize().frame(maxWidth: .infinity) }
-        else { Image(systemName: icon).font(.body).frame(maxWidth: .infinity).accessibilityLabel(title) }
+        if words { Label(title, systemImage: icon).lineLimit(1).fixedSize().frame(maxWidth: .infinity, minHeight: 30) }
+        else { Image(systemName: icon).font(.body).frame(maxWidth: .infinity, minHeight: 30).accessibilityLabel(title) }
     }
 
     private func row(words: Bool) -> some View {
@@ -164,7 +170,7 @@ struct CaptureRow: View {
     private func snap(share: Bool) {
         busy = true
         // while the full-quality picture is still on its way, the lighter one the wall tile is showing is taken
-        let from = player.live ? player : (Players.wall[cam.id] ?? player)
+        let from = player.live || paused ? player : (Players.wall[cam.id] ?? player)
         from.snapshot { image in
             busy = false
             guard let image else { note = "There is no picture to take yet."; return }

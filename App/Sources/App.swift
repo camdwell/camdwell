@@ -481,7 +481,7 @@ struct EnlargedView: View {
         let mine = asked
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak player] in
             guard let player, mine == asked, recorded, player.drawn == 0, let (full, c) = lib.lookBack(cam, from: lookWhen, main: true) else { return }
-            if let host = cam.nvrHost { StreamChoice.noLighter.insert(host) }
+            if let host = cam.nvrHost { StreamChoice.noteNoLighter(host) }
             fuller = true
             player.play(full, c)
         }

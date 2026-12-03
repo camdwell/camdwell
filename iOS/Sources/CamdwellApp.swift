@@ -76,7 +76,7 @@ struct RootView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    if lib.walls.count > 1 || (lib.wall != "Home" && !lib.cameras.isEmpty) {
+                    if !lib.cameras.isEmpty {
                         Menu {
                             ForEach(lib.walls, id: \.self) { w in
                                 Button { lib.show(wall: w) } label: { if w == lib.wall { Label(w, systemImage: "checkmark") } else { Text(w) } }
@@ -85,6 +85,8 @@ struct RootView: View {
                                 Divider()
                                 Button { text = lib.wall; renamingWall = true } label: { Label("Rename This Wall…", systemImage: "pencil") }
                             }
+                            // a wall is there for as long as it has a camera on it, so a new one starts with a camera
+                            Section("For a new wall, touch and hold a camera and choose Move to Wall.") {}
                         } label: {
                             HStack(spacing: 5) { Text(lib.wall).font(.headline).lineLimit(1); Image(systemName: "chevron.down").font(.caption.weight(.bold)) }
                                 .foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 6).background(.white.opacity(0.12), in: .capsule)
@@ -165,8 +167,9 @@ struct WelcomeView: View {
     @EnvironmentObject var lib: Library
     @Binding var panel: Panel?
     var body: some View {
-        VStack(spacing: 16) {
-            Spacer()
+        // scrolls when the text is set very large or the screen is small, and sits in the middle otherwise
+        GeometryReader { g in ScrollView { VStack(spacing: 16) {
+            Spacer(minLength: 0)
             Image(systemName: "video.fill").font(.system(size: 52)).foregroundStyle(.tint).accessibilityHidden(true)
             Text("Welcome to Camdwell").font(.title.weight(.semibold))
             Text("Camdwell finds the cameras on your network and shows them all on one screen. It talks to your cameras and nothing else.")
@@ -176,10 +179,10 @@ struct WelcomeView: View {
             Button("Try the Demonstration Cameras") { lib.addDemo() }
             Text("Your device will ask to let Camdwell find devices on your local network. Choose Allow, or it cannot see your cameras.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
-            Spacer()
+            Spacer(minLength: 0)
             Text("Have Camdwell on a Mac already? Its camera list can be brought in under Settings.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
-        .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24).frame(maxWidth: .infinity, minHeight: g.size.height) } }
     }
 }
 
@@ -247,7 +250,11 @@ struct WallScreen: View {
                 }
             }
             .padding(8)
-            Text(summary).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 16).padding(.bottom, 14)
+            Text(summary).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 16)
+            if !lib.visible.isEmpty {
+                Text("Touch and hold a camera to rename, move or remove it.").font(.caption).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                    .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 14)
+            }
         }
         .refreshable { for p in Players.wall.values { p.wake() }; RootView.syncServers(lib); try? await Task.sleep(nanoseconds: 800_000_000) }
         .sheet(item: $steering) { cam in PTZSetupForm(cam: cam) { steering = nil }.environmentObject(lib) }
@@ -293,7 +300,7 @@ struct WallTile: View {
                     VStack(spacing: 6) {
                         Image(systemName: "lock.fill").font(.title3)
                         Text(cam.name).font(.caption.weight(.semibold)).lineLimit(1)
-                        Text("Tap to unlock").font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+                        Text("Camdwell Plus").font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
                     }.foregroundStyle(.secondary).padding(8)
                 }
                 .clipShape(.rect(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.15), lineWidth: 1))
@@ -327,6 +334,7 @@ struct TileView: View {
     /// Recorded footage held still by the user: the last picture stays, with nothing drawn over it but a mark.
     var paused = false
     var tick = 0
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -349,7 +357,11 @@ struct TileView: View {
                 }
             }
             if !large {
-                Text(cam.name).font(.caption2.weight(.semibold)).lineLimit(1)
+                // the dot tells at a glance which pictures are live: green, waiting for the user (orange), or still trying
+                HStack(spacing: 5) {
+                    Circle().fill(player.live ? Color.green : player.halted ? .orange : .gray).frame(width: 7, height: 7).accessibilityHidden(true)
+                    Text(cam.name).font((width == .regular ? Font.caption : .caption2).weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                }
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(.black.opacity(0.55), in: .capsule).foregroundStyle(.white).padding(8)
             }

@@ -10,6 +10,8 @@ struct EnlargedPager: View {
     /// Full screen is kept from one camera to the next.
     @State private var full = false
     @State private var forward = true
+    @ObservedObject private var gate = Gate.shared
+    @AppStorage("lockOnOpen") private var lockOnOpen = false
 
     var body: some View {
         ZStack {
@@ -18,6 +20,8 @@ struct EnlargedPager: View {
                 .id(cam.id)
                 .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading), removal: .move(edge: forward ? .leading : .trailing)))
         }
+        // this view covers the whole app, the lock screen too: so it carries the lock itself
+        .overlay { if lockOnOpen && gate.locked { LockScreen() } }
     }
 
     /// The cameras of this wall that may be opened, in the order of their tiles.
@@ -65,6 +69,7 @@ struct EnlargedScreen: View {
     /// In full screen a tap hides the buttons over the picture, and another brings them back.
     @State private var bare = false
     @State private var signing = false
+    @State private var steering = false
     @State private var recorderLogin: String?
     /// The stream chosen with the HD and SD buttons, kept from one camera to the next ("" until it is first chosen).
     @AppStorage("bigQuality") private var pref = ""
@@ -122,6 +127,11 @@ struct EnlargedScreen: View {
                     }
                     .padding(.horizontal, 6).padding(.top, 8)
                 }
+                if bare {
+                    // the buttons are hidden, but the way out never is
+                    VStack { HStack { round("chevron.down", "Back to all cameras") { dismiss() }.opacity(0.45); Spacer() }; Spacer() }
+                        .padding(.horizontal, 6).padding(.top, 8)
+                }
                 if panel {
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
@@ -142,9 +152,10 @@ struct EnlargedScreen: View {
                 }
             } else {
                 VStack(spacing: 10) {
-                    header.padding(.horizontal, 12).padding(.top, 6)
+                    header.padding(.horizontal, 12).padding(.top, 6).zIndex(1)
                     video
-                    ScrollView { controls.padding(.horizontal, 12) }
+                    // on a tablet the controls keep a width a hand can reach across
+                    ScrollView { controls.padding(.horizontal, 12).frame(maxWidth: 560).frame(maxWidth: .infinity) }
                 }
             }
         }
@@ -164,7 +175,8 @@ struct EnlargedScreen: View {
         }
         // when a swipe brings the next camera, its view may already have put its own player here
         .onDisappear { player.stop(); if Players.enlarged?() === player { Players.enlarged = nil } }
-        .sheet(isPresented: $signing) { ChangeLoginForm(cam: current).environmentObject(lib) }
+        .sheet(isPresented: $signing, onDismiss: { if !recorded { playLive() } }) { ChangeLoginForm(cam: current).environmentObject(lib) }
+        .sheet(isPresented: $steering) { PTZSetupForm(cam: current) { steering = false }.environmentObject(lib) }
         .sheet(item: Binding(get: { recorderLogin.map { Named(id: $0) } }, set: { recorderLogin = $0?.id })) { h in
             NavigationStack {
                 RecorderLoginScreen(host: h.id)
@@ -201,7 +213,7 @@ struct EnlargedScreen: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(cam.name).font(.headline).lineLimit(2).minimumScaleFactor(0.75)
                 let a = EnlargedScreen.about(cam)
-                if !a.isEmpty { Text(a).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if !a.isEmpty { Text(a).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                 if !streamWords.isEmpty {
                     Text(streamWords).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
                         .accessibilityLabel("Stream: \(streamWords)")
@@ -242,6 +254,19 @@ struct EnlargedScreen: View {
             .background(GeometryReader { g in Color.clear.onAppear { shown = g.size }.onChange(of: g.size) { _, n in shown = n; moved = held(moved) } })
             .scaleEffect(zoom * pinch)
             .offset(held(CGSize(width: moved.width + drag.width, height: moved.height + drag.height)))
+            // Touches are taken by the picture's own frame, not by the picture: zoomed, it is drawn larger than its
+            // frame, and though the overflow is cut off from view it would still take the taps meant for the buttons
+            // above and below it.
+            .allowsHitTesting(false)
+            .clipped()
+            .overlay(alignment: .bottomLeading) {
+                if let t = player.clipSeconds {
+                    Label(String(format: "REC %d:%02d", Int(t) / 60, Int(t) % 60), systemImage: "record.circle.fill").font(.caption.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 5).background(.red.opacity(0.85), in: .capsule).padding(10)
+                        .accessibilityLabel("Saving a video")
+                }
+            }
+            .overlay { Color.clear.contentShape(.rect) }
             .gesture(MagnifyGesture().onChanged { pinch = $0.magnification }.onEnded { _ in zoom = min(max(zoom * pinch, 1), 6); pinch = 1; withAnimation { moved = held(moved) } })
             // a zoomed picture is dragged about to see its other parts; at full size a pull downwards closes the view
             // and a swipe sideways moves to the next camera on the wall or the one before
@@ -257,7 +282,6 @@ struct EnlargedScreen: View {
             })
             .onTapGesture(count: 2) { withAnimation { if zoom > 1 { zoom = 1; moved = .zero } else { zoom = 2.5 } } }
             .onTapGesture { if filling, !panel { withAnimation { bare.toggle() } } }
-            .clipped()
             .frame(maxWidth: .infinity)
             .accessibilityLabel(recorded ? "Recorded picture from \(cam.name)" : "Live picture from \(cam.name)")
             .accessibilityHint("Pinch or double tap to zoom. Swipe sideways for the next or previous camera. Pull down to go back")
@@ -268,11 +292,14 @@ struct EnlargedScreen: View {
 
     @ViewBuilder private var controls: some View {
         VStack(spacing: 14) {
-            if !player.live, pausedAt == nil, !recorded {
+            if player.ended, recorded, pausedAt == nil {
+                Label("This recording has played to its end.", systemImage: "stop.circle").font(.footnote).foregroundStyle(.secondary)
+            }
+            if !player.live, pausedAt == nil, !player.status.hasPrefix("Connecting"), !(recorded && player.ended) {
                 // no picture: what can be done about it is offered here, not left to be guessed
                 HStack(spacing: 10) {
-                    if !player.halted, !player.status.hasPrefix("Connecting") { Button { player.wake() } label: { Label("Try Again", systemImage: "arrow.clockwise") }.buttonStyle(.bordered) }
-                    if player.halted, cam.mainURL == nil, cam.server == nil {
+                    Button { player.retry() } label: { Label("Try Again", systemImage: "arrow.clockwise") }.buttonStyle(.bordered)
+                    if !recorded, player.halted, cam.mainURL == nil, cam.server == nil {
                         Button { signing = true } label: { Label("Change Login…", systemImage: "key") }.buttonStyle(.borderedProminent)
                     }
                 }
@@ -304,7 +331,7 @@ struct EnlargedScreen: View {
                 // footage straight from a recorder that kept no sound for this camera: said, so that a silent phone is not blamed
                 Label("This recording has no sound.", systemImage: "speaker.slash").font(.footnote).foregroundStyle(.secondary)
             }
-            CaptureRow(cam: cam, player: player)
+            CaptureRow(cam: cam, player: player, paused: pausedAt != nil)
             if lib.canLookBack(current) { lookBack }
             else if let host = current.nvrHost {
                 Button { recorderLogin = host } label: {
@@ -316,6 +343,10 @@ struct EnlargedScreen: View {
             if cam.ptzProfile != nil, cam.ptzService != nil {
                 if recorded { Text("Go back to Live to turn and zoom this camera.").font(.footnote).foregroundStyle(.secondary) }
                 else { PhonePTZPad(cam: cam) }
+            } else if cam.mainURL != nil, cam.server == nil, !Library.isDemo(cam), !recorded {
+                // a stream added by its address can be given turn and zoom from here, where it would be used
+                Button { steering = true } label: { Label("Set Up Turn and Zoom…", systemImage: "arrow.up.and.down.and.arrow.left.and.right").frame(maxWidth: .infinity, minHeight: 30) }
+                    .buttonStyle(.bordered).font(.footnote)
             }
         }
         .frame(maxWidth: .infinity)
@@ -335,7 +366,7 @@ struct EnlargedScreen: View {
             // that far and plays. (They are buttons, not a picker, so that touching the one already chosen acts too.)
             HStack(spacing: 8) {
                 ForEach([(1, "1 hour"), (6, "6 hours"), (24, "24 hours")], id: \.0) { h, label in
-                    Button { jumpBack(hours: h) } label: { Text(label).lineLimit(1).frame(maxWidth: .infinity) }
+                    Button { jumpBack(hours: h) } label: { Text(label).lineLimit(1).frame(maxWidth: .infinity, minHeight: 30) }
                         .buttonStyle(.bordered).tint(hours == h ? Color.accentColor : .gray).font(.footnote.weight(hours == h ? .semibold : .regular))
                         .accessibilityLabel("Look back \(label)")
                         .accessibilityAddTraits(hours == h ? .isSelected : [])
@@ -348,13 +379,13 @@ struct EnlargedScreen: View {
                 }
                 LazyVGrid(columns: flow, spacing: 8) {
                     ForEach([("−10 min", -600.0), ("−1 min", -60.0), ("+1 min", 60.0), ("+10 min", 600.0)], id: \.0) { label, dt in
-                        Button { skip(dt) } label: { Text(label).lineLimit(1).fixedSize().frame(maxWidth: .infinity) }.buttonStyle(.bordered).font(.footnote)
+                        Button { skip(dt) } label: { Text(label).lineLimit(1).fixedSize().frame(maxWidth: .infinity, minHeight: 30) }.buttonStyle(.bordered).font(.footnote)
                             .accessibilityLabel(dt < 0 ? "Back \(Int(-dt / 60)) minutes" : "Forward \(Int(dt / 60)) minutes")
                     }
                 }
             }
             // an exact moment, further back than the timeline shows
-            DisclosureGroup("Pick an exact time") {
+            DisclosureGroup("Pick an Exact Time") {
                 VStack(spacing: 8) {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) { Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary).accessibilityHidden(true); picker; playButton }
@@ -389,7 +420,7 @@ struct EnlargedScreen: View {
                     Text(isLive ? "Live" : EnlargedScreen.clock(at, now: now)).font(.headline).monospacedDigit()
                         .foregroundStyle(isLive ? Color.green : .white)
                     Spacer()
-                    if scrubbing != nil { Text("let go to see it").font(.caption).foregroundStyle(.secondary) }
+                    if scrubbing != nil { Text("Let go to see it").font(.caption).foregroundStyle(.secondary) }
                     else if pausedAt != nil { Label("Paused", systemImage: "pause.fill").font(.caption).foregroundStyle(.secondary) }
                 }
                 GeometryReader { g in
@@ -407,16 +438,13 @@ struct EnlargedScreen: View {
                     }
                     .frame(maxHeight: .infinity)
                     .contentShape(.rect)
-                    .gesture(DragGesture(minimumDistance: 0)
+                    // a touch must move a little before it is a drag, so a scroll that starts on the strip changes nothing
+                    .gesture(DragGesture(minimumDistance: 6)
                         .onChanged { v in scrubbing = begin.addingTimeInterval(span * Double(min(max(v.location.x / w, 0), 1))) }
-                        .onEnded { v in
-                            let to = begin.addingTimeInterval(span * Double(min(max(v.location.x / w, 0), 1)))
-                            scrubbing = nil
-                            // the last half minute is the present
-                            if to > Date().addingTimeInterval(-30) { playLive() } else { lookWhen = to; playRecorded() }
-                        })
+                        .onEnded { v in scrubbing = nil; go(to: begin.addingTimeInterval(span * Double(min(max(v.location.x / w, 0), 1)))) })
+                    .simultaneousGesture(SpatialTapGesture().onEnded { v in go(to: begin.addingTimeInterval(span * Double(min(max(v.location.x / w, 0), 1)))) })
                 }
-                .frame(height: 34)
+                .frame(height: 44)
                 HStack {
                     Text(EnlargedScreen.short(begin, now: now)).font(.caption2).foregroundStyle(.secondary)
                     Spacer()
@@ -493,7 +521,7 @@ struct EnlargedScreen: View {
         let mine = asked
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak player] in
             guard let player, mine == asked, recorded, pausedAt == nil, player.drawn == 0, let (full, c) = lib.lookBack(current, from: lookWhen, main: true) else { return }
-            if let host = current.nvrHost { StreamChoice.noLighter.insert(host) }
+            if let host = current.nvrHost { StreamChoice.noteNoLighter(host) }
             fuller = true
             player.play(full, c)
         }
@@ -523,6 +551,11 @@ struct EnlargedScreen: View {
         }
     }
 
+    /// The timeline was touched or let go at this moment. The last half minute is the present.
+    private func go(to: Date) {
+        if to > Date().addingTimeInterval(-30) { playLive() } else { lookWhen = to; playRecorded() }
+    }
+
     /// The HD or SD button: the other stream of what is on screen, a recording from where its picture has got to.
     private func swap() {
         if recorded { lookWhen = position(at: Date()); playRecorded() } else { playLive() }
@@ -530,7 +563,7 @@ struct EnlargedScreen: View {
 
     private func pause() {
         pausedAt = position(at: Date())
-        player.stop()
+        player.stop(keepPicture: true)
     }
 
     private func resume() {
@@ -557,7 +590,7 @@ struct PhonePTZPad: View {
 
     private func hold(_ pan: Double, _ tilt: Double, _ zoom: Double, _ icon: String, _ what: String) -> some View {
         Image(systemName: icon).font(.system(size: 20, weight: .bold)).frame(width: 54, height: 54)
-            .background(.white.opacity(0.14), in: .rect(cornerRadius: 12)).contentShape(.rect)
+            .background(.white.opacity(0.14), in: .rect(cornerRadius: 10)).contentShape(.rect)
             // "pressing" turns false however the touch ends, also when the screen takes it away for a scroll or an edge
             // swipe: the camera is always told to stop
             .onLongPressGesture(minimumDuration: .infinity, maximumDistance: 80, perform: {}) { down in

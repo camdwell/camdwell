@@ -64,7 +64,10 @@ enum Keychain {
 
     static func save(_ account: String, _ data: Data) -> Bool {
         let q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
-        SecItemDelete(q as CFDictionary)
+        // a login already kept is changed in place, so that a save that fails leaves the old one where it was
+        let had = SecItemUpdate(q as CFDictionary, [kSecValueData: data] as CFDictionary)
+        if had == errSecSuccess { return true }
+        if had != errSecItemNotFound { return false }
         var add = q
         add[kSecValueData] = data
         add[kSecAttrLabel] = "Camdwell camera login (\(account))"
@@ -154,6 +157,9 @@ final class Library: ObservableObject {
     func player(_ cam: SavedCamera) -> LivePlayer {
         if let p = Players.wall[cam.id] { return p }
         let p = LivePlayer()
+        #if os(iOS)
+        p.listens = false            // a tile is never heard: the large view has a player of its own
+        #endif
         if UserDefaults.standard.bool(forKey: "record"), alwaysOn(cam) { p.recordAs = cam.id.uuidString }
         Players.wall[cam.id] = p
         if let (url, c) = stream(cam, main: false) { p.play(url, c) }
@@ -661,8 +667,11 @@ final class Library: ObservableObject {
 
 /// The choice between a camera's full-quality stream (HD) and its lighter one (SD) where one camera fills the view.
 enum StreamChoice {
-    /// Recorders that sent nothing when asked for lighter footage (main thread).
-    static var noLighter = Set<String>()
+    /// Recorders that sent nothing when asked for lighter footage, and when (main thread). One that was only slow
+    /// is asked again after ten minutes.
+    private static var refusedLighter = [String: Date]()
+    static var noLighter: Set<String> { Set(refusedLighter.filter { Date().timeIntervalSince($0.value) < 600 }.keys) }
+    static func noteNoLighter(_ host: String) { refusedLighter[host] = Date() }
 
     /// `pref` is the choice kept from one camera to the next: "hd", "sd", or nothing while it has never been made. Until
     /// then a camera this device reaches itself is shown in full quality, and one that comes through a server (often

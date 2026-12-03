@@ -13,6 +13,8 @@ struct SplashScreen: View {
     @State private var lamp = 0.0           // the camera and the ground it watches
     @State private var words = 0.0
     @State private var leaving = false
+    /// After the first time the picture is drawn twice as fast: it has been seen, and the cameras are what is wanted.
+    @AppStorage("openedBefore") private var seen = false
 
     static let night = Color(red: 0.035, green: 0.065, blue: 0.16)
     private static let line = Color(red: 0.36, green: 0.75, blue: 1.0)
@@ -99,12 +101,13 @@ struct SplashScreen: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { leave() }
             return
         }
-        withAnimation(.easeInOut(duration: 0.75)) { house = 1 }
-        withAnimation(.easeOut(duration: 1.1).delay(0.25)) { arc = 1 }
-        withAnimation(.easeOut(duration: 0.6).delay(0.6)) { panels = 3 }
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.55).delay(1.0)) { lamp = 1 }
-        withAnimation(.easeOut(duration: 0.45).delay(1.05)) { words = 1 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { leave() }
+        let k = seen ? 0.5 : 1.0
+        withAnimation(.easeInOut(duration: 0.75 * k)) { house = 1 }
+        withAnimation(.easeOut(duration: 1.1 * k).delay(0.25 * k)) { arc = 1 }
+        withAnimation(.easeOut(duration: 0.6 * k).delay(0.6 * k)) { panels = 3 }
+        withAnimation(.spring(response: 0.45 * k, dampingFraction: 0.55).delay(1.0 * k)) { lamp = 1 }
+        withAnimation(.easeOut(duration: 0.45 * k).delay(1.05 * k)) { words = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2 * k) { leave(); seen = true }
     }
 
     private func leave() {
