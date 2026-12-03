@@ -79,6 +79,18 @@ The detail is in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
 
 - Live sound that has fallen behind the picture is let go to catch up, so what you hear stays close to what you
   see. Recorded footage is not affected. This comes with the next Mac and iPhone app builds, not the server.
+- iPhone and iPad: with the picture zoomed in, the buttons above and below it now take their taps (the Back
+  arrow did nothing before). In full screen a faint Back arrow stays when the other buttons are hidden.
+- A login that a camera or server refused is not offered again by itself, because cameras lock an account after
+  a few wrong passwords. On the iPhone and iPad it waits for Try Again or a changed login; on the Mac it is asked
+  again after ten minutes and then every half hour.
+- iPhone and iPad: the Face ID lock also covers a camera that was open, a paused recording can be saved as a
+  snapshot, the app says when a recording has played to its end, a video being saved shows a REC mark on the
+  picture, and wall tiles no longer ask a camera for sound nobody hears.
+- iPhone and iPad, smaller things: a dot on each tile shows whether it is live, the wall chooser is always there,
+  Find Cameras says why its button cannot be pressed and offers Open Settings when nothing was found, removing a
+  recorder's login asks first, the timeline no longer jumps when a scroll starts on it, turn and zoom can be set
+  up from the large view, and the opening picture is quicker after the first time.
 
 ### Also in this version
 
