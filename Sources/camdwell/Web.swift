@@ -10,39 +10,50 @@ header{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:
 button,input{font:inherit;color:inherit}button{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 13px;cursor:pointer}
 button.primary{background:var(--accent);color:#0b0c0e;border:0;font-weight:600}button:disabled{opacity:.45;cursor:default}button.link{background:none;border:0;color:var(--accent);padding:0}
 input[type=text],input[type=password]{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
-.center{max-width:440px;margin:14vh auto;padding:0 20px;text-align:center}.center h1{font-size:26px;margin:.3em 0}.center p{color:var(--dim)}.center input{width:100%;margin:6px 0}.center button{width:100%;margin-top:8px;padding:11px}
+.center{max-width:440px;margin:14vh auto;padding:0 20px;text-align:center}.center h1{font-size:26px;margin:.3em 0}.center p{color:var(--dim)}.center input{width:100%;margin:6px 0}.center button{width:100%;margin-top:8px;padding:11px}.center label{display:block;text-align:left;color:var(--dim);font-size:13px;margin-top:8px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.tile:focus-visible{outline-offset:-3px}
+#toast{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);max-width:92vw;background:#000e;border:1px solid var(--warn);color:var(--warn);border-radius:10px;padding:8px 14px;font-size:14px;z-index:20;display:none}
 .note{color:var(--warn);min-height:1.4em;margin-top:10px}
 .grid{display:grid;gap:8px;padding:8px}
 .tile{position:relative;background:#000;border-radius:10px;overflow:hidden;aspect-ratio:16/9;cursor:pointer;border:1px solid var(--line)}
 .tile video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
-.tile .name{position:absolute;left:8px;bottom:8px;background:#000a;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600}
+.tile .name{position:absolute;left:8px;bottom:8px;background:#000a;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600;max-width:calc(100% - 16px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tile.hw .name{max-width:calc(55% - 12px)}
 .tile .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;color:var(--dim);font-size:13px;pointer-events:none}
-.tile .menu{position:absolute;right:6px;top:6px;display:none}.tile:hover .menu{display:block}.tile .menu button{padding:3px 9px;background:#000a;border-color:#fff3}
-#big{position:fixed;inset:0;background:#000;display:none;flex-direction:column}#big .bar{display:flex;align-items:center;gap:12px;padding:10px 14px}#big video{flex:1;min-height:0;width:100%;object-fit:contain;touch-action:manipulation}
+.tile .menu{position:absolute;right:6px;top:6px;display:flex;gap:4px;align-items:center}.tile .menu .acts{display:none;gap:4px}.tile:hover .acts,.tile .menu:focus-within .acts,.tile .menu.open .acts{display:flex}.tile .menu button{padding:3px 9px;min-width:32px;min-height:32px;background:#000a;border-color:#fff3}
+#big{position:fixed;inset:0;background:#000;display:none;flex-direction:column}#big .bar{display:flex;align-items:center;gap:12px;padding:10px 14px}#bigName{min-width:0;max-width:40vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#bigMsg{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;color:var(--dim);padding:16px;pointer-events:none}#bigQ{display:inline-flex}#bigQ button{border-radius:0;padding:7px 11px}#bigQ button:first-child{border-radius:8px 0 0 8px}#bigQ button:last-child{border-radius:0 8px 8px 0;border-left:0}#bigQ button.on{background:var(--accent);color:#0b0c0e;font-weight:600;border-color:var(--accent)}#big video{flex:1;min-height:0;width:100%;object-fit:contain;touch-action:manipulation}
 dialog{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:20px;width:min(720px,94vw);max-height:90vh}dialog::backdrop{background:#000a}
 dialog h2{margin:0 0 6px}dialog p{color:var(--dim);margin:6px 0}.rows{max-height:44vh;overflow:auto;border:1px solid var(--line);border-radius:10px;margin:10px 0}
 .row{display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid var(--line)}.row:last-child{border:0}.row small{color:var(--dim);display:block}.row .st{margin-left:auto;font-size:13px;color:var(--dim);text-align:right}
 .row .st.ok{color:var(--ok)}.row .st.bad{color:var(--warn)}.line{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}.line .sp{flex:1}
-.tile .warn{position:absolute;right:8px;bottom:8px;background:#000a;color:var(--warn);padding:2px 9px;border-radius:99px;font-size:11px;font-weight:600;max-width:70%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#bar{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--card);border-top:1px solid var(--line);z-index:5}#bar input[type=range]{flex:1;min-width:60px}#bar .t{font-variant-numeric:tabular-nums;color:var(--dim);font-size:13px}#bar .live{color:var(--ok);font-weight:700}
+.tile .warn{position:absolute;right:8px;bottom:8px;background:#000a;color:var(--warn);padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600;max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#grid{padding-bottom:58px}#bar{position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 12px;background:var(--card);border-top:1px solid var(--line);z-index:5}#bar input[type=range]{flex:1;min-width:60px}#bar .t{font-variant-numeric:tabular-nums;color:var(--dim);font-size:13px}#bar .live{color:var(--ok);font-weight:700}
 select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
 #banner{background:var(--warn);color:#000;padding:7px 14px;font-size:14px}
-.pad{display:inline-grid;grid-template-columns:repeat(3,42px);gap:4px;vertical-align:middle}.pad button,.zoom button{width:42px;height:38px;padding:0;font-size:17px}.zoom{display:inline-flex;flex-direction:column;gap:4px;vertical-align:middle;margin:0 10px}
-.field{display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap}.field>span:first-child{width:120px;color:var(--dim)}h3{margin:18px 0 4px;font-size:15px}
-#scrubwrap{flex:1;min-width:60px;position:relative;display:flex}#marks{position:absolute;left:8px;right:8px;top:-7px;height:5px;pointer-events:none}#marks i{position:absolute;top:0;height:5px;min-width:2px;border-radius:2px;background:var(--warn);opacity:.85}#marks i.k{background:var(--accent);opacity:1}#have{position:absolute;left:8px;right:8px;bottom:-5px;height:3px;pointer-events:none}#clipw{display:inline-flex;gap:6px}@media(max-width:760px){#clipw{display:none}}#have i{position:absolute;top:0;height:3px;min-width:1px;border-radius:2px;background:var(--accent);opacity:.55}
+.pad{display:inline-grid;grid-template-columns:repeat(3,44px);gap:4px;vertical-align:middle}.pad button,.zoom button{width:44px;height:44px;padding:0;font-size:17px}.zoom{display:inline-flex;flex-direction:column;gap:4px;vertical-align:middle;margin:0 10px}
+.field{display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap}.field>span:first-child,.field>label:first-child{width:120px;color:var(--dim)}h3{margin:18px 0 4px;font-size:15px}
+#scrubwrap{flex:1 1 140px;min-width:60px;position:relative;display:flex}#marks{position:absolute;left:8px;right:8px;top:-7px;height:5px;pointer-events:none}#marks i{position:absolute;top:0;height:5px;min-width:2px;border-radius:2px;background:var(--warn);opacity:.85}#marks i.k{background:var(--accent);opacity:1}#have{position:absolute;left:8px;right:8px;bottom:-5px;height:3px;pointer-events:none}#clipw{display:inline-flex;gap:6px;flex-wrap:wrap}@media(max-width:760px){#grid{padding-bottom:130px}}#have i{position:absolute;top:0;height:3px;min-width:1px;border-radius:2px;background:var(--accent);opacity:.55}
 .ev{display:flex;gap:12px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}.ev:last-child{border:0}.ev:hover{background:#ffffff0d}.ev img,.ev .noimg{width:128px;height:72px;object-fit:cover;border-radius:6px;background:#000;flex:none}.ev small{color:var(--dim);display:block}
 .tag{display:inline-block;background:var(--accent);color:#0b0c0e;border-radius:99px;padding:0 8px;font-size:12px;font-weight:600;margin-right:4px}.tag.m{background:var(--warn)}
 @media(max-width:620px){header{flex-wrap:wrap;gap:8px;padding:8px 10px}header .sp{display:none}header b{margin-right:auto}header button{padding:6px 10px;font-size:14px}header>span{display:none}
-  #bar{gap:6px;padding:8px}#bar #b10{display:none}#big .bar{flex-wrap:wrap;gap:8px}#bigInfo{display:none}dialog{padding:14px}.field>span:first-child{width:100%}.ev img,.ev .noimg{width:96px;height:54px}}
+  #bar{gap:6px;padding:8px}#bar #b10{display:none}#big .bar{flex-wrap:wrap;gap:6px;padding:8px}#big .bar button{padding:6px 9px}#bigRate{font-size:12px}#bigName{max-width:100%}#bigInfo{display:none}dialog{padding:14px}.field>span:first-child,.field>label:first-child{width:100%}.ev img,.ev .noimg{width:96px;height:54px}}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--dim);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}@keyframes s{to{transform:rotate(360deg)}}
 </style></head><body><div id="app"></div>
-<div id="big"><div class="bar"><button onclick="closeBig()">‹ All cameras</button><button id="bigPrev" onclick="stepBig(-1)" title="The camera before this one on the wall (left arrow)" aria-label="Previous camera">◀</button><button id="bigNext" onclick="stepBig(1)" title="The next camera on the wall (right arrow)" aria-label="Next camera">▶</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><span id="bigRate" style="color:var(--dim);font-variant-numeric:tabular-nums" title="The stream now playing, the size of its picture, and how much data it is using"></span><button id="bigQ" style="display:none"></button><button onclick="snap()" title="Share or save the picture as it is now">Snapshot</button><button id="bigSound" style="display:none"></button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
-<dialog id="dlg"></dialog>
+<div id="big"><div class="bar"><button onclick="closeBig()">‹ All Cameras</button><button id="bigPrev" onclick="stepBig(-1)" title="The camera before this one on the wall (left arrow)" aria-label="Previous camera">◀</button><button id="bigNext" onclick="stepBig(1)" title="The next camera on the wall (right arrow)" aria-label="Next camera">▶</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><span id="bigRate" style="color:var(--dim);font-variant-numeric:tabular-nums" title="The stream now playing, the size of its picture, and how much data it is using"></span><span id="bigQ" role="group" aria-label="Picture quality" style="display:none"><button id="qHd" aria-pressed="false">HD</button><button id="qSd" aria-pressed="false">SD</button></span><button onclick="snap()" title="Share or save the picture as it is now">Snapshot</button><button id="bigSound" style="display:none"></button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigMsg" role="status"></div><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
+<dialog id="dlg"></dialog><div id="toast" role="status"></div>
 <script>
 const $=s=>document.querySelector(s), app=$('#app'), dlg=$('#dlg');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-async function api(path,body){const r=await fetch(path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});let j={};try{j=await r.json()}catch(e){}if(!r.ok)throw new Error(j.error||('The server answered '+r.status));return j}
-let state={cameras:[]},players={},bigPlayer=null,devices=[],curWall=localStorage.getItem('wall')||'Home';
+// Every call goes through here. An answer that says the sign-in has ended (the session ran out, or another browser changed the
+// password) takes the whole page back to the sign-in screen, whatever was asked. (A wrong password typed into a form is a
+// 401 too, but it does not say `signedOut`.)
+async function api(path,body){const r=await fetch(path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});let j={};try{j=await r.json()}catch(e){}if(r.status===401&&j.signedOut){authLost();throw new Error('You were signed out. Sign in again.')}if(!r.ok)throw new Error(j.error||('The server answered '+r.status));return j}
+// everything that keeps running by itself: the pictures, the timeline's clock, the check for changed cameras, the large view
+function stopAll(){Object.values(players).forEach(p=>p.stop());players={};clearInterval(clock);clearInterval(listTimer);clock=listTimer=null;closeBig();if(dlg.open)dlg.close()}
+let lostAt=0;function authLost(){if(Date.now()-lostAt<2000)return;lostAt=Date.now();stopAll();refresh()}
+let toastTimer=null;function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display='none',6000)}
+// a picture's connection and its MediaSource are let go of for good, and the address that pointed at it is given back
+function drop(v,ms,url){try{if(ms&&ms.readyState==='open')ms.endOfStream()}catch(e){}try{v.removeAttribute('src');v.load()}catch(e){}if(url)try{URL.revokeObjectURL(url)}catch(e){}}
+let state={cameras:[]},players={},bigPlayer=null,clock=null,listTimer=null,devices=[],curWall=localStorage.getItem('wall')||'Home';
 
 // ---- playing a camera: the server sends the camera's own video in pieces a browser can play
 let mode={past:false,t:0,rate:1,paused:false};   // what every tile is showing: now, or the recording from a moment on
@@ -53,7 +64,7 @@ function play(video,cam,onState,big){
   const MS=window.ManagedMediaSource||window.MediaSource; let stop=false,ctl=new AbortController();
   // a camera whose format is not known yet (one that connects only when watched) is asked for all the same: the answer names the format
   if(!MS||(!past&&cam.mime&&!MS.isTypeSupported(cam.mime))){onState(MS?'This browser cannot play this camera\'s video format ('+cam.mime.replace(/.*codecs="|"/g,'')+'). Try Safari, Chrome or Edge.':'This browser cannot play live video.');return{stop(){}}}
-  const ms=new MS(); video.disableRemotePlayback=true; video.src=URL.createObjectURL(ms);
+  const ms=new MS(),url=URL.createObjectURL(ms); video.disableRemotePlayback=true; video.src=url;
   ms.addEventListener('sourceopen',async()=>{
     let r; try{r=await fetch(src,{signal:ctl.signal})}catch(e){if(!stop)onState(past?'':'retry');return}
     if(!r.ok){onState(past?'Nothing was recorded then':(cam.status||'No picture yet'));if(!past&&!stop)onState('retry');if(past&&bigCam)setTimeout(()=>{if(!stop)skipOn()},1500);return}
@@ -65,40 +76,44 @@ function play(video,cam,onState,big){
       // stay close to the present and do not keep more than a few seconds behind
       try{const b=video.buffered;if(b.length){const end=b.end(b.length-1);if(!past&&end-video.currentTime>2.5)video.currentTime=end-.4;if(!sb.updating&&b.start(0)<video.currentTime-20){sb.remove(b.start(0),video.currentTime-10);return}}}catch(e){}
       pump()});
+    let any=false;
     try{
       if(past){video.playbackRate=mode.rate;video._start=parseFloat(r.headers.get('X-Start'))||mode.t}
       const rd=r.body.getReader(); onState('');
       const quality=r.headers.get('X-Quality')||''; let got=0,since=performance.now();
       if(big&&big.info){big.info({quality,bps:-1});const tick=setInterval(()=>{if(stop){clearInterval(tick);return}const now=performance.now();big.info({quality,bps:got*8000/(now-since)});got=0;since=now},2000)}
-      for(;;){const{done,value}=await rd.read(); if(done||stop)break; got+=value.length; q.push(value); if(q.length>400){q.splice(0,q.length-50)} pump(); if(video.paused)video.play().catch(()=>{})}
+      for(;;){const{done,value}=await rd.read(); if(done||stop)break; any=true; got+=value.length; q.push(value); if(q.length>400){q.splice(0,q.length-50)} pump(); if(video.paused)video.play().catch(()=>{})}
     }catch(e){}
-    if(!stop)onState(past?'':'retry');
+    // a recording that ended before one picture came says so: otherwise the screen stays black
+    if(!stop)onState(past?(any?'':'Nothing was recorded then'):'retry');
     // one camera filling the page and its footage ran out: on to what was recorded next
     if(!stop&&past&&bigCam)setTimeout(()=>{if(stop)return;if(video._start){mode.t=Math.max(mode.t,video._start+video.currentTime);video._start=0}skipOn()},1500)
   },{once:true});
-  return{stop(){stop=true;ctl.abort();try{video.removeAttribute('src');video.load()}catch(e){}}}
+  return{stop(){stop=true;ctl.abort();drop(video,ms,url)}}
 }
 // The wall: every camera down one connection (a browser allows only six to a site), split up again here.
 function muxPlay(tiles){
   const past=mode.past, MS=window.ManagedMediaSource||window.MediaSource; let stop=false,ctl=new AbortController(),timer=null;
-  const url='/mux?ids='+tiles.map(t=>t.cam.id).join(',')+(past?'&t='+mode.t+'&rate='+mode.rate:''), st=tiles.map(()=>({ms:null,sb:null,q:[],bad:false})), text=p=>new TextDecoder().decode(p);
-  const end=i=>{const s=st[i];s.q=[];s.sb=null;s.ms=null;try{tiles[i].video.removeAttribute('src');tiles[i].video.load()}catch(e){}};
+  const url='/mux?ids='+tiles.map(t=>encodeURIComponent(t.cam.id)).join(',')+(past?'&t='+mode.t+'&rate='+mode.rate:''), st=tiles.map(()=>({ms:null,sb:null,q:[],bad:false,url:null})), text=p=>new TextDecoder().decode(p);
+  const end=i=>{const s=st[i],ms=s.ms,u=s.url;s.q=[];s.sb=null;s.ms=null;s.url=null;drop(tiles[i].video,ms,u)};
   const pump=i=>{const s=st[i];if(stop||!s.sb||s.sb.updating||!s.q.length)return;try{s.sb.appendBuffer(s.q.shift())}catch(e){s.q.length=0}const v=tiles[i].video;if(v.paused)v.play().catch(()=>{})};
   const begin=(i,mime)=>{end(i);const t=tiles[i],s=st[i],v=t.video;
     if(!MS||!mime||!MS.isTypeSupported(mime)){s.bad=true;t.msg.textContent='This browser cannot play this camera\'s video format'+(mime?' ('+mime.replace(/.*codecs="|"/g,'')+')':'')+'. Try Safari, Chrome or Edge.';return}
-    s.bad=false;const ms=new MS();s.ms=ms;v.disableRemotePlayback=true;v.src=URL.createObjectURL(ms);if(past)v.playbackRate=mode.rate;t.msg.textContent='';
+    s.bad=false;const ms=new MS();s.ms=ms;s.url=URL.createObjectURL(ms);v.disableRemotePlayback=true;v.src=s.url;if(past)v.playbackRate=mode.rate;t.msg.textContent='';
     ms.addEventListener('sourceopen',()=>{if(s.ms!==ms)return;let sb;try{sb=ms.addSourceBuffer(mime)}catch(e){t.msg.textContent='This browser cannot play this camera.';return}
       s.sb=sb;sb.addEventListener('updateend',()=>{try{const b=v.buffered;if(b.length){const e=b.end(b.length-1);if(!past&&e-v.currentTime>2.5)v.currentTime=e-.4;if(!sb.updating&&b.start(0)<v.currentTime-20){sb.remove(b.start(0),v.currentTime-10);return}}}catch(e){}pump(i)});pump(i)},{once:true})};
   const retry=()=>{if(stop||past)return;tiles.forEach((t,i)=>{end(i);t.msg.textContent='Reconnecting…'});timer=setTimeout(run,3000)};
-  const run=async()=>{let r;try{r=await fetch(url,{signal:ctl.signal})}catch(e){retry();return}if(!r.ok){retry();return}
-    let buf=new Uint8Array(0);
+  const run=async()=>{let r;try{r=await fetch(url,{signal:ctl.signal})}catch(e){retry();return}
+    // a sign-in that has ended is not a reason to ask again every three seconds
+    if(r.status===401){stop=true;authLost();return}if(!r.ok){retry();return}
+    let buf=new Uint8Array(0),gone=false;
     try{const rd=r.body.getReader();for(;;){const{done,value}=await rd.read();if(done||stop)break;
       if(buf.length){const n=new Uint8Array(buf.length+value.length);n.set(buf);n.set(value,buf.length);buf=n}else buf=value;
       let o=0;while(buf.length-o>=6){const len=(buf[o+2]<<24|buf[o+3]<<16|buf[o+4]<<8|buf[o+5])>>>0;if(buf.length-o<6+len)break;const kind=buf[o],i=buf[o+1],p=buf.slice(o+6,o+6+len);o+=6+len;
         if(kind===9||!tiles[i])continue;
         if(kind===1){st[i].over=false;begin(i,text(p))}else if(kind===0){const s=st[i];if(!s.bad&&s.ms){s.q.push(p);if(s.q.length>400)s.q.splice(0,s.q.length-50);pump(i)}}
-        else if(kind===2){if(past){const v=tiles[i].video;if(v._start){mode.t=Math.max(mode.t,v._start+v.currentTime);v._start=0}st[i].over=true;if(st.every(x=>x.over)){clearTimeout(timer);timer=setTimeout(()=>{if(!stop)skipOn()},1500)}}end(i);tiles[i].msg.textContent=past&&tiles[i].cam.liveOnly?'View only: this camera is not recorded here':(text(p)||(past?'':'Reconnecting…'))}else if(kind===3)tiles[i].video._start=parseFloat(text(p))}
-      buf=buf.subarray(o)}}catch(e){}
+        else if(kind===2){if(past){const v=tiles[i].video;if(v._start){mode.t=Math.max(mode.t,v._start+v.currentTime);v._start=0}st[i].over=true;if(st.every(x=>x.over)){clearTimeout(timer);timer=setTimeout(()=>{if(!stop)skipOn()},1500)}}end(i);tiles[i].msg.textContent=past&&tiles[i].cam.liveOnly?'View only: this camera is not recorded here':(text(p)||(past?'':'Reconnecting…'))}else if(kind===3)tiles[i].video._start=parseFloat(text(p));else if(kind===4){end(i);tiles[i].msg.textContent=text(p);gone=true}}
+      buf=buf.subarray(o);if(gone){gone=false;checkList()}}}catch(e){}
     retry()};
   run(); return{stop(){stop=true;clearTimeout(timer);ctl.abort();tiles.forEach((t,i)=>end(i))}}
 }
@@ -109,44 +124,61 @@ function attach(tile,cam){
 }
 
 // ---- screens
-function snap(){const v=$('#bigVideo');if(!v.videoWidth)return;const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);c.toBlob(async b=>{if(!b)return;const name=($('#bigName').textContent||'camera').split('/').join('-')+' '+new Date().toISOString().slice(0,19).split(':').join('-').replace('T',' ')+'.jpg';const f=new File([b],name,{type:'image/jpeg'});if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:name});return}catch(e){if(e.name==='AbortError')return}}const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)},'image/jpeg',0.92)}
+function snap(){const v=$('#bigVideo');if(!v.videoWidth){toast('There is no picture to save yet.');return}const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);c.toBlob(async b=>{if(!b)return;const name=($('#bigName').textContent||'camera').split('/').join('-')+' '+new Date().toISOString().slice(0,19).split(':').join('-').replace('T',' ')+'.jpg';const f=new File([b],name,{type:'image/jpeg'});if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:name});return}catch(e){if(e.name==='AbortError')return}}const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)},'image/jpeg',0.92)}
 function cols(n){const t=+(localStorage.getItem('tiles')||0);if(t>0)return t;const w=innerWidth-16,h=innerHeight-122;let best=1,bw=0;for(let c=1;c<=Math.min(n,8);c++){const r=Math.ceil(n/c),x=Math.min(w/c,h/r*16/9);if(x>bw){bw=x;best=c}}return best}
+// Every dialog shares `dlg`. Each one that opens takes a new number, and an answer that arrives for an older one (a scan that
+// finished after the person had gone on to Settings) is let go of instead of written over the newer one.
+let dlgSeq=0;
+function openDlg(){if(!dlg.open)dlg.showModal();return ++dlgSeq}
+dlg.addEventListener('close',()=>{dlgSeq++;window._p=''});
 function cameraWall(cam,walls){
-  dlg.showModal();
+  openDlg();
   dlg.innerHTML='<h2>Wall for '+esc(cam.name)+'</h2><p>Choose the wall this camera is shown on, or type a new name to make a new wall.</p>'+
     '<div class="field"><span>Wall</span><input id="cwName" list="cwList" maxlength="40" value="'+esc(cam.group||'Home')+'"><datalist id="cwList">'+walls.map(w=>'<option value="'+esc(w)+'">').join('')+'</datalist></div>'+
     '<div class="line"><label><input type="checkbox" id="cwOnly" '+(cam.liveOnly?'checked':'')+'> View only: connect only while it is on screen, and do not record it</label></div>'+
     '<p style="color:var(--dim)">View only suits a camera that a recorder already keeps.</p>'+
-    '<div class="line"><span class="sp"></span><button id="close">Cancel</button><button class="primary" id="cwOk">Save</button></div>';
+    '<div class="note" id="cwNote"></div><div class="line"><span class="sp"></span><button id="close">Cancel</button><button class="primary" id="cwOk">Save</button></div>';
   $('#close').onclick=()=>dlg.close();
-  $('#cwOk').onclick=async()=>{const only=$('#cwOnly').checked,b={id:cam.id,wall:$('#cwName').value};if(only!==!!cam.liveOnly)b.liveOnly=only;try{await api('/api/camera-wall',b)}catch(x){}dlg.close();refresh()};
+  $('#cwOk').onclick=async()=>{const only=$('#cwOnly').checked,b={id:cam.id,wall:$('#cwName').value};if(only!==!!cam.liveOnly)b.liveOnly=only;try{await api('/api/camera-wall',b)}catch(x){$('#cwNote').textContent='Not saved: '+x.message;return}dlg.close();refresh()};
 }
 function wall(){
   Object.values(players).forEach(p=>p.stop()); players={};
+  // the list of cameras is looked at again now and then: a camera added or renamed elsewhere must not leave tiles showing the wrong one
+  clearInterval(listTimer); listTimer=setInterval(checkList,30000);
   if(bigCam){const c=state.cameras.find(x=>x.id===bigCam.id); if(c)openBig(c); else closeBig()}
   const wallOf=c=>c.group||'Home', walls=['Home']; state.cameras.forEach(c=>{if(!walls.includes(wallOf(c)))walls.push(wallOf(c))});
   if(!walls.includes(curWall))curWall='Home';
   const cams=state.cameras.filter(c=>wallOf(c)===curWall), n=cams.length, total=state.cameras.length;
-  app.innerHTML='<header><b>Camdwell</b>'+(walls.length>1?'<select id="wallSel" title="Choose which wall to show">'+walls.map(w=>'<option '+(w===curWall?'selected':'')+'>'+esc(w)+'</option>').join('')+'</select>':'')+'<span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><select id="tilesSel" title="How many tiles sit side by side">'+[0,1,2,3,4,5,6,8].map(t=>'<option value="'+t+'" '+(t==+(localStorage.getItem('tiles')||0)?'selected':'')+'>'+(t?t+' across':'Fit all')+'</option>').join('')+'</select><button onclick="addCameras()">+ Add cameras</button><button onclick="eventsList()">Events</button><button onclick="settings()">Settings</button><button onclick="signOut()">Sign out</button></header><div id="banner" style="display:none"></div>'+
-    (total?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(Math.max(n,1))+',1fr);padding-bottom:58px"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Camdwell can look for the cameras on your network.</p><button class="primary" onclick="addCameras()">Find my cameras</button></div>');
+  app.innerHTML='<header><b>Camdwell</b>'+(walls.length>1?'<select id="wallSel" title="Choose which wall to show">'+walls.map(w=>'<option '+(w===curWall?'selected':'')+'>'+esc(w)+'</option>').join('')+'</select>':'')+'<span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><select id="tilesSel" title="How many tiles sit side by side">'+[0,1,2,3,4,5,6,8].map(t=>'<option value="'+t+'" '+(t==+(localStorage.getItem('tiles')||0)?'selected':'')+'>'+(t?t+' across':'Fit all')+'</option>').join('')+'</select><button onclick="addCameras()">+ Add Cameras</button><button onclick="eventsList()">Events</button><button onclick="settings()">Settings</button><button onclick="signOut()">Sign Out</button></header><div id="banner" style="display:none"></div>'+
+    (total?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(Math.max(n,1))+',1fr)"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Camdwell can look for the cameras on your network.</p><button class="primary" onclick="addCameras()">Find My Cameras</button></div>');
   const ts=$('#tilesSel'); if(ts)ts.onchange=()=>{localStorage.setItem('tiles',ts.value);wall()};
   const sel=$('#wallSel'); if(sel)sel.onchange=()=>{curWall=sel.value;localStorage.setItem('wall',curWall);wall()};
   const grid=$('#grid'); if(!grid)return; const shown=[];
   for(const cam of cams){
-    const t=document.createElement('div'); t.className='tile';
-    t.innerHTML='<video muted autoplay playsinline></video><div class="msg">'+esc(cam.live?'':cam.status)+'</div><div class="name">'+esc(cam.name)+'</div>'+(cam.trouble?'<div class="warn" title="This camera sends a complete picture only now and then, so it is slow to appear. In the camera\'s own settings, set the I-frame interval (or GOP) of this stream to about twice its frame rate.">⚠ '+esc(cam.trouble)+'</div>':'')+'<div class="menu"><button title="Movement detection for this camera">'+(cam.detect==='off'?'◌':'◉')+'</button> <button title="Rename">✎</button> <button title="Move to another wall">▦</button> <button title="Remove from Camdwell">✕</button></div>';
-    const [mov,ren,mv,rem]=t.querySelectorAll('.menu button');
+    const t=document.createElement('div'); t.className='tile'+(cam.trouble?' hw':''); t.tabIndex=0; t.setAttribute('role','button'); t.setAttribute('aria-label','Open '+cam.name);
+    t.innerHTML='<video muted autoplay playsinline></video><div class="msg">'+esc(cam.live?'':cam.status)+'</div><div class="name">'+esc(cam.name)+'</div>'+(cam.trouble?'<div class="warn" title="This camera sends a complete picture only now and then, so it is slow to appear. In the camera\'s own settings, set the I-frame interval (or GOP) of this stream to about twice its frame rate.">⚠ '+esc(cam.trouble)+'</div>':'')+
+      '<div class="menu"><button class="more" title="Camera options" aria-label="Options for '+esc(cam.name)+'" aria-haspopup="true">⋯</button><span class="acts"><button title="Movement detection for this camera" aria-label="Movement detection">'+(cam.detect==='off'?'◌':'◉')+'</button><button title="Rename" aria-label="Rename">✎</button><button title="Move to another wall" aria-label="Move to another wall">▦</button><button title="Remove from Camdwell" aria-label="Remove from Camdwell">✕</button></span></div>';
+    const [mov,ren,mv,rem]=t.querySelectorAll('.acts button'), more=t.querySelector('.more');
+    // a touch screen has no hover and a keyboard has no pointer: the four actions open from a button that is always there
+    more.onclick=e=>{e.stopPropagation();const m=more.parentNode,on=!m.classList.contains('open');document.querySelectorAll('.menu.open').forEach(x=>x.classList.remove('open'));if(on)m.classList.add('open')};
     mv.onclick=e=>{e.stopPropagation();cameraWall(cam,walls)};
     mov.onclick=e=>{e.stopPropagation();cameraMovement(cam)};
-    ren.onclick=async e=>{e.stopPropagation();const name=prompt('A name for this camera',cam.name);if(name){await api('/api/rename',{id:cam.id,name});refresh()}};
-    rem.onclick=async e=>{e.stopPropagation();if(confirm('Remove '+cam.name+' from Camdwell? The camera itself is not changed.')){await api('/api/remove',{id:cam.id});refresh()}};
-    t.onclick=()=>openBig(cam); grid.append(t); shown.push({cam,video:t.querySelector('video'),msg:t.querySelector('.msg')});
+    ren.onclick=async e=>{e.stopPropagation();const name=prompt('A name for this camera',cam.name);if(name){try{await api('/api/rename',{id:cam.id,name})}catch(x){toast('Could not rename: '+x.message)}refresh()}};
+    rem.onclick=async e=>{e.stopPropagation();if(confirm('Remove '+cam.name+' from Camdwell? The camera itself is not changed.')){try{await api('/api/remove',{id:cam.id})}catch(x){toast('Could not remove: '+x.message)}refresh()}};
+    t.onclick=()=>openBig(cam); t.onkeydown=e=>{if(e.target===t&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openBig(cam)}};
+    grid.append(t); shown.push({cam,video:t.querySelector('video'),msg:t.querySelector('.msg')});
   }
-  if(!mode.paused&&shown.length)players.wall=muxPlay(shown);
+  // a browser keeps six connections to a site: the wall's cameras go down a few, sixty-four at the most to each
+  if(!mode.paused)for(let k=0;k*64<shown.length;k++)players['wall'+k]=muxPlay(shown.slice(k*64,k*64+64));
   timeline();
 }
+// The camera list as the tiles depend on it: when this changes, the wall is built again.
+const listKey=l=>JSON.stringify(l.map(c=>[c.id,c.name,c.group||'',c.liveOnly,c.hd,c.audio,c.detect,c.ptz,c.ptzRecorder,c.ptzRecorderCan,c.lookBack]));
+let checking=false;
+async function checkList(){if(checking||dlg.open)return;checking=true;
+  try{const st=await api('/api/state');if(!st.signedIn){authLost();return}if(!dlg.open&&listKey(st.cameras)!==listKey(state.cameras)){state=st;wall()}}catch(e){}finally{checking=false}}
 // ---- the timeline: one clock for every camera
-let recInfo=null,clock=null;
+let recInfo=null,tlSeq=0;
 const hm=t=>new Date(t*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}), hms=t=>new Date(t*1000).toLocaleTimeString();
 function nowShown(){if(!mode.past)return Date.now()/1000;const v=[...document.querySelectorAll('.tile video')].find(v=>v._start);return v&&!mode.paused?v._start+v.currentTime:mode.t}
 // The footage ran out under every tile (a break in the recording): on to what was recorded next, or back to live.
@@ -156,37 +188,48 @@ function skipOn(){if(!mode.past||mode.paused)return;const t=mode.t,now=Date.now(
   mode.t=Math.min(Math.max(n[0]+.5,t+2),now-3);wall()}
 async function timeline(){
   const bar=$('#bar'); if(!bar)return;
+  // the wall can be built again while these answers are on their way: only the newest call, and only for a bar that is still on the page, may write
+  const my=++tlSeq, live=()=>my===tlSeq&&bar.isConnected;
   try{recInfo=await api('/api/recording')}catch(e){recInfo=null}
+  if(!live())return;
   const b=$('#banner'); if(b){const n=recInfo&&recInfo.on&&recInfo.notice;b.style.display=n?'block':'none';b.textContent=n||''}
   // full-quality footage can reach further back than the small recording, and can be there when that is switched off
   let have=[],haveCams=[],fullFrom=Infinity; try{const f=await api('/api/footage?from='+(Date.now()/1000-400*86400));haveCams=f.cameras.filter(c=>c.full).map(c=>c.id);const big=bigCam&&f.cameras.find(c=>c.id===bigCam.id);fullFrom=Math.min(...[].concat(...f.cameras.map(c=>c.full||[])).map(x=>x[0]));[].concat(...(big?[big]:f.cameras).map(c=>(c.full||[]).concat(c.small||[]))).sort((a,b)=>a[0]-b[0]).forEach(x=>{const l=have[have.length-1];if(l&&x[0]<=l[1]+2)l[1]=Math.max(l[1],x[1]);else have.push([x[0],x[1]])});if(recInfo&&!recInfo.now)recInfo.now=f.now}catch(e){}
+  if(!live())return;
   footage=have;
   if(!recInfo||(!recInfo.on&&!isFinite(fullFrom))){bar.innerHTML='<span class="t">Recording is switched off, so there is nothing to look back at. Turn it on in Settings.</span>';return}
   if(isFinite(fullFrom))recInfo.start=Math.min(recInfo.on?recInfo.start:fullFrom,fullFrom);
   const start=Math.min(recInfo.start,recInfo.now-60);
   bar.innerHTML='<button id="pp" title="Pause or play">'+(mode.paused?'▶':'❚❚')+'</button><button id="b10" title="Back 10 seconds">−10 s</button><span class="t">'+hm(start)+'</span>'+
     '<span id="scrubwrap"><span id="marks"></span><span id="have" title="Where there is recorded footage"></span><input type="range" id="scrub" style="flex:1" min="'+start+'" max="'+recInfo.now+'" step="1" value="'+(mode.past?mode.t:recInfo.now)+'"></span>'+
-    (mode.past?'<span class="t" id="clk"></span><select id="rate"><option value="1">1×</option><option value="4">4×</option><option value="16">16×</option></select>'+(haveCams.length?'<span id="clipw"><select id="clipCam" title="Save a clip of this camera, in full quality, from the moment shown">'+haveCams.map(i=>'<option value="'+esc(i)+'">'+esc(camName(i))+'</option>').join('')+'</select><select id="clipLen"><option value="60">1 min</option><option value="300">5 min</option><option value="900">15 min</option></select><button id="clip">Save clip</button></span>':'')+'<button id="golive" class="primary">Live</button>':'<span class="live">● LIVE</span>');
+    (mode.past?'<span class="t" id="clk"></span><select id="rate"><option value="1">1×</option><option value="4">4×</option><option value="16">16×</option></select>'+(haveCams.length?'<span id="clipw"><select id="clipCam" title="Save a clip of this camera, in full quality, from the moment shown">'+haveCams.map(i=>'<option value="'+esc(i)+'">'+esc(camName(i))+'</option>').join('')+'</select><select id="clipLen"><option value="60">1 min</option><option value="300">5 min</option><option value="900">15 min</option></select><button id="clip">Save Clip</button></span>':'')+'<button id="golive" class="primary">Live</button>':'<span class="live">● LIVE</span>');
   const go=(t)=>{mode={past:true,t:Math.max(start,Math.min(t,Date.now()/1000-3)),rate:mode.rate||1,paused:false};wall()};
   $('#scrub').onchange=e=>go(parseFloat(e.target.value));
   $('#scrub').oninput=e=>{const c=$('#clk');if(c)c.textContent=hms(parseFloat(e.target.value))};
   $('#b10').onclick=()=>go(nowShown()-10);
   $('#pp').onclick=()=>{if(!mode.past){go(Date.now()/1000-10);return} if(mode.paused){mode.paused=false;wall()}else{mode.t=nowShown();mode.paused=true;Object.values(players).forEach(p=>p.stop());players={};timeline()}};
   if(mode.past){$('#rate').value=String(mode.rate);$('#rate').onchange=e=>{mode.t=nowShown();mode.rate=parseFloat(e.target.value);wall()};$('#golive').onclick=()=>{mode={past:false,t:0,rate:1,paused:false};wall()};
-    if($('#clip')){if(bigCam&&haveCams.includes(bigCam.id))$('#clipCam').value=bigCam.id;$('#clip').onclick=()=>{const t=nowShown();location.href='/export/'+encodeURIComponent($('#clipCam').value)+'.mp4?from='+t+'&to='+(t+parseFloat($('#clipLen').value))}}}
+    if($('#clip')){if(bigCam&&haveCams.includes(bigCam.id))$('#clipCam').value=bigCam.id;$('#clip').onclick=()=>saveClip($('#clip'),'/export/'+encodeURIComponent($('#clipCam').value)+'.mp4?from='+nowShown()+'&to='+(nowShown()+parseFloat($('#clipLen').value)))}}
   {const h=$('#have'),span=recInfo.now-start;if(h&&span>0)h.innerHTML=have.filter(x=>x[1]>start).map(x=>{const a=Math.max(x[0],start);return '<i style="left:'+(100*(a-start)/span).toFixed(3)+'%;width:'+Math.max(100*(Math.min(x[1],recInfo.now)-a)/span,.1).toFixed(3)+'%"></i>'}).join('')}
-  api('/api/events?from='+start+'&to='+recInfo.now).then(r=>{const m=$('#marks');if(!m)return;const span=recInfo.now-start;if(span<=0)return;
+  api('/api/events?from='+start+'&to='+recInfo.now).then(r=>{const m=$('#marks');if(!m||!live())return;const span=recInfo.now-start;if(span<=0)return;
     m.innerHTML=r.events.map(e=>'<i class="'+(Object.keys(e.labels).length?'k':'')+'" style="left:'+(100*(e.start-start)/span).toFixed(3)+'%;width:'+Math.max(100*(e.end-e.start)/span,.15).toFixed(3)+'%"></i>').join('')}).catch(()=>{});
   clearInterval(clock); clock=setInterval(()=>{const c=$('#clk'),s=$('#scrub');if(!mode.past||!c)return;const t=nowShown();c.textContent=hms(t);if(s&&document.activeElement!==s)s.value=t;if(t>Date.now()/1000-4){mode={past:false,t:0,rate:1,paused:false};wall()}},500);
 }
 
+// A clip is asked for first, and only a good answer is handed to the browser to save: a refusal (no recording of that time)
+// is plain data, and would otherwise replace the page.
+async function saveClip(btn,url){btn.disabled=true;const ctl=new AbortController();
+  try{const r=await fetch(url,{signal:ctl.signal});if(!r.ok){let j={};try{j=await r.json()}catch(e){}toast('The clip could not be saved: '+(j.error||'the server answered '+r.status));return}
+    ctl.abort();const a=document.createElement('a');a.href=url;a.download='';document.body.append(a);a.click();a.remove()}
+  catch(e){if(e.name!=='AbortError')toast('The clip could not be saved: '+e.message)}finally{btn.disabled=false}}
 // ---- what the cameras saw
 function goTo(t){const start=recInfo?Math.min(recInfo.start,recInfo.now-60):0;mode={past:true,t:Math.max(start,Math.min(t,Date.now()/1000-3)),rate:1,paused:false};wall()}
 const words=e=>{const k=Object.keys(e.labels).sort((a,b)=>e.labels[b]-e.labels[a]);return k.length?k.map(l=>'<span class="tag">'+esc(l)+'</span>').join(''):'<span class="tag m">movement</span>'};
 let evFilter={camera:'',known:false};
 async function eventsList(){
-  dlg.showModal(); dlg.innerHTML='<h2>Events</h2><p><span class="spin"></span></p>';
-  let d={},r={events:[]}; try{d=await api('/api/detection');r=await api('/api/events?from='+(Date.now()/1000-86400*3)+(evFilter.camera?'&camera='+evFilter.camera:''))}catch(e){}
+  const my=openDlg(); dlg.innerHTML='<h2>Events</h2><p><span class="spin"></span> Loading…</p>';
+  let d={},r={events:[]}; try{d=await api('/api/detection');r=await api('/api/events?from='+(Date.now()/1000-86400*3)+(evFilter.camera?'&camera='+encodeURIComponent(evFilter.camera):''))}catch(e){if(my!==dlgSeq)return;dlg.innerHTML='<h2>Events</h2><p class="note">Events could not be loaded: '+esc(e.message)+'</p><div class="line"><button id="again">Try Again</button><span class="sp"></span><button id="close">Close</button></div>';$('#again').onclick=eventsList;$('#close').onclick=()=>dlg.close();return}
+  if(my!==dlgSeq)return;
   const name=id=>(state.cameras.find(c=>c.id===id)||{}).name||'A camera that was removed';
   const list=r.events.filter(e=>!evFilter.known||Object.keys(e.labels).length).reverse().slice(0,200);
   const day=t=>{const x=new Date(t*1000),n=new Date();return x.toDateString()===n.toDateString()?'Today':x.toLocaleDateString([], {weekday:'short',day:'numeric',month:'short'})};
@@ -204,34 +247,46 @@ async function eventsList(){
 }
 
 function cameraMovement(cam){
-  dlg.showModal();
+  openDlg();
   dlg.innerHTML='<h2>Movement on '+esc(cam.name)+'</h2><p>A camera that looks at a road, a flag or a busy tree fills the Events list with things you do not care about. Give it a setting of its own.</p>'+
     '<div class="field"><span>Notice</span><select id="cmv"><option value="">The same as the other cameras</option><option value="low">Only large movement</option><option value="medium">Normal</option><option value="high">Small movement too</option><option value="off">Nothing: leave this camera out</option></select></div>'+
-    '<div class="line"><span class="sp"></span><button id="close">Done</button></div>';
-  $('#cmv').value=cam.detect||''; $('#cmv').onchange=async e=>{try{await api('/api/camera-detect',{id:cam.id,level:e.target.value});cam.detect=e.target.value}catch(x){}};
+    '<div class="note" id="cmNote"></div><div class="line"><span class="sp"></span><button id="close">Done</button></div>';
+  $('#cmv').value=cam.detect||''; $('#cmv').onchange=async e=>{try{await api('/api/camera-detect',{id:cam.id,level:e.target.value});cam.detect=e.target.value;$('#cmNote').textContent=''}catch(x){$('#cmNote').textContent='Not saved: '+x.message;e.target.value=cam.detect||''}};
   $('#close').onclick=()=>{dlg.close();refresh()};
 }
 
 // ---- turning and zooming
+let ptzRelease=null;
 async function ptzControls(cam){
+  ptzRelease&&ptzRelease(); ptzRelease=null;
   const box=$('#bigCtl'); box.innerHTML='';
   const fresh=async()=>{await refresh();const c=state.cameras.find(x=>x.id===cam.id);if(c&&bigCam&&bigCam.id===c.id){bigCam=c;ptzControls(c)}};
   // a camera on a recorder's own input has no address to be turned at: the recorder can pass the commands on
-  if(!cam.ptz){if(cam.ptzRecorderCan&&!mode.past){box.innerHTML='<button id="ptzAdd" title="For a camera that can move and is wired to the recorder. The recorder passes the commands on.">Add turn and zoom…</button> <span id="ptzNote" style="color:var(--warn)"></span>';
+  if(!cam.ptz){if(cam.ptzRecorderCan&&!mode.past){box.innerHTML='<button id="ptzAdd" title="For a camera that can move and is wired to the recorder. The recorder passes the commands on.">Add Turn and Zoom…</button> <span id="ptzNote" style="color:var(--warn)"></span>';
     $('#ptzAdd').onclick=async()=>{$('#ptzAdd').disabled=true;try{await api('/api/ptz-setup',{id:cam.id,recorder:true});await fresh()}catch(e){$('#ptzNote').textContent=e.message;$('#ptzAdd').disabled=false}}}
     return}
   if(mode.past){box.innerHTML='<span style="color:var(--dim)">Press Live to turn and zoom this camera.</span>';return}
-  box.innerHTML='<div class="pad"><span></span><button data-m="0,0.5,0">▲</button><span></span><button data-m="-0.5,0,0">◀</button><span></span><button data-m="0.5,0,0">▶</button><span></span><button data-m="0,-0.5,0">▼</button><span></span></div>'+
-    '<div class="zoom"><button data-m="0,0,0.5" title="Zoom in">＋</button><button data-m="0,0,-0.5" title="Zoom out">－</button></div><select id="views" style="display:none"><option value="">Saved views…</option></select>'+(cam.ptzRecorder?' <button id="ptzOff" title="Take the turn and zoom buttons away from this camera" style="opacity:.7">Remove</button>':'')+' <span id="ptzNote" style="color:var(--warn)"></span>';
+  box.innerHTML='<div class="pad" role="group" aria-label="Turn the camera"><span></span><button data-m="0,0.5,0" aria-label="Turn up" title="Turn up">▲</button><span></span><button data-m="-0.5,0,0" aria-label="Turn left" title="Turn left">◀</button><span></span><button data-m="0.5,0,0" aria-label="Turn right" title="Turn right">▶</button><span></span><button data-m="0,-0.5,0" aria-label="Turn down" title="Turn down">▼</button><span></span></div>'+
+    '<div class="zoom" role="group" aria-label="Zoom"><button data-m="0,0,0.5" title="Zoom in" aria-label="Zoom in">＋</button><button data-m="0,0,-0.5" title="Zoom out" aria-label="Zoom out">－</button></div><select id="views" style="display:none" aria-label="Saved views"><option value="">Saved views…</option></select>'+(cam.ptzRecorder?' <button id="ptzOff" title="Take the turn and zoom buttons away from this camera" style="opacity:.7">Remove Turn and Zoom</button>':'')+' <span id="ptzNote" style="color:var(--warn)"></span>';
   if(cam.ptzRecorder)$('#ptzOff').onclick=async()=>{if(!confirm('Take turn and zoom away from '+cam.name+'? The camera itself is not changed.'))return;try{await api('/api/ptz-setup',{id:cam.id,address:''});await fresh()}catch(e){$('#ptzNote').textContent=e.message}};
   const note=m=>{$('#ptzNote').textContent=m};
-  box.querySelectorAll('[data-m]').forEach(b=>{const [pan,tilt,zoom]=b.dataset.m.split(',').map(Number); let held=false;
-    const stop=()=>{if(!held)return;held=false;api('/api/ptz',{id:cam.id,stop:true}).catch(()=>{})};
-    b.onpointerdown=e=>{e.preventDefault();held=true;b.setPointerCapture(e.pointerId);api('/api/ptz',{id:cam.id,pan,tilt,zoom}).then(()=>note('')).catch(e=>note(e.message))};
-    b.onpointerup=stop;b.onpointercancel=stop;b.onlostpointercapture=stop});
+  // Orders go to the server one after the other, each waiting for the one before: a stop must never overtake the move it ends.
+  // While a button is held the move is sent again every three seconds, because the camera stops by itself after five.
+  let line=Promise.resolve(),held=null;
+  const send=body=>line=line.then(()=>api('/api/ptz',body)).then(()=>note(''),e=>note(e.message));
+  const release=()=>{if(!held)return;clearInterval(held.again);held=null;send({id:cam.id,stop:true})};
+  ptzRelease=release;
+  box.querySelectorAll('[data-m]').forEach(b=>{const [pan,tilt,zoom]=b.dataset.m.split(',').map(Number);
+    const press=()=>{if(held)release();const order={id:cam.id,pan,tilt,zoom};held={b};send(order);held.again=setInterval(()=>send(order),3000)};
+    const mine=()=>held&&held.b===b;
+    b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);press()};
+    b.onpointerup=()=>mine()&&release();b.onpointercancel=()=>mine()&&release();b.onlostpointercapture=()=>mine()&&release();
+    // from the keyboard: the turn lasts while Enter or Space is down
+    b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!e.repeat)press()}};
+    b.onkeyup=e=>{if(e.key==='Enter'||e.key===' ')mine()&&release()};b.onblur=()=>mine()&&release()});
   // the list is found before the wait: if the controls are drawn again meanwhile, the answer goes to the list it was asked for
   try{const s=$('#views');const r=await api('/api/ptz?id='+cam.id);if(r.presets.length){s.style.display='';for(const p of r.presets){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;s.append(o)}
-    s.onchange=()=>{if(s.value)api('/api/ptz',{id:cam.id,preset:s.value}).then(()=>note('')).catch(e=>note(e.message));s.value=''}}}catch(e){}
+    s.onchange=()=>{if(s.value)send({id:cam.id,preset:s.value});s.value=''}}}catch(e){}
 }
 
 // ---- settings
@@ -258,7 +313,7 @@ const dayOpts=(list,cur)=>(cur&&!list.includes(+cur)?[...list,+cur].sort((a,b)=>
 function fullSection(f,note,typed){
   const cams=(state&&state.cameras)||[], chosen=new Map((f.cameras||[]).map(c=>[c.id,c]));
   let h='<h3>Full-quality recording</h3><p>Keeps each chosen camera\'s best picture, with its sound, as ordinary video files that any player opens: one file every ten minutes, in a folder per camera and day. It takes a second connection to each camera chosen. Choose a folder on a disk or network share that is already connected: Camdwell never makes one in place of a share that is missing.</p>'+
-    '<div class="field"><span>Record to</span><input type="text" id="fullPath" placeholder="/mnt/recordings" value="'+esc(typed!=null?typed:(f.path||''))+'" style="flex:1"><button id="fullUse">Use this folder</button>'+(f.on?'<button id="fullOff">Switch off</button>':'')+'</div>'+
+    '<div class="field"><span>Record to</span><input type="text" id="fullPath" placeholder="/mnt/recordings" value="'+esc(typed!=null?typed:(f.path||''))+'" style="flex:1"><button id="fullUse">Use This Folder</button>'+(f.on?'<button id="fullOff">Turn Off</button>':'')+'</div>'+
     (note?'<div class="note" id="fullNote">'+esc(note)+'</div>':'');
   if(!f.on)return h+'<p>Off.</p>';
   if(f.sameDisk)h+='<p style="color:var(--warn)">This folder is on the same disk as Camdwell itself. If you meant a network share or another disk, it is not connected: switch this off, connect it, and choose the folder again.</p>';
@@ -284,7 +339,7 @@ function hookSection(k,note){
       '<label><input type="checkbox" data-hk-on="'+esc(r.id)+'" '+(r.on?'checked':'')+'> on</label>'+
       '<label><input type="checkbox" data-hk-pic="'+esc(r.id)+'" '+(r.snapshot?'checked':'')+'> picture</label>'+
       '<input type="text" data-hk-hook="'+esc(r.id)+'" placeholder="Also tell http://…" value="'+esc(r.webhook||'')+'" style="flex:1;min-width:10em">'+
-      '<button data-hk-copy="'+esc(base+'?token='+r.token)+'">Copy address</button><button data-hk-new="'+esc(r.id)+'">New address</button><button data-hk-del="'+esc(r.id)+'">Delete</button></div>'}).join('')+'</div>';
+      '<button data-hk-copy="'+esc(base+'?token='+r.token)+'">Copy Address</button><button data-hk-new="'+esc(r.id)+'">New Address</button><button data-hk-del="'+esc(r.id)+'">Delete</button></div>'}).join('')+'</div>';
   if(rules.length&&k.zone)h+='<p>Schedules follow this server\'s clock, in its time zone: '+esc(k.zone)+'.</p>';
   const hist=(k.history||[]).slice(0,8);
   if(hist.length)h+='<p>Lately: '+hist.map(x=>esc(new Date(x.time*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+' '+x.name+': '+x.what)).join(' · ')+'</p>';
@@ -301,42 +356,51 @@ function snapSection(p,note){
     '<p>'+esc(p.count.toLocaleString()+(p.count==1?' picture, ':' pictures, ')+used)+'</p>'+
     (list.length?'<div style="display:flex;flex-wrap:wrap;gap:6px">'+list.map(x=>'<a href="/snapshot/'+esc(encodeURIComponent(x.id))+'.jpg" target="_blank" rel="noopener" title="'+
       esc(camName(x.camera)+' · '+x.label+' · '+new Date(x.time*1000).toLocaleString())+'"><img src="/snapshot/'+esc(encodeURIComponent(x.id))+'.jpg" loading="lazy" alt="'+esc(x.label)+'" style="width:128px;height:72px;object-fit:cover;border-radius:6px;background:#000"></a>').join('')+'</div>':'')+
-    (p.count>list.length&&list.length?'<p>The newest '+list.length+' are shown. <button id="snMore">Show more</button></p>':'')}
+    (p.count>list.length&&list.length?'<p>The newest '+list.length+' are shown. <button id="snMore">Show More</button></p>':'')}
 let snapN=12;
-async function settings(note,where){
-  dlg.showModal(); let r,d,f; try{r=await api('/api/recording')}catch(e){r={on:false,days:3,path:''}} try{d=await api('/api/detection')}catch(e){d={available:false}}
-  try{f=await api('/api/full')}catch(e){f={on:false,cameras:[]}}
-  let k; try{k=await api('/api/hooks')}catch(e){k={rules:[],history:[]}}
-  let p; try{p=await api('/api/snapshots?limit='+snapN)}catch(e){p=null}
+// `mine` is the dialog number of a call that draws the same dialog again after a change: it is dropped when another dialog has been opened since.
+async function settings(note,where,mine){
+  const redraw=mine!==undefined; if(redraw&&mine!==dlgSeq)return;
+  const my=redraw?mine:openDlg(), again=(n,w)=>{if(my===dlgSeq)settings(n,w,my)};
+  if(!redraw)dlg.innerHTML='<h2>Settings</h2><p><span class="spin"></span> Loading…</p>';
+  // all of it is asked for at once; if any part cannot be had, that is said (an unanswered question is not "recording is off")
+  const got=await Promise.allSettled([api('/api/recording'),api('/api/detection'),api('/api/full'),api('/api/hooks'),api('/api/snapshots?limit='+snapN)]);
+  if(my!==dlgSeq)return;
+  const bad=got.find(x=>x.status==='rejected');
+  if(bad){dlg.innerHTML='<h2>Settings</h2><p class="note">Settings could not be loaded: '+esc(bad.reason&&bad.reason.message||'no answer')+'</p><div class="line"><button id="again">Try Again</button><span class="sp"></span><button id="close">Close</button></div>';$('#again').onclick=()=>settings();$('#close').onclick=()=>dlg.close();return}
+  const [r,d,f,k,p]=got.map(x=>x.value);
+  // a redraw keeps the place the person had reached and the control they were on
+  const keepTop=redraw?dlg.scrollTop:0, a=document.activeElement, fk=redraw&&a&&dlg.contains(a)?(a.id?'#'+a.id:[...a.attributes].filter(x=>x.name.startsWith('data-')).map(x=>'['+x.name+'="'+x.value+'"]')[0]):null;
   const v=r.on?verdict(r):['',false];
   dlg.innerHTML='<h2>Settings</h2><h3>Recording</h3>'+
     '<div class="field"><span>Keep a recording</span><label><input type="checkbox" id="recOn" '+(r.on?'checked':'')+'> '+(r.on?'on':'off')+'</label></div>'+
-    '<div class="field"><span>Record to</span><input type="text" id="recPath" value="'+esc(r.path||'')+'" style="flex:1"><button id="recUse">Use this folder</button></div>'+
+    '<div class="field"><span>Record to</span><input type="text" id="recPath" value="'+esc(r.path||'')+'" style="flex:1"><button id="recUse">Use This Folder</button></div>'+
     '<p>Type the full path of a folder on this machine, for example a disk mounted at /mnt/recordings. '+(r.on?(r.network?'This folder is on a network share. ':r.volume==='This machine'?'This folder is on this machine\'s own disk. ':'This folder is on the disk mounted at '+esc(r.volume||'')+'. '):'')+' A disk that is always connected is more dependable than a network share.</p>'+
     '<div class="field"><span>Keep for</span><select id="recDays">'+[1,2,3,7,14,30,60,90].map(d=>'<option value="'+d+'" '+(d==r.days?'selected':'')+'>'+d+(d==1?' day':' days')+'</option>').join('')+'</select></div>'+
-    (r.on?'<p style="color:'+(v[1]?'var(--warn)':'var(--dim)')+'">'+esc(v[0])+'</p><div class="field"><span>Recorded so far</span><b>'+gb(r.usedBytes||0)+'</b><button id="recDel" '+(r.usedBytes?'':'disabled')+'>Delete the recording…</button></div>'+healthBlock(r.health||[],0):'')+
+    (r.on?'<p style="color:'+(v[1]?'var(--warn)':'var(--dim)')+'">'+esc(v[0])+'</p><div class="field"><span>Recorded so far</span><b>'+gb(r.usedBytes||0)+'</b><button id="recDel" '+(r.usedBytes?'':'disabled')+'>Delete the Recording…</button></div>'+healthBlock(r.health||[],0):'')+
     fullSection(f,where&&where.full?note:'',where&&where.full?where.typed:null)+
     hookSection(k,where&&where.hooks?note:'')+snapSection(p,where&&where.snaps?note:'')+
     '<h3>Movement and objects</h3>'+(!d.available?'<p>Camdwell can mark the moments when something moved, so you do not have to search the recording. It needs FFmpeg for that, and FFmpeg is not installed on this machine. Install it with <b>sudo apt install ffmpeg</b>, then restart Camdwell.</p>':
       '<div class="field"><span>Notice movement</span><label><input type="checkbox" id="detOn" '+(d.on?'checked':'')+'> '+(d.on?'on':'off')+'</label><select id="detSens" title="How easily movement is noticed"><option value="low">Only large movement</option><option value="medium">Normal</option><option value="high">Small movement too</option></select></div>'+
       '<p>Each camera is checked about once a second. Movement shows as marks on the timeline and in Events.'+(d.on&&d.looked?' '+d.looked.toLocaleString()+' pictures checked since Camdwell started.':'')+'</p>'+
-      '<div class="field"><span>Recognise objects</span><input type="text" id="detAddr" placeholder="http://192.168.1.50:32168" value="'+esc(d.detector||'')+'" style="flex:1"><button id="detSave">Save and test</button></div>'+
+      '<div class="field"><span>Recognise objects</span><input type="text" id="detAddr" placeholder="http://192.168.1.50:32168" value="'+esc(d.detector||'')+'" style="flex:1"><button id="detSave">Save and Test</button></div>'+
       '<p>Optional. To tell people and cars from swaying trees, give the address of an object-detection service on your network that answers the DeepStack request (CodeProject.AI Server is one). Run it on a machine with a graphics card for speed. Camdwell sends it one small picture when movement starts.'+(d.problem?' <span style="color:var(--warn)">'+esc(d.problem)+'</span>':'')+'</p>')+
-    '<h3>Password</h3><div class="field"><span>Change it</span><input type="password" id="pwOld" placeholder="Current password"><input type="password" id="pwNew" placeholder="New password (8 or more)"><button id="pwGo">Change</button></div><p>Changing the password signs out every other browser.</p>'+
+    '<h3>Password</h3><form id="pwForm"><input type="text" name="username" value="camdwell" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;opacity:0"><div class="field"><label for="pwOld">Current password</label><input type="password" id="pwOld" autocomplete="current-password" required></div><div class="field"><label for="pwNew">New password</label><input type="password" id="pwNew" autocomplete="new-password" minlength="8" placeholder="8 or more characters" required></div><div class="field"><label for="pwNew2">New password again</label><input type="password" id="pwNew2" autocomplete="new-password" required><button type="submit" id="pwGo">Change Password</button></div></form><p>Changing the password signs out every other browser.</p>'+
     '<div class="note">'+esc(where&&(where.full||where.hooks||where.snaps)?'':note||'')+'</div><div class="line"><span class="sp"></span><button id="close">Done</button></div>';
-  const post=async(body,msg)=>{try{const x=await api('/api/recording',body);settings(x.restartNeeded?'Restart Camdwell for this to take effect (systemctl restart camdwell).':msg||'')}catch(e){settings(e.message)}};
-  const det=async(body,msg)=>{try{const x=await api('/api/detection',body);settings(body.test?(x.test==='ok'?'The detector answered.':x.test):msg||'Saved.')}catch(e){settings(e.message)}};
+  if(redraw){dlg.scrollTop=keepTop;if(fk){const e=dlg.querySelector(fk);if(e&&!e.disabled)e.focus()}}
+  const post=async(body,msg)=>{try{const x=await api('/api/recording',body);again(x.restartNeeded?'Restart Camdwell for this to take effect (systemctl restart camdwell).':msg||'')}catch(e){again(e.message)}};
+  const det=async(body,msg)=>{try{const x=await api('/api/detection',body);again(body.test?(x.test==='ok'?'The detector answered.':x.test):msg||'Saved.')}catch(e){again(e.message)}};
   if($('#detOn')){$('#detSens').value=d.sensitivity;$('#detOn').onchange=e=>det({on:e.target.checked});$('#detSens').onchange=e=>det({sensitivity:e.target.value});
     $('#detSave').onclick=()=>{const a=$('#detAddr').value.trim();det(a?{detector:a,test:true}:{detector:''},'Objects will not be recognised.')}}
   $('#recOn').onchange=e=>post({on:e.target.checked}); $('#recDays').onchange=e=>post({days:parseFloat(e.target.value)},'Saved.');
   $('#recUse').onclick=()=>post({folder:$('#recPath').value},'Recording to that folder from now on. What was recorded before stays where it was.');
-  if($('#recDel'))$('#recDel').onclick=async()=>{if(confirm('Delete everything Camdwell has recorded? This cannot be undone. Live pictures are not affected.')){await api('/api/recording/delete',{});settings('The recording was deleted.')}};
+  if($('#recDel'))$('#recDel').onclick=async()=>{if(confirm('Delete everything Camdwell has recorded? This cannot be undone. Live pictures are not affected.')){await api('/api/recording/delete',{});again('The recording was deleted.')}};
   // One change at a time: the controls are held while it is saved, so a second change cannot be built on an old view.
   // What is said about it appears beside the folder, where it was asked, and a refused folder stays typed in.
   const full=async(body,msg)=>{dlg.querySelectorAll('#fullPath,#fullUse,#fullOff,#fullDays,[data-full],[data-keep]').forEach(e=>e.disabled=true);
-    try{await api('/api/full',body);settings(msg||'Saved.',{full:true})}catch(e){settings(e.message,{full:true,typed:body.folder!==undefined?body.folder:null})}};
+    try{await api('/api/full',body);again(msg||'Saved.',{full:true})}catch(e){again(e.message,{full:true,typed:body.folder!==undefined?body.folder:null})}};
   const fullCams=()=>{const o={};(f.cameras||[]).forEach(c=>{const k={};if(c.days)k.days=c.days;if(c.gb)k.gb=c.gb;o[c.id]=k});return o};
-  $('#fullUse').onclick=()=>{const p=$('#fullPath').value.trim();if(!p){settings('Type the full path of a folder first.',{full:true,typed:''});return}full({folder:p},'Full-quality recording goes to that folder from now on.')};
+  $('#fullUse').onclick=()=>{const p=$('#fullPath').value.trim();if(!p){again('Type the full path of a folder first.',{full:true,typed:''});return}full({folder:p},'Full-quality recording goes to that folder from now on.')};
   if($('#fullOff'))$('#fullOff').onclick=()=>full({folder:''},'Full-quality recording is off. What was recorded stays in its folder.');
   if($('#fullDays'))$('#fullDays').onchange=e=>full({days:parseFloat(e.target.value)});
   dlg.querySelectorAll('[data-full]').forEach(b=>b.onchange=e=>{const o=fullCams(),id=e.target.dataset.full;if(e.target.checked)o[id]={};else delete o[id];
@@ -344,7 +408,7 @@ async function settings(note,where){
   dlg.querySelectorAll('[data-keep]').forEach(b=>{b.onchange=e=>{const o=fullCams(),id=e.target.dataset.keep;o[id]=o[id]||{};
     if(e.target.value)o[id].days=parseFloat(e.target.value);else delete o[id].days;full({cameras:o})}});
   const hk=async(body,msg)=>{dlg.querySelectorAll('[id^=hk],[data-hk-on],[data-hk-pic],[data-hk-hook],[data-hk-new],[data-hk-del]').forEach(e=>e.disabled=true);
-    try{await api('/api/hooks',body);settings(msg||'Saved.',{hooks:true})}catch(e){settings(e.message,{hooks:true})}};
+    try{await api('/api/hooks',body);again(msg||'Saved.',{hooks:true})}catch(e){again(e.message,{hooks:true})}};
   if($('#hkAdd'))$('#hkAdd').onclick=()=>hk({add:{camera:$('#hkCam').value,label:$('#hkLabel').value||'person'}},'Rule added. Copy its address into the program that sends detections.');
   dlg.querySelectorAll('[data-hk-on]').forEach(b=>b.onchange=e=>hk({update:{id:e.target.dataset.hkOn,on:e.target.checked}}));
   dlg.querySelectorAll('[data-hk-pic]').forEach(b=>b.onchange=e=>hk({update:{id:e.target.dataset.hkPic,snapshot:e.target.checked}}));
@@ -353,33 +417,41 @@ async function settings(note,where){
   dlg.querySelectorAll('[data-hk-del]').forEach(b=>b.onclick=()=>{if(confirm('Delete this rule? Its address stops working.'))hk({delete:b.dataset.hkDel},'Rule deleted.')});
   dlg.querySelectorAll('[data-hk-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.hkCopy);b.textContent='Copied'}catch(e){prompt('Copy this address:',b.dataset.hkCopy)}});
   const sn=async body=>{dlg.querySelectorAll('#snDays,#snGB').forEach(e=>e.disabled=true);
-    try{await api('/api/snapshots',body);settings('Saved. Pictures beyond the new limits are deleted within a minute.',{snaps:true})}catch(e){settings(e.message,{snaps:true})}};
-  if($('#snMore'))$('#snMore').onclick=()=>{snapN=Math.min(snapN+48,500);settings('',{snaps:true})};
+    try{await api('/api/snapshots',body);again('Saved. Pictures beyond the new limits are deleted within a minute.',{snaps:true})}catch(e){again(e.message,{snaps:true})}};
+  if($('#snMore'))$('#snMore').onclick=()=>{snapN=Math.min(snapN+48,500);again('',{snaps:true})};
   if($('#snDays')){$('#snDays').onchange=e=>sn({days:parseFloat(e.target.value)});$('#snGB').onchange=e=>sn({gb:parseFloat(e.target.value)})}
-  $('#pwGo').onclick=async()=>{try{await api('/api/password',{old:$('#pwOld').value,new:$('#pwNew').value});settings('The password was changed.')}catch(e){settings(e.message)}};
+  $('#pwForm').onsubmit=async e=>{e.preventDefault();if($('#pwNew').value!==$('#pwNew2').value){again('The two new passwords are not the same.');return}
+    try{await api('/api/password',{old:$('#pwOld').value,new:$('#pwNew').value});again('The password was changed.')}catch(e){again(e.message)}};
   $('#close').onclick=()=>{dlg.close();refresh()};
 }
 let bigCam=null,sound=null,soundWanted=false,bigTurn=0,wantQ=['hd','sd'].includes(localStorage.getItem('q'))?localStorage.getItem('q'):'',nowQ='';
 // what is said about the stream now playing: "HD · 1920×1080 · 3.2 Mbit/s"
 function rateWords(i){const v=$('#bigVideo'),b=i.bps;return[i.quality?i.quality.toUpperCase():'',v.readyState&&v.videoWidth?v.videoWidth+'×'+v.videoHeight:'',b<0?'':b>=1e6?(b/1e6).toFixed(1)+' Mbit/s':Math.round(b/1e3)+' kbit/s'].filter(Boolean).join(' · ')}
+function bigMsg(t){$('#bigMsg').textContent=t}
 function openBig(cam){
-  bigPlayer&&bigPlayer.stop(); soundOff(); bigCam=cam;
+  bigPlayer&&bigPlayer.stop(); soundOff(); bigCam=cam; bigMsg(mode.paused?'Paused':'');
   $('#big').style.display='flex';$('#bigName').textContent=cam.name;{const many=wallCams().length>1;$('#bigPrev').style.display=$('#bigNext').style.display=many?'':'none'}$('#bigInfo').textContent=[cam.maker,cam.model,cam.ip].filter(Boolean).join(' · ');
   // a full-quality stream that never arrives gives way to the lighter one, and the words beside the name say so
   let lost=false;
   const again=()=>{if(bigCam!==cam||mode.paused)return;bigPlayer&&bigPlayer.stop();$('#bigRate').textContent='';const v=$('#bigVideo'),mine=++bigTurn,hd=!mode.past&&wantQ==='hd'&&cam.hd&&!lost;
     const fall=()=>{if(mine!==bigTurn||bigCam!==cam||!hd||v.currentTime>0.1)return false;lost=true;again();return true};
     if(hd)setTimeout(fall,10000);
-    bigPlayer=play(v,cam,s=>{if(s==='retry'&&!mode.past&&mine===bigTurn&&!fall())setTimeout(()=>{if(mine===bigTurn)again()},3000)},{sd:lost,info:i=>{if(bigCam!==cam||mine!==bigTurn)return;nowQ=i.quality;qLabel();
+    bigMsg(mode.past?'Loading…':'Connecting…');
+    // what the player says (no picture yet, nothing recorded then, cannot play) is shown over the picture, and cleared when pictures arrive
+    bigPlayer=play(v,cam,s=>{if(mine!==bigTurn)return;
+      if(s!=='retry'){bigMsg(s);return}
+      if(!mode.past&&!fall()){if(!$('#bigMsg').textContent)bigMsg('Reconnecting…');setTimeout(()=>{if(mine===bigTurn)again()},3000)}},{sd:lost,info:i=>{if(bigCam!==cam||mine!==bigTurn)return;nowQ=i.quality;qLabel();
       // a recording that does not hold the stream asked for plays the other, and that is said
       $('#bigRate').textContent=(lost?'HD is not arriving · ':mode.past&&wantQ&&i.quality&&wantQ!==i.quality?'No '+wantQ.toUpperCase()+' footage of this time · ':'')+rateWords(i)}})};
   // the full-quality stream or the lighter one: offered for a live camera that has both, and for any recording (the
   // server plays the other when it does not hold the one asked for, and says which)
   // (until one has been chosen, a live camera shows its lighter stream and a recording plays as the server gives it)
-  nowQ='';const qb=$('#bigQ'),qLabel=()=>{const hd=(nowQ||wantQ||'sd')==='hd';qb.textContent=hd?'HD ▸ SD':'SD ▸ HD';
-    qb.title=hd?'The full-quality stream is playing. Press for the lighter one, which uses less data.':'The lighter stream is playing. Press for the full-quality one.'};
+  nowQ='';const qb=$('#bigQ'),qLabel=()=>{const cur=(nowQ||wantQ||'sd');
+    [['hd',$('#qHd')],['sd',$('#qSd')]].forEach(([q,b])=>{b.setAttribute('aria-pressed',String(cur===q));b.classList.toggle('on',cur===q);
+      b.title=cur===q?(q==='hd'?'The full-quality stream is playing.':'The lighter stream is playing, which uses less data.'):(q==='hd'?'Play the full-quality stream.':'Play the lighter stream, which uses less data.')})};
   {qb.style.display=cam.hd||mode.past?'':'none';qLabel();
-   qb.onclick=()=>{wantQ=(nowQ||wantQ||'sd')==='hd'?'sd':'hd';localStorage.setItem('q',wantQ);const v=$('#bigVideo');if(mode.past&&v._start){mode.t=Math.max(mode.t,v._start+v.currentTime);v._start=0}openBig(cam)}}
+   const pick=q=>{if((nowQ||wantQ||'sd')===q)return;wantQ=q;localStorage.setItem('q',wantQ);const v=$('#bigVideo');if(mode.past&&v._start){mode.t=Math.max(mode.t,v._start+v.currentTime);v._start=0}openBig(cam)};
+   $('#qHd').onclick=()=>pick('hd');$('#qSd').onclick=()=>pick('sd')}
   bigPlayer=null;again();ptzControls(cam);
   const b=$('#bigSound'); b.style.display=cam.audio?'':'none';
   const label=()=>{b.textContent=soundWanted?'🔊 Sound on':'🔈 Sound off';b.title=mode.past&&mode.rate!=1?'Sound plays at normal speed only':''};
@@ -389,7 +461,7 @@ function openBig(cam){
 // the arrow keys (and the two buttons) move to the camera before or after this one on the wall; past the last comes the first
 function wallCams(){return state.cameras.filter(c=>(c.group||'Home')===curWall)}
 function stepBig(by){if(!bigCam)return;const l=wallCams(),i=l.findIndex(c=>c.id===bigCam.id);if(i<0||l.length<2)return;openBig(l[((i+by)%l.length+l.length)%l.length])}
-function closeBig(){bigTurn++;$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null;bigCam=null;soundOff();$('#bigCtl').innerHTML=''}
+function closeBig(){bigTurn++;ptzRelease&&ptzRelease();bigMsg('');$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null;bigCam=null;soundOff();$('#bigCtl').innerHTML=''}
 // ---- sound: G.711 arrives as plain samples and is played through Web Audio; AAC goes to the browser's own player
 // Phones only allow sound that starts inside a tap. The tap on the speaker button therefore creates the audio
 // output once and wakes it; everything played later goes through it. "playback" keeps an iPhone's silent switch from muting it.
@@ -402,11 +474,11 @@ function unlockSound(){
 function soundOff(){if(sound){sound.stop();sound=null}}
 function soundOn(cam){
   soundOff(); if(mode.paused||(mode.past&&mode.rate!=1))return;
-  const q=mode.past?'?t='+nowShown():'', ctl=new AbortController(); let stop=false, gain=null, el=null;
-  sound={stop(){stop=true;ctl.abort();try{gain&&gain.disconnect()}catch(e){}if(el){try{el.pause();el.removeAttribute('src');el.load()}catch(e){}}}};
+  const q=mode.past?'?t='+nowShown():'', ctl=new AbortController(); let stop=false, gain=null, el=null, url=null, msx=null;
+  sound={stop(){stop=true;ctl.abort();try{gain&&gain.disconnect()}catch(e){}if(el){try{el.pause()}catch(e){}drop(el,msx,url)}}};
   if(cam.audio==='aac'){
     const MS=window.ManagedMediaSource||window.MediaSource, mime='audio/mp4; codecs="mp4a.40.2"'; if(!MS||!MS.isTypeSupported(mime))return;
-    el=aacEl||new Audio(); el.disableRemotePlayback=true; const ms=new MS(); el.src=URL.createObjectURL(ms); el.play().catch(()=>{});
+    el=aacEl||new Audio(); el.disableRemotePlayback=true; const ms=msx=new MS(); url=URL.createObjectURL(ms); el.src=url; el.play().catch(()=>{});
     ms.addEventListener('sourceopen',async()=>{let r;try{r=await fetch('/audio/'+cam.id+'.m4a'+q,{signal:ctl.signal})}catch(e){return} if(!r.ok)return;
       const sb=ms.addSourceBuffer(mime),qq=[];const pump=()=>{if(stop||sb.updating||!qq.length)return;try{sb.appendBuffer(qq.shift())}catch(e){qq.length=0}};
       sb.addEventListener('updateend',()=>{try{const b=el.buffered;if(b.length){const end=b.end(b.length-1);if(end-el.currentTime>1.5)el.currentTime=end-.3;if(!sb.updating&&b.start(0)<el.currentTime-20){sb.remove(b.start(0),el.currentTime-10);return}}}catch(e){}pump()});
@@ -425,46 +497,65 @@ function soundOn(cam){
 // a double click, or a double tap on a phone, on the large picture goes back to all cameras
 {const v=$('#bigVideo');let lastTap=0;v.addEventListener('dblclick',()=>closeBig());
  v.addEventListener('touchend',e=>{if(e.touches.length||e.changedTouches.length!==1)return;const now=Date.now();if(now-lastTap<350){e.preventDefault();lastTap=0;closeBig()}else lastTap=now},{passive:false})}
-addEventListener('keydown',e=>{if(e.key==='Escape')closeBig();
- else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&bigCam&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!dlg.open&&!/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement&&document.activeElement.tagName||'')){e.preventDefault();stepBig(e.key==='ArrowLeft'?-1:1)}}); addEventListener('resize',()=>{const g=$('#grid');if(g)g.style.gridTemplateColumns='repeat('+cols(state.cameras.length)+',1fr)'});
+// Escape closes the dialog that is open (the browser does that itself); only with none open does it close the large view
+addEventListener('keydown',e=>{if(e.key==='Escape'){if(!dlg.open)closeBig()}
+ else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&bigCam&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!dlg.open&&!/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement&&document.activeElement.tagName||'')){e.preventDefault();stepBig(e.key==='ArrowLeft'?-1:1)}}); addEventListener('click',e=>document.querySelectorAll('.menu.open').forEach(m=>{if(!m.contains(e.target))m.classList.remove('open')}));
+addEventListener('resize',()=>{const g=$('#grid');if(g)g.style.gridTemplateColumns='repeat('+cols(state.cameras.length)+',1fr)'});
 
 function passwordScreen(first){
-  app.innerHTML='<div class="center"><h1>'+(first?'Welcome to Camdwell':'Camdwell')+'</h1><p>'+(first?'Choose a password for this page. Anyone who can reach this address will need it to see your cameras.':'Type the password for this page.')+'</p>'+
-    '<input id="pw" type="password" placeholder="Password'+(first?' (8 characters or more)':'')+'" autofocus>'+(first?'<input id="pw2" type="password" placeholder="The same password again">':'')+
-    '<button class="primary" id="go">'+(first?'Continue':'Sign in')+'</button><div class="note" id="note"></div></div>';
-  const go=async()=>{const p=$('#pw').value; if(first&&p!==$('#pw2').value){$('#note').textContent='The two passwords are not the same.';return}
-    try{await api(first?'/api/setup':'/api/signin',{password:p});refresh()}catch(e){$('#note').textContent=e.message}};
-  $('#go').onclick=go; app.querySelectorAll('input').forEach(i=>i.onkeydown=e=>{if(e.key==='Enter')go()});
+  stopAll();
+  app.innerHTML='<form class="center" id="pwForm"><h1>'+(first?'Welcome to Camdwell':'Camdwell')+'</h1><p>'+(first?'Choose a password for this page. Anyone who can reach this address will need it to see your cameras.':'Type the password for this page.')+'</p>'+
+    '<input type="text" name="username" value="camdwell" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;opacity:0">'+
+    '<label for="pw">'+(first?'New password (8 characters or more)':'Password')+'</label><input id="pw" name="password" type="password" autocomplete="'+(first?'new-password':'current-password')+'" required autofocus>'+(first?'<label for="pw2">The same password again</label><input id="pw2" type="password" autocomplete="new-password" required>':'')+
+    '<button class="primary" id="go" type="submit">'+(first?'Continue':'Sign In')+'</button><div class="note" id="note" role="alert"></div></form>';
+  $('#pwForm').onsubmit=async e=>{e.preventDefault();const p=$('#pw').value; if(first&&p!==$('#pw2').value){$('#note').textContent='The two passwords are not the same.';return}
+    $('#go').disabled=true;try{await api(first?'/api/setup':'/api/signin',{password:p});refresh()}catch(x){$('#note').textContent=x.message;$('#go').disabled=false}};
+  $('#pw').focus();
 }
-async function signOut(){await api('/api/signout',{});refresh()}
+async function signOut(){stopAll();try{await api('/api/signout',{})}catch(e){}refresh()}
 
 // ---- finding cameras
 const kindWord=d=>d.kind==='recorder'?'Recorder':d.kind==='possible'?'Might be a camera':'Camera';
-function deviceRows(){return devices.map((d,i)=>'<label class="row"><input type="checkbox" data-i="'+i+'" '+(d.sel?'checked':'')+' '+(d.have||d.res==='ok'?'disabled':'')+'><span><b>'+esc([d.maker,d.model].filter(Boolean).join(' ')||kindWord(d))+'</b><small>'+esc(d.ip)+'</small></span>'+
-  '<span class="st '+(d.res==='ok'?'ok':d.res&&d.res!=='trying'?'bad':'')+'">'+(d.have?'already in Camdwell':d.res==='ok'?'connected'+(d.pictures>1?' · '+d.pictures+' pictures':''):d.res==='wrong'?'wrong username or password':d.res==='novideo'?'no video found':d.res==='unreachable'?'did not answer':d.res==='trying'?'<span class="spin"></span> signing in…':kindWord(d)==='Might be a camera'?'might be a camera':'found')+'</span></label>').join('')}
+// A device already in Camdwell can be ticked and signed in to again (its password may have changed): it is only left out of "Tick All".
+function deviceRows(){return devices.map((d,i)=>'<label class="row"><input type="checkbox" data-i="'+i+'" '+(d.sel?'checked':'')+' '+(d.res==='ok'||d.res==='trying'?'disabled':'')+'><span><b>'+esc([d.maker,d.model].filter(Boolean).join(' ')||kindWord(d))+'</b><small>'+esc(d.ip)+'</small></span>'+
+  '<span class="st '+(d.res==='ok'?'ok':d.res&&d.res!=='trying'?'bad':'')+'">'+(d.res==='ok'?'connected'+(d.pictures>1?' · '+d.pictures+' pictures':''):d.res==='wrong'?'wrong username or password':d.res==='novideo'?'no video found':d.res==='unreachable'?'did not answer':d.res==='trying'?'<span class="spin"></span> signing in…':d.have?'already in Camdwell · tick to sign in again':kindWord(d)==='Might be a camera'?'might be a camera':'found')+'</span></label>').join('')}
+// what was typed into the sign-in lines is kept when the dialog is drawn again (ticking a device must not empty them)
+function keepTyped(){const u=$('#u'),p=$('#p'),a=$('#url');if(u)window._u=u.value;if(p)window._p=p.value;if(a)window._url=a.value}
+let tried=null;       // the login last tried: {u, p}; the ones that refused it are not asked again until it is changed
 function showDevices(note){
-  const waiting=devices.filter(d=>d.sel&&!d.have&&d.res!=='ok').length, done=devices.filter(d=>d.res==='ok').length, refused=devices.filter(d=>d.sel&&d.res==='wrong').length;
+  keepTyped();
+  const pending=devices.filter(d=>d.sel&&d.res!=='ok'), trying=devices.some(d=>d.res==='trying'), refused=devices.filter(d=>d.sel&&d.res==='wrong').length;
+  const changed=!tried||tried.u!==(window._u||'admin')||tried.p!==(window._p||'');
+  // when only refused devices are ticked, the same login would be refused again: something must have been changed first
+  const ready=pending.length>0&&!trying&&(changed||pending.some(d=>d.res!=='wrong'));
   dlg.innerHTML='<h2>'+(devices.length?'Found '+devices.filter(d=>d.kind!=='possible').length+' cameras and recorders':'No cameras found')+'</h2>'+
     '<p>'+(devices.length?'Type the username and password you use for your cameras (leave the password empty if they have none). Camdwell tries it once on each ticked device.':'Check that this machine is on the same network as the cameras. You can also add a camera by its stream address below.')+'</p>'+
-    (devices.length>3?'<div class="line"><button class="link" id="all">Tick all</button><button class="link" id="none">Untick all</button><span style="color:var(--dim)">'+waiting+' ticked</span></div>':'')+
+    (devices.length>3?'<div class="line"><button class="link" id="all">Tick All</button><button class="link" id="none">Untick All</button><span style="color:var(--dim)">'+pending.length+' ticked</span></div>':'')+
     '<div class="rows">'+deviceRows()+'</div>'+
-    '<div class="line"><input type="text" id="u" placeholder="Username" value="'+esc(window._u||'admin')+'" style="width:150px"><input type="password" id="p" placeholder="Password" style="width:190px"><button class="primary" id="sign" '+(waiting?'':'disabled')+'>'+(refused?'Try on the ones that refused':'Sign in')+'</button></div>'+
-    (refused?'<p>'+refused+' refused that login. If some cameras have a different password, type it and press the button again: only the ones that refused are tried.</p>':'')+
+    '<div class="line"><label for="u" style="color:var(--dim)">Username</label><input type="text" id="u" autocomplete="username" value="'+esc(window._u||'admin')+'" style="width:150px"><label for="p" style="color:var(--dim)">Password</label><input type="password" id="p" autocomplete="current-password" value="'+esc(window._p||'')+'" style="width:190px"><button class="primary" id="sign" '+(ready?'':'disabled')+'>'+(refused?'Try On the Ones That Refused':'Sign In')+'</button></div>'+
+    (refused?'<p>'+refused+' refused that login. If some cameras have a different password, change the user name or password and press the button again: only the ones that refused are tried.</p>':'')+
     '<div class="note">'+esc(note||'')+'</div>'+
-    '<div class="line"><input type="text" id="url" placeholder="Or add one stream by address: rtsp://…" style="flex:1"><button id="addurl">Add</button></div>'+
-    '<div class="line"><button id="again">Look again</button><span class="sp"></span><button id="close">'+(done?'Show my cameras':'Close')+'</button></div>';
+    '<div class="line"><input type="text" id="url" aria-label="A stream address" placeholder="Or add one stream by address: rtsp://…" value="'+esc(window._url||'')+'" style="flex:1"><button id="addurl">Add</button></div>'+
+    '<div class="line"><button id="again">Look Again</button><span class="sp"></span><button id="close">'+(devices.some(d=>d.res==='ok')?'Show My Cameras':'Close')+'</button></div>';
   dlg.querySelectorAll('input[type=checkbox]').forEach(c=>c.onchange=()=>{devices[c.dataset.i].sel=c.checked;showDevices()});
   const set=v=>{devices.forEach(d=>{if(!d.have&&d.res!=='ok')d.sel=v});showDevices()}; if($('#all')){$('#all').onclick=()=>set(true);$('#none').onclick=()=>set(false)}
-  $('#again').onclick=scan; $('#close').onclick=()=>{dlg.close();refresh()};
-  $('#addurl').onclick=async()=>{try{await api('/api/add-address',{url:$('#url').value});dlg.close();refresh()}catch(e){showDevices(e.message)}};
-  $('#sign').onclick=async()=>{window._u=$('#u').value;const pick=devices.filter(d=>d.sel&&!d.have&&d.res!=='ok'&&d.res!=='novideo');pick.forEach(d=>d.res='trying');const user=$('#u').value,password=$('#p').value;showDevices();
-    try{const r=await api('/api/connect',{user,password,devices:pick});for(const x of r.results){const d=devices.find(y=>y.ip===x.ip);if(d){d.res=x.result;d.pictures=x.pictures;d.why=x.why}}showDevices()}catch(e){pick.forEach(d=>d.res=undefined);showDevices(e.message)}};
+  // the button follows what is typed: a changed login makes the refused devices worth trying again
+  const follow=()=>{keepTyped();const c=!tried||tried.u!==(window._u||'admin')||tried.p!==(window._p||'');$('#sign').disabled=!(pending.length&&!devices.some(d=>d.res==='trying')&&(c||pending.some(d=>d.res!=='wrong')))};
+  $('#u').oninput=follow;$('#p').oninput=follow;
+  $('#again').onclick=scan; $('#close').onclick=()=>{window._p='';dlg.close();refresh()};
+  const mine=dlgSeq;
+  $('#addurl').onclick=async()=>{const b=$('#addurl');b.disabled=true;try{await api('/api/add-address',{url:$('#url').value});window._url='';dlg.close();refresh()}catch(e){if(mine===dlgSeq)showDevices(e.message)}};
+  $('#sign').onclick=async()=>{keepTyped();const user=window._u||'',password=window._p||'';if(devices.some(d=>d.res==='trying'))return;
+    const same=tried&&tried.u===user&&tried.p===password;
+    const pick=devices.filter(d=>d.sel&&d.res!=='ok'&&d.res!=='novideo'&&!(same&&d.res==='wrong'));if(!pick.length)return;
+    tried={u:user,p:password};pick.forEach(d=>d.res='trying');showDevices();
+    try{const r=await api('/api/connect',{user,password,devices:pick});if(mine!==dlgSeq)return;for(const x of r.results){const d=devices.find(y=>y.ip===x.ip);if(d){d.res=x.result;d.pictures=x.pictures;d.why=x.why}}showDevices()}catch(e){if(mine!==dlgSeq)return;pick.forEach(d=>d.res=undefined);showDevices(e.message)}};
 }
-async function scan(){dlg.innerHTML='<h2>Looking for cameras on your network…</h2><p><span class="spin"></span> This usually takes ten to twenty seconds.</p>';
-  try{const r=await api('/api/scan',{});devices=r.devices.map(d=>({...d,sel:!d.have&&d.kind!=='possible'&&d.maker!=='go2rtc'}));showDevices()}catch(e){devices=[];showDevices(e.message)}}
-function addCameras(){dlg.showModal();scan()}
+async function scan(){const my=openDlg();tried=null;dlg.innerHTML='<h2>Looking for cameras on your network…</h2><p><span class="spin"></span> This usually takes ten to twenty seconds.</p>';
+  try{const r=await api('/api/scan',{});if(my!==dlgSeq)return;devices=r.devices.map(d=>({...d,sel:!d.have&&d.kind!=='possible'&&d.maker!=='go2rtc'}));showDevices()}catch(e){if(my!==dlgSeq)return;devices=[];showDevices(e.message)}}
+function addCameras(){scan()}
 
-async function refresh(){try{state=await api('/api/state')}catch(e){app.innerHTML='<div class="center"><h1>Camdwell is not answering</h1><p>'+esc(e.message)+'</p><button onclick="refresh()">Try again</button></div>';return}
+async function refresh(){try{state=await api('/api/state')}catch(e){app.innerHTML='<div class="center"><h1>Camdwell is not answering</h1><p>'+esc(e.message)+'</p><button onclick="refresh()">Try Again</button></div>';return}
   if(state.needsSetup)passwordScreen(true);else if(!state.signedIn)passwordScreen(false);else wall()}
 refresh();
 </script></body></html>

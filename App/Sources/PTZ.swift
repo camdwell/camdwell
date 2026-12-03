@@ -79,12 +79,28 @@ final class PTZController: ObservableObject {
         }
     }
 
+    /// Sends a Stop and, if the camera does not take it (an answer that fails, or none in time), sends it again, up to three
+    /// times: a camera left turning is worse than one that stops late. Says so if it never confirmed.
+    private func stopConfirmed(_ once: @escaping () -> Bool) {
+        q.async { [weak self] in
+            var ok = false
+            for _ in 0..<3 { if once() { ok = true; break } }
+            DispatchQueue.main.async {
+                if !ok { self?.note = "The camera did not confirm that it stopped. Press a direction and let go again, or check the camera." }
+                else if self?.note.hasPrefix("The camera did not confirm") == true { self?.note = "" }
+            }
+        }
+    }
+
     func stop() {
-        if let r = remote { if moving { moving = false; tell(r, ["stop": true], failing: "") }; return }
+        if let r = remote {
+            if moving { moving = false; stopConfirmed { ServerLink.shared.call(r.base, "/api/ptz", method: "POST", body: ["id": r.id, "stop": true]).status == 200 } }
+            return
+        }
         guard moving, let c = client, let s = service else { return }
         moving = false
         let p = profile
-        q.async { c.stop(service: s, profile: p) }
+        stopConfirmed { c.stop(service: s, profile: p) }
     }
 
     func go(_ preset: OnvifClient.Preset) {
@@ -136,7 +152,7 @@ struct PTZPad: View {
             if !ptz.presets.isEmpty {
                 Menu {
                     ForEach(ptz.presets) { p in Button(p.name) { ptz.go(p) } }
-                } label: { Label("Saved views", systemImage: "scope") }
+                } label: { Label("Saved Views", systemImage: "scope") }
                 .menuStyle(.borderlessButton).fixedSize()
             }
             if !ptz.note.isEmpty { Text(ptz.note).font(.caption).foregroundStyle(.orange) }
@@ -162,6 +178,10 @@ struct PTZSetupForm: View {
     @State private var checking = false
     @State private var outcome = ""
     @State private var good = false
+    @State private var confirmRemove = false
+    /// The address and login that the camera refused: the button stays off until one of them changes.
+    @State private var refusedWith: String?
+    private var loginKey: String { address.trimmingCharacters(in: .whitespaces) + "\n" + user.trimmingCharacters(in: .whitespaces) + "\n" + password }
 
     private var current: SavedCamera { lib.cameras.first { $0.id == cam.id } ?? cam }
 
@@ -179,7 +199,7 @@ struct PTZSetupForm: View {
     private var form: some View {
         Form {
             Section {
-                TextField("The camera's own address, e.g. 192.168.1.50", text: $address).autocorrectionDisabled()
+                TextField("Camera address, e.g. 192.168.1.50", text: $address).autocorrectionDisabled()
                 #if os(iOS)
                     .textInputAutocapitalization(.never).keyboardType(.numbersAndPunctuation)
                 #endif
@@ -193,10 +213,14 @@ struct PTZSetupForm: View {
             }
             Section {
                 Button { save() } label: { HStack { Text(checking ? "Asking the camera…" : "Check and Save"); if checking { Spacer(); ProgressView().controlSize(.small) } } }
-                    .disabled(checking || password.isEmpty || address.trimmingCharacters(in: .whitespaces).isEmpty || user.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(checking || password.isEmpty || address.trimmingCharacters(in: .whitespaces).isEmpty || user.trimmingCharacters(in: .whitespaces).isEmpty || refusedWith == loginKey)
                 if !outcome.isEmpty { Label(outcome, systemImage: good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(good ? .green : .orange) }
                 if current.ptzHost != nil {
-                    Button("Remove Turn and Zoom from This Camera", role: .destructive) { lib.removePTZ(cam); outcome = "Removed."; good = true }
+                    Button("Remove Turn and Zoom from This Camera", role: .destructive) { confirmRemove = true }
+                        .confirmationDialog("Remove turn and zoom from this camera?", isPresented: $confirmRemove, titleVisibility: .visible) {
+                            Button("Remove", role: .destructive) { lib.removePTZ(cam); outcome = "Removed."; good = true }
+                            Button("Cancel", role: .cancel) {}
+                        } message: { Text("The camera itself is not changed. Its login is removed from this device.") }
                 }
                 #if !os(iOS)
                 Button(good ? "Done" : "Cancel") { done() }
@@ -207,7 +231,7 @@ struct PTZSetupForm: View {
     }
 
     private func save() {
-        let a = address, u = user.trimmingCharacters(in: .whitespaces), p = password
+        let a = address, u = user.trimmingCharacters(in: .whitespaces), p = password, key = loginKey
         checking = true; outcome = ""
         DispatchQueue.global(qos: .userInitiated).async {
             let r = lib.setUpPTZ(cam, address: a, user: u, password: p)
@@ -215,7 +239,7 @@ struct PTZSetupForm: View {
                 checking = false; good = false
                 switch r {
                 case .ok: good = true; outcome = "The camera accepted it. Open the camera large to turn and zoom it."
-                case .refused: outcome = "The camera refused that login. Nothing was saved. Check it before trying again: cameras lock after a few wrong passwords."
+                case .refused: refusedWith = key; outcome = "The camera refused that login. Nothing was saved. Change the address, user name or password before trying again: cameras lock after a few wrong passwords."
                 case .cannotMove(let why): outcome = why
                 case .unreachable: outcome = "No camera answered at that address from the network this device is on."
                 case .notSaved: outcome = "The login could not be saved on this device."

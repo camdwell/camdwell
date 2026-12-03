@@ -26,6 +26,8 @@ final class LivePlayer: ObservableObject {
     /// For the tests: what the camera or recorder said while the stream was set up.
     var trail: [String] { q.sync { client?.trail ?? [] } }
     let layer = AVSampleBufferDisplayLayer()
+    /// Evens out live frames that arrive in clumps. Used on `q` only.
+    private var pacer = Pacer()
     /// Switched on by the enlarged view's speaker button (main thread); read on the player's queue.
     var soundOn = false { didSet { if soundOn { LivePlayer.speakers() }; q.async { self.sound.audible = self.soundOn || self.clip == nil; if !self.soundOn, self.clip == nil { self.sound.stop() }; self.serverSound() } } }
     /// Present so the shared camera list can set it; nothing is recorded on a phone.
@@ -54,6 +56,13 @@ final class LivePlayer: ObservableObject {
     private var lastKeyAt = 0.0
 
     init() {
+        // the layer keeps the host clock's time, so a frame stamped with a moment on that clock is shown then
+        var tb: CMTimebase?
+        if CMTimebaseCreateWithSourceClock(allocator: nil, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &tb) == noErr, let tb {
+            CMTimebaseSetTime(tb, time: CMClockGetTime(CMClockGetHostTimeClock()))
+            CMTimebaseSetRate(tb, rate: 1)
+            layer.controlTimebase = tb
+        }
         layer.videoGravity = .resizeAspect
         layer.backgroundColor = UIColor.black.cgColor
     }
@@ -240,7 +249,8 @@ final class LivePlayer: ObservableObject {
             guard g == self.gen, let f = self.audioFormat, self.soundOn || self.clip != nil else { SoundPlayer.unwanted += 1; return }
             self.sound.feed(f, d)
         }
-        c.onAU = { [weak self] nals, key in
+        self.pacer.reset()
+        c.onFrame = { [weak self] nals, key, ts in
             guard let self, g == self.gen, let fmt = self.format else { return }
             self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
             if key {
@@ -252,9 +262,11 @@ final class LivePlayer: ObservableObject {
                 if gap > 0 { DispatchQueue.main.async { if self.trouble != t { self.trouble = t } } }
             }
             if self.waitKey { if !key { return }; self.waitKey = false }
-            guard let sb = LivePlayer.sample(nals, key: key, fmt) else { return }
+            // shown at the camera's own pace, a moment behind, so frames that arrive in clumps do not freeze and rush
+            let due = self.pacer.due(ts: ts, now: CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())))
+            guard let sb = LivePlayer.sample(nals, key: key, fmt, at: CMTime(seconds: due, preferredTimescale: 90000)) else { return }
             let r = self.layer.sampleBufferRenderer
-            if r.status == .failed { r.flush(); self.waitKey = true; return }
+            if r.status == .failed { r.flush(); self.waitKey = true; self.pacer.reset(); return }
             r.enqueue(sb)
             self.keep(nals, key, fmt)
             self.lock.lock(); self.drawnCount += 1; let first = self.drawnCount == 1; self.lock.unlock()
@@ -334,7 +346,7 @@ final class LivePlayer: ObservableObject {
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }
             let refused = c?.loginRefused == true
-            self.say("No picture: \(LivePlayer.plain(why))." + (refused ? "" : " Trying again…"), live: false, halted: refused)
+            self.say(refused && why == ServerStream.refusedNote ? why : "No picture: \(LivePlayer.plain(why))." + (refused ? "" : " Trying again…"), live: false, halted: refused)
             // a refused sign-in is not tried again by itself: a server shuts everyone out after a few wrong passwords
             if refused { self.refusedLogin = true; if let u = self.url { LivePlayer.setRefused(LivePlayer.key(u, self.creds), true) }; return }
             self.failures += 1

@@ -17,6 +17,12 @@ final class ServerLink {
 
     private let lock = NSLock()
     private var cache = [String: ServerAccount]()
+    /// Servers that refused the saved password (or are shutting sign-ins out): one flag per server, so twelve tiles
+    /// do not send twelve wrong sign-ins against the server's limit of five. Cleared when a new password is saved.
+    private var refusals = [String: (Outcome, Date)]()
+    /// Sign-ins on their way, per server: a second caller waits for the one request and shares its answer.
+    private final class Waiter { let done = DispatchSemaphore(value: 0); var out = Outcome.unreachable("The sign-in did not finish.") }
+    private var flights = [String: [Waiter]]()
     private let session: URLSession = {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 20
@@ -55,14 +61,14 @@ final class ServerLink {
 
     @discardableResult func save(_ a: ServerAccount) -> Bool {
         guard let d = try? JSONEncoder().encode(a), Keychain.save(ServerLink.key(a.base), d) else { return false }
-        lock.lock(); cache[a.base] = a; lock.unlock()
+        lock.lock(); cache[a.base] = a; refusals[a.base] = nil; lock.unlock()      // a newly saved password gets its chance
         UserDefaults.standard.set(a.base, forKey: "serverBase")           // the form opens on the server last set up
         return true
     }
 
     func forget(_ base: String) {
         Keychain.delete(ServerLink.key(base))
-        lock.lock(); cache[base] = nil; lock.unlock()
+        lock.lock(); cache[base] = nil; refusals[base] = nil; lock.unlock()
         if let u = URL(string: base) { for c in HTTPCookieStorage.shared.cookies(for: u) ?? [] { HTTPCookieStorage.shared.deleteCookie(c) } }
     }
 
@@ -92,8 +98,37 @@ final class ServerLink {
         return out
     }
 
+    /// What the server said when it refused the saved password, if it has; nil when nothing is remembered.
+    /// A lock-out is forgotten after five minutes, as the server forgets it; a wrong password only by saving a new one.
+    func refusal(_ base: String) -> Outcome? {
+        lock.lock(); defer { lock.unlock() }
+        guard let (o, at) = refusals[base] else { return nil }
+        if o == .locked, Date().timeIntervalSince(at) > 300 { refusals[base] = nil; return nil }
+        return o
+    }
+
     /// Signs in with the saved password. Waits on the network: never call it on the main thread.
+    /// After a refusal it answers at once, without asking the server again; callers at the same time share one request.
     func signIn(_ base: String) -> Outcome {
+        if let o = refusal(base) { return o }
+        lock.lock()
+        if flights[base] != nil {
+            let w = Waiter(); flights[base]!.append(w); lock.unlock()
+            w.done.wait()
+            return w.out
+        }
+        flights[base] = []
+        lock.unlock()
+        let out = signInNow(base)
+        lock.lock()
+        if out == .wrongPassword || out == .locked { refusals[base] = (out, Date()) }
+        let waiting = flights[base] ?? []; flights[base] = nil
+        lock.unlock()
+        for w in waiting { w.out = out; w.done.signal() }
+        return out
+    }
+
+    private func signInNow(_ base: String) -> Outcome {
         guard let a = account(base), let u = URL(string: base + "/api/signin") else { return .unreachable("No password is saved for this server.") }
         let r = send(request(u, method: "POST", body: ["password": a.password]))
         if ServerLink.isAccess(r.from) { return .access }

@@ -144,8 +144,8 @@ struct CaptureRow: View {
     }
 
     @ViewBuilder private func mark(_ title: String, _ icon: String, _ words: Bool) -> some View {
-        if words { Label(title, systemImage: icon).lineLimit(1).fixedSize().frame(maxWidth: .infinity, minHeight: 30) }
-        else { Image(systemName: icon).font(.body).frame(maxWidth: .infinity, minHeight: 30).accessibilityLabel(title) }
+        if words { Label(title, systemImage: icon).lineLimit(1).fixedSize().frame(maxWidth: .infinity, minHeight: 34) }
+        else { Image(systemName: icon).font(.body).frame(maxWidth: .infinity, minHeight: 34).accessibilityLabel(title) }
     }
 
     private func row(words: Bool) -> some View {

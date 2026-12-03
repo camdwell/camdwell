@@ -189,8 +189,9 @@ final class Library: ObservableObject {
 
     /// Adds cameras that need no login from a camera list saved by another copy of Camdwell (its cameras.json). Cameras whose
     /// login is in that other device's Keychain cannot come across this way. Returns how many were added and how many were left out.
-    @discardableResult func importList(_ data: Data) -> (added: Int, skipped: Int) {
-        guard let list = try? JSONDecoder().decode([SavedCamera].self, from: data) else { return (0, 0) }
+    /// `nil` when the file is not a camera list at all, so the caller can say so.
+    @discardableResult func importList(_ data: Data) -> (added: Int, skipped: Int)? {
+        guard let list = try? JSONDecoder().decode([SavedCamera].self, from: data) else { return nil }
         var added = 0, skipped = 0, renamed = false
         for var c in list {
             guard let m = c.mainURL, !m.isEmpty else {
@@ -385,11 +386,19 @@ final class Library: ObservableObject {
     }
 
     enum RecorderCheck { case ok, refused, unknown }
-    /// Asks the recorder once whether it accepts a login (by asking it to describe one live stream). Call off the main thread.
-    func checkRecorder(host: String, user: String, password: String) -> RecorderCheck {
+    /// The track and make of a camera on that recorder, for `checkRecorder`. Main thread.
+    func recorderFacts(host: String) -> (track: String?, vendor: String?) {
         let cam = cameras.first { $0.nvrHost == host }
-        let track = cam?.nvrTrack ?? "101"
-        let path = cam?.nvrVendor == "uniview" ? "/unicast/c\(track)/s0/live" : "/Streaming/Channels/\(track)"
+        return (cam?.nvrTrack, cam?.nvrVendor)
+    }
+    /// The user name saved for a recorder, if any.
+    func recorderUser(host: String) -> String? { nvrSecret(host)?.user }
+    /// Asks the recorder once whether it accepts a login (by asking it to describe one live stream). Call off the main thread.
+    /// `track` and `vendor` are what the cameras say of that recorder, read with `recorderFacts` on the main thread
+    /// (the camera list belongs to the main thread, so this call, which waits on the network, does not read it).
+    func checkRecorder(host: String, user: String, password: String, track: String? = nil, vendor: String? = nil) -> RecorderCheck {
+        let track = track ?? "101"
+        let path = vendor == "uniview" ? "/unicast/c\(track)/s0/live" : "/Streaming/Channels/\(track)"
         let r = CameraLogin.describe("rtsp://\(host):554\(path)", Credentials(user: user, password: password, allowPlain: true))
         return r.status == 200 ? .ok : (r.status == 401 || r.status == 403 || r.status == -401) ? .refused : .unknown
     }
@@ -397,7 +406,14 @@ final class Library: ObservableObject {
     /// A copy of the camera list for another device: names, walls and addresses, never a login from the Keychain.
     func exportList() -> Data? {
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try? e.encode(cameras)
+        // an address may carry its login (rtsp://user:password@…): the list keeps the address only, and the camera
+        // that comes of it on the other device asks for its login again
+        func bare(_ u: String?) -> String? {
+            guard let u, var c = URLComponents(string: u), c.user != nil || c.password != nil else { return u }
+            c.user = nil; c.password = nil
+            return c.string ?? u
+        }
+        return try? e.encode(cameras.map { var c = $0; c.mainURL = bare(c.mainURL); c.subURL = bare(c.subURL); return c })
     }
 
     /// The recorders the cameras name, and whether a login is saved for each.
@@ -491,22 +507,37 @@ final class Library: ObservableObject {
         let s = DeviceSecret(user: c.user, password: c.password, allowPlain: c.allowPlain, streams: det.channels.map { [$0.main.url, $0.sub.url] })
         guard let data = try? JSONEncoder().encode(s), Keychain.save(d.ip, data) else { return false }
         secrets[d.ip] = s
-        // adding a device again (a new password, say) keeps the names the user gave its pictures
-        let kept = Dictionary(cameras.filter { $0.ip == d.ip }.map { ($0.picture, $0) }, uniquingKeysWith: { a, _ in a })
-        cameras.removeAll { $0.ip == d.ip }
+        // Adding a device again (a new password, say) starts from the record already kept for each picture and changes
+        // only what the new login defines: its names, place, turn-and-zoom host, recorder and server fields all stay.
+        // Streams given by address and server cameras at the same address are other cameras and are never touched.
+        let mine: (SavedCamera) -> Bool = { $0.ip == d.ip && $0.mainURL == nil && $0.server == nil }
+        let n = det.channels.count
+        cameras.removeAll { mine($0) && $0.picture >= n }
         var firstNew: SavedCamera?
         for (i, ch) in det.channels.enumerated() {
-            if let only, !only.contains(i), kept[i] == nil { continue }
+            let old = cameras.firstIndex { mine($0) && $0.picture == i }
+            if old == nil, let only, !only.contains(i) { continue }
             let hint = hints["\(d.ip)#\(i)"]
             let typed = names[i]?.trimmingCharacters(in: .whitespaces) ?? ""
-            let name = !typed.isEmpty ? typed : kept[i]?.name ?? hint?.name ?? Library.niceName(d, det, picture: i, of: det.channels.count)
-            cameras.append(SavedCamera(name: name, ip: d.ip, maker: det.manufacturer ?? d.brand, model: det.model ?? d.model,
-                                       picture: i, width: ch.main.width, height: ch.main.height, mac: d.mac,
-                                       onvif: d.onvif, ptzService: det.ptzService, ptzProfile: ch.ptzProfile))
-            if let k = kept[i] { cameras[cameras.count - 1].id = k.id }          // and their place in the recording
+            if let k = old {
+                if !typed.isEmpty { cameras[k].name = typed }
+                cameras[k].maker = det.manufacturer ?? d.brand ?? cameras[k].maker
+                cameras[k].model = det.model ?? d.model ?? cameras[k].model
+                cameras[k].width = ch.main.width; cameras[k].height = ch.main.height
+                cameras[k].mac = d.mac ?? cameras[k].mac
+                cameras[k].onvif = d.onvif ?? cameras[k].onvif
+                cameras[k].ptzService = det.ptzService ?? cameras[k].ptzService
+                cameras[k].ptzProfile = ch.ptzProfile ?? cameras[k].ptzProfile
+                continue
+            }
+            let name = !typed.isEmpty ? typed : hint?.name ?? Library.niceName(d, det, picture: i, of: n)
+            var cam = SavedCamera(name: name, ip: d.ip, maker: det.manufacturer ?? d.brand, model: det.model ?? d.model,
+                                  picture: i, width: ch.main.width, height: ch.main.height, mac: d.mac,
+                                  onvif: d.onvif, ptzService: det.ptzService, ptzProfile: ch.ptzProfile)
             let w = (wall ?? "").trimmingCharacters(in: .whitespaces)
-            cameras[cameras.count - 1].group = kept[i]?.group ?? (w.isEmpty ? hint?.group : (w == "Home" ? nil : wallNamed(w)))
-            if kept[i] == nil, firstNew == nil { firstNew = cameras[cameras.count - 1] }
+            cam.group = w.isEmpty ? hint?.group : (w == "Home" ? nil : wallNamed(w))
+            cameras.append(cam)
+            if firstNew == nil { firstNew = cam }
         }
         save()
         settleWall()

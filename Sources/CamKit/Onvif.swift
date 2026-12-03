@@ -254,10 +254,13 @@ public final class OnvifClient {
 
     public struct Preset: Codable, Equatable, Identifiable { public var id: String; public var name: String }
 
-    /// Starts the camera moving and keeps it moving until `stop`. Each value is a speed from -1 to 1.
-    @discardableResult public func move(service: URL, profile: String, pan: Double, tilt: Double, zoom: Double) -> Bool {
+    /// Starts the camera moving and keeps it moving until `stop`, or, when `timeout` (seconds) is given, until that long has
+    /// passed: a caller that is sent away without a stop then leaves the camera turning for a few seconds, not for ever.
+    /// Each value is a speed from -1 to 1.
+    @discardableResult public func move(service: URL, profile: String, pan: Double, tilt: Double, zoom: Double, timeout: Double? = nil) -> Bool {
         prepareClock()
-        let r = call(service, "<ContinuousMove xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(profile)</ProfileToken><Velocity><tt:PanTilt x=\"\(pan)\" y=\"\(tilt)\"/><tt:Zoom x=\"\(zoom)\"/></Velocity></ContinuousMove>")
+        let limit = timeout.map { "<Timeout>PT\(max(1, Int($0.rounded())))S</Timeout>" } ?? ""
+        let r = call(service, "<ContinuousMove xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(profile)</ProfileToken><Velocity><tt:PanTilt x=\"\(pan)\" y=\"\(tilt)\"/><tt:Zoom x=\"\(zoom)\"/></Velocity>\(limit)</ContinuousMove>")
         return r.status == 200 && !r.xml.contains("Fault")
     }
 

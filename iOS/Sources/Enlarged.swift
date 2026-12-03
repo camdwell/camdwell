@@ -10,8 +10,6 @@ struct EnlargedPager: View {
     /// Full screen is kept from one camera to the next.
     @State private var full = false
     @State private var forward = true
-    @ObservedObject private var gate = Gate.shared
-    @AppStorage("lockOnOpen") private var lockOnOpen = false
 
     var body: some View {
         ZStack {
@@ -21,7 +19,7 @@ struct EnlargedPager: View {
                 .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading), removal: .move(edge: forward ? .leading : .trailing)))
         }
         // this view covers the whole app, the lock screen too: so it carries the lock itself
-        .overlay { if lockOnOpen && gate.locked { LockScreen() } }
+        .lockCovered()
     }
 
     /// The cameras of this wall that may be opened, in the order of their tiles.
@@ -114,16 +112,22 @@ struct EnlargedScreen: View {
                 VStack {
                     HStack(alignment: .top) {
                         round("chevron.down", "Back to all cameras", faint: bare) { dismiss() }
-                        if !bare, !streamWords.isEmpty {
-                            Text(streamWords).font(.caption.weight(.medium)).monospacedDigit().padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(.black.opacity(0.45), in: .capsule).padding(.top, 8)
-                                .accessibilityLabel("Stream: \(streamWords)")
-                        }
                         Spacer()
                         if !bare, full { round("arrow.down.right.and.arrow.up.left", "Leave full screen") { withAnimation { full = false; panel = false } } }
                         if !bare, !panel { round("slider.horizontal.3", "Show the controls") { withAnimation { panel = true } } }
                     }
                     Spacer()
+                    // bottom left, where the camera's own timestamp is not (that sits at the top), and on one line
+                    if !bare, !streamWords.isEmpty {
+                        HStack {
+                            Text(streamWords).font(.caption.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(.black.opacity(0.45), in: .capsule)
+                                .accessibilityLabel("Stream: \(streamWords)")
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.bottom, player.clipSeconds != nil ? 44 : 4)       // clear of the red "REC" mark
+                    }
                 }
                 .padding(.horizontal, 6).padding(.top, 8)
                 if panel {
@@ -145,11 +149,27 @@ struct EnlargedScreen: View {
                     .transition(.move(edge: .trailing))
                 }
             } else {
-                VStack(spacing: 10) {
-                    header.padding(.horizontal, 12).padding(.top, 6).zIndex(1)
-                    video
-                    // on a tablet the controls keep a width a hand can reach across
-                    ScrollView { controls.padding(.horizontal, 12).frame(maxWidth: 560).frame(maxWidth: .infinity) }
+                GeometryReader { g in
+                    if horizontal == .regular, g.size.width > g.size.height {
+                        // a tablet held wide: the controls stand in a column beside the picture, not under it
+                        VStack(spacing: 10) {
+                            header.padding(.horizontal, 12).padding(.top, 6).zIndex(1)
+                            HStack(alignment: .top, spacing: 12) {
+                                video
+                                ScrollView { controls.padding(.trailing, 12) }.frame(width: 380)
+                            }
+                            .padding(.leading, 12)
+                        }
+                        .frame(width: g.size.width, height: g.size.height)
+                    } else {
+                        VStack(spacing: 10) {
+                            header.padding(.horizontal, 12).padding(.top, 6).zIndex(1)
+                            video
+                            // on a tablet the controls keep a width a hand can reach across
+                            ScrollView { controls.padding(.horizontal, 12).frame(maxWidth: 560).frame(maxWidth: .infinity) }
+                        }
+                        .frame(width: g.size.width, height: g.size.height)
+                    }
                 }
             }
         }
@@ -169,14 +189,14 @@ struct EnlargedScreen: View {
         }
         // when a swipe brings the next camera, its view may already have put its own player here
         .onDisappear { player.stop(); if Players.enlarged?() === player { Players.enlarged = nil } }
-        .sheet(isPresented: $signing, onDismiss: { if !recorded { playLive() } }) { ChangeLoginForm(cam: current).environmentObject(lib) }
-        .sheet(isPresented: $steering) { PTZSetupForm(cam: current) { steering = false }.environmentObject(lib) }
+        .sheet(isPresented: $signing, onDismiss: { if !recorded { playLive() } }) { ChangeLoginForm(cam: current).environmentObject(lib).lockCovered() }
+        .sheet(isPresented: $steering) { PTZSetupForm(cam: current) { steering = false }.environmentObject(lib).lockCovered() }
         .sheet(item: Binding(get: { recorderLogin.map { Named(id: $0) } }, set: { recorderLogin = $0?.id })) { h in
             NavigationStack {
                 RecorderLoginScreen(host: h.id)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { recorderLogin = nil } } }
             }
-            .environmentObject(lib)
+            .environmentObject(lib).lockCovered()
         }
         #if DEVTOOLS
         .onReceive(NotificationCenter.default.publisher(for: DevTest.lookBackNote)) { n in
@@ -195,8 +215,8 @@ struct EnlargedScreen: View {
     /// A round button that sits over the picture.
     private func round(_ icon: String, _ says: String, faint: Bool = false, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Image(systemName: icon).font(.title3.weight(.semibold)).foregroundStyle(.white.opacity(faint ? 0.55 : 1)).frame(width: 44, height: 44)
-                .background(.black.opacity(faint ? 0.25 : 0.45), in: .circle).contentShape(.circle)
+            Image(systemName: icon).font(.title3.weight(.semibold)).foregroundStyle(.white.opacity(faint ? 0.8 : 1)).frame(width: 44, height: 44)
+                .background(.black.opacity(faint ? 0.35 : 0.45), in: .circle).contentShape(.circle)
         }
             .accessibilityLabel(says)
     }
@@ -287,6 +307,19 @@ struct EnlargedScreen: View {
             .accessibilityAction(named: "Previous camera") { step(-1) }
     }
 
+    /// One of the HD and SD buttons: the chosen one is filled in.
+    @ViewBuilder private func streamButton(_ kind: String, _ label: String) -> some View {
+        let on = (chosenHD ? "hd" : "sd") == kind
+        let b = Button { pref = kind; swap() } label: { Text(label).fontWeight(.semibold).frame(minWidth: 44, minHeight: 34) }
+        if on {
+            b.buttonStyle(.borderedProminent).accessibilityLabel(label).accessibilityAddTraits(.isSelected)
+                .accessibilityHint("HD is the camera's full-quality stream. SD is its lighter one, which uses less data.")
+        } else {
+            b.buttonStyle(.bordered).accessibilityLabel(label)
+                .accessibilityHint("HD is the camera's full-quality stream. SD is its lighter one, which uses less data.")
+        }
+    }
+
     @ViewBuilder private var controls: some View {
         VStack(spacing: 14) {
             if player.ended, recorded, pausedAt == nil {
@@ -311,11 +344,8 @@ struct EnlargedScreen: View {
             if canSwap, pausedAt == nil {
                 HStack(spacing: 10) {
                     Text("Stream").font(.footnote).foregroundStyle(.secondary)
-                    Picker("Stream", selection: Binding(get: { chosenHD ? "hd" : "sd" }, set: { pref = $0; swap() })) {
-                        Text("HD").tag("hd"); Text("SD").tag("sd")
-                    }
-                    .pickerStyle(.segmented).frame(maxWidth: 180)
-                    .accessibilityHint("HD is the camera's full-quality stream. SD is its lighter one, which uses less data.")
+                    // two buttons and not a segmented picker: its unchosen half cannot be seen on black
+                    streamButton("hd", "HD"); streamButton("sd", "SD")
                     Spacer(minLength: 0)
                 }
             }
@@ -354,22 +384,24 @@ struct EnlargedScreen: View {
     @AppStorage("lookRange") private var hours = 6
     /// The moment under the finger while the handle is being dragged.
     @State private var scrubbing: Date?
+    /// Why looking back could not start, when it could not.
+    @State private var lookNote = ""
+    /// The narrowest a look-back button may be: it grows with the text size, so that words are never cut or run over a neighbour.
+    @ScaledMetric(relativeTo: .footnote) private var cellMin: CGFloat = 92
 
     private var lookBack: some View {
         // buttons flow onto as many rows as the text size needs, and are never squeezed until their words break
-        let flow = [GridItem(.adaptive(minimum: 92), spacing: 8)]
+        let flow = [GridItem(.adaptive(minimum: cellMin), spacing: 8)]
         return VStack(spacing: 12) {
             timeline
             // Each of these does two things at a touch: the timeline shows that much time, and the picture goes back
             // that far and plays. (They are buttons, not a picker, so that touching the one already chosen acts too.)
-            HStack(spacing: 8) {
-                ForEach([(1, "1 hour"), (6, "6 hours"), (24, "24 hours")], id: \.0) { h, label in
-                    Button { jumpBack(hours: h) } label: { Text(label).lineLimit(1).frame(maxWidth: .infinity, minHeight: 30) }
-                        .buttonStyle(.bordered).tint(hours == h ? Color.accentColor : .gray).font(.footnote.weight(hours == h ? .semibold : .regular))
-                        .accessibilityLabel("Look back \(label)")
-                        .accessibilityAddTraits(hours == h ? .isSelected : [])
-                }
+            // side by side while they fit, one under another when the text is set large
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { ForEach(EnlargedScreen.ranges, id: \.0) { h, label in rangeButton(h, label) } }
+                VStack(spacing: 8) { ForEach(EnlargedScreen.ranges, id: \.0) { h, label in rangeButton(h, label) } }
             }
+            if !lookNote.isEmpty { Label(lookNote, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.yellow).frame(maxWidth: .infinity, alignment: .leading) }
             if recorded {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) { liveButton; pauseButton; Spacer(minLength: 0) }
@@ -377,7 +409,7 @@ struct EnlargedScreen: View {
                 }
                 LazyVGrid(columns: flow, spacing: 8) {
                     ForEach([("−10 min", -600.0), ("−1 min", -60.0), ("+1 min", 60.0), ("+10 min", 600.0)], id: \.0) { label, dt in
-                        Button { skip(dt) } label: { Text(label).lineLimit(1).fixedSize().frame(maxWidth: .infinity, minHeight: 30) }.buttonStyle(.bordered).font(.footnote)
+                        Button { skip(dt) } label: { Text(label).lineLimit(1).fixedSize().frame(maxWidth: .infinity, minHeight: 34) }.buttonStyle(.bordered).font(.footnote)
                             .accessibilityLabel(dt < 0 ? "Back \(Int(-dt / 60)) minutes" : "Forward \(Int(dt / 60)) minutes")
                     }
                 }
@@ -401,7 +433,14 @@ struct EnlargedScreen: View {
             .font(.footnote).tint(.white)
         }
         .padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 14))
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    private static let ranges = [(1, "1 hour"), (6, "6 hours"), (24, "24 hours")]
+    private func rangeButton(_ h: Int, _ label: String) -> some View {
+        Button { jumpBack(hours: h) } label: { Text(label).lineLimit(1).fixedSize().frame(maxWidth: .infinity, minHeight: 34) }
+            .buttonStyle(.bordered).tint(hours == h ? Color.accentColor : .gray).font(.footnote.weight(hours == h ? .semibold : .regular))
+            .accessibilityLabel("Look back \(label)")
+            .accessibilityAddTraits(hours == h ? .isSelected : [])
     }
 
     /// A plain strip for the last few hours: drag the handle to a moment and let go to see it. The right-hand end is now.
@@ -497,6 +536,7 @@ struct EnlargedScreen: View {
     /// Where in the recording the picture is at a given moment.
     private func position(at now: Date) -> Date {
         if let p = pausedAt { return p }
+        if !recorded { return now }         // live: the present (lookWhen is whenever it was last looked back to)
         return player.live ? lookWhen.addingTimeInterval(now.timeIntervalSince(askedAt)) : lookWhen
     }
 
@@ -510,7 +550,12 @@ struct EnlargedScreen: View {
     private func playRecorded() {
         // until HD or SD has been chosen, the source plays what it would by itself
         let light = !pref.isEmpty && !wantHD && lib.twoRecorded(current)
-        guard let (url, c) = lib.lookBack(current, from: lookWhen, main: pref.isEmpty ? nil : !light) else { return }
+        guard let (url, c) = lib.lookBack(current, from: lookWhen, main: pref.isEmpty ? nil : !light) else {
+            lookNote = current.nvrHost != nil && !lib.canLookBack(current) ? "Looking back needs this camera's recorder login, which is not saved on this device."
+                : "This camera has no recorder to look back through, or its recording cannot be asked for that time."
+            return
+        }
+        lookNote = ""
         recorded = true; lighter = false; fuller = false; askedAt = Date(); pausedAt = nil; asked += 1
         player.play(url, c)
         // A recorder asked for lighter footage it does not keep sends nothing: after a fair wait its full-quality
@@ -595,6 +640,11 @@ struct PhonePTZPad: View {
                 if down { Haptic.tap(); ptz.move(pan: pan, tilt: tilt, zoom: zoom) } else { ptz.stop() }
             }
             .accessibilityLabel(what).accessibilityHint("Hold to move, let go to stop").accessibilityAddTraits(.isButton)
+            // VoiceOver cannot hold a touch: this moves the camera for a moment and then stops it
+            .accessibilityAction(named: "Nudge") {
+                ptz.move(pan: pan, tilt: tilt, zoom: zoom)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { ptz.stop() }
+            }
     }
 
     var body: some View {
@@ -617,7 +667,7 @@ struct PhonePTZPad: View {
             if !ptz.presets.isEmpty {
                 Menu {
                     ForEach(ptz.presets) { p in Button(p.name) { Haptic.tap(); ptz.go(p) } }
-                } label: { Label("Saved Views", systemImage: "scope").padding(.horizontal, 14).padding(.vertical, 9).background(.white.opacity(0.14), in: .capsule) }
+                } label: { Label("Saved Views", systemImage: "scope").padding(.horizontal, 14).frame(minHeight: 44).background(.white.opacity(0.14), in: .capsule) }
             }
             if !ptz.note.isEmpty { Text(ptz.note).font(.caption).foregroundStyle(.orange) }
         }

@@ -25,6 +25,11 @@ final class SetupModel: ObservableObject {
     @Published var manualIP = ""
     /// Something that went wrong and the user must know about.
     @Published var note = ""
+    /// The login (user name and password together) that some cameras refused last time. The sign-in button stays
+    /// off until either has changed: the same wrong login sent again only counts towards the cameras' lock-out.
+    @Published var refusedLogin: String?
+    var loginKey: String { user.trimmingCharacters(in: .whitespaces) + "\n" + password }
+    var repeatsRefusal: Bool { refusedLogin == loginKey }
     private var used = [String: Credentials]()        // the login that worked, per device
     /// Addresses already on the wall: listed, but not signed in to again.
     var existing = Set<String>()
@@ -63,6 +68,7 @@ final class SetupModel: ObservableObject {
 
     func scan(then done: (() -> Void)? = nil) {
         phase = .scanning
+        refusedLogin = nil
         progress = "Looking for cameras on your network…"
         DispatchQueue.global(qos: .userInitiated).async {
             var opt = ScanOptions()
@@ -70,7 +76,10 @@ final class SetupModel: ObservableObject {
             let found = CamDiscovery.scan(opt)
             DispatchQueue.main.async {
                 // relays and "possible" devices are listed but not ticked: signing in to them is the user's call
-                self.rows = found.map { d in
+                // cameras that signed in but are not on a wall yet stay as they are, with their details
+                let kept = self.rows.filter { if case .ok = $0.state, $0.details != nil { return true } else { return false } }
+                let keptIPs = Set(kept.map { $0.device.ip })
+                self.rows = kept + found.filter { !keptIPs.contains($0.ip) }.map { d in
                     let have = self.existing.contains(d.ip)
                     return Row(device: d, selected: !have && d.kind != .possible && d.brand != "go2rtc", state: have ? .have : .idle)
                 }
@@ -91,7 +100,9 @@ final class SetupModel: ObservableObject {
 
     func addManual() {
         let ip = manualIP.trimmingCharacters(in: .whitespaces)
-        guard ipValue(ip) != nil, !rows.contains(where: { $0.device.ip == ip }) else { return }
+        guard ipValue(ip) != nil else { return }
+        if rows.contains(where: { $0.device.ip == ip }) { note = "That address is already in the list."; return }
+        note = ""; refusedLogin = nil
         rows.insert(Row(device: FoundDevice(ip: ip), selected: true, manual: true), at: 0)
         manualIP = ""
         if phase == .welcome { phase = .results }
@@ -101,6 +112,7 @@ final class SetupModel: ObservableObject {
     /// cameras lock an account after a few wrong passwords, so nothing is retried automatically.
     func connect(then done: (() -> Void)? = nil) {
         let c = Credentials(user: user.trimmingCharacters(in: .whitespaces), password: password)
+        let loginKey = self.loginKey
         let todo = rows.indices.filter { rows[$0].selected && (rows[$0].state == .idle || rows[$0].state == .wrong || rows[$0].state == .unreachable) }
         guard !todo.isEmpty, !c.user.isEmpty else { done?(); return }
         phase = .connecting
@@ -129,7 +141,12 @@ final class SetupModel: ObservableObject {
                     }
                 }
             }
-            DispatchQueue.main.async { self.phase = .results; done?() }
+            lock.lock(); let anyRefused = results.values.contains(where: { $0.0 == .wrong }); lock.unlock()
+            DispatchQueue.main.async {
+                self.phase = .results
+                if anyRefused { self.refusedLogin = loginKey }
+                done?()
+            }
         }
     }
 

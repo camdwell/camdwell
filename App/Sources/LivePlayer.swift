@@ -51,6 +51,8 @@ final class LivePlayer: ObservableObject {
     var replayed: Int { lock.lock(); defer { lock.unlock() }; return replayCount }
     // looking back: while `replaying`, the layer shows the recording and live frames are only recorded
     private var replaying = false
+    /// Evens out live frames that arrive in clumps. Used on `q` only.
+    private var pacer = Pacer()
     private var seekGen = 0
     private var rCur: Recorder.Frame?
     private var rPV: Int16 = -1
@@ -68,6 +70,16 @@ final class LivePlayer: ObservableObject {
     init() {
         layer.videoGravity = .resizeAspect
         layer.backgroundColor = NSColor.black.cgColor
+        LivePlayer.hostTimebase(layer)
+    }
+
+    /// Makes the layer keep the host clock's time, so a frame stamped with a moment on that clock is shown then.
+    static func hostTimebase(_ layer: AVSampleBufferDisplayLayer) {
+        var tb: CMTimebase?
+        guard CMTimebaseCreateWithSourceClock(allocator: nil, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &tb) == noErr, let tb else { return }
+        CMTimebaseSetTime(tb, time: CMClockGetTime(CMClockGetHostTimeClock()))
+        CMTimebaseSetRate(tb, rate: 1)
+        layer.controlTimebase = tb
     }
 
 
@@ -83,14 +95,33 @@ final class LivePlayer: ObservableObject {
         DispatchQueue.main.async { if self.kbps != k { self.kbps = k }; if self.picture != size { self.picture = size } }
     }
 
-    /// How many times in a row the login was refused (player's queue).
-    private var refusals = 0
+    /// Logins the camera refused, remembered across players: stepping to another camera, pressing HD or SD, or a new tile all make
+    /// a new player, and each must not offer the same wrong password again before the back-off has passed.
+    private static var refused = [String: (at: Date, count: Int)]()
+    private static let refusedLock = NSLock()
+    private static func key(_ url: URL, _ c: Credentials?) -> String { "\(url.host ?? "")|\(url.port ?? 0)|\(c?.user ?? "")|\(c?.password.hashValue ?? 0)" }
+    /// How long a refused login must still rest: the first refusal ten minutes, every later one half an hour.
+    private static func wait(_ count: Int) -> Double { count <= 1 ? 600 : 1800 }
+    private static func holdOff(_ k: String) -> Double {
+        refusedLock.lock(); defer { refusedLock.unlock() }
+        guard let r = refused[k] else { return 0 }
+        return max(wait(r.count) - Date().timeIntervalSince(r.at), 0)
+    }
+    /// Notes a refusal and says how long to wait. A second player refused while the back-off still runs does not count as another try.
+    private static func noteRefused(_ k: String) -> Double {
+        refusedLock.lock(); defer { refusedLock.unlock() }
+        if let r = refused[k], wait(r.count) - Date().timeIntervalSince(r.at) > 0 { return wait(r.count) - Date().timeIntervalSince(r.at) }
+        let n = (refused[k]?.count ?? 0) + 1
+        refused[k] = (Date(), n)
+        return wait(n)
+    }
+    private static func clearRefused(_ k: String) { refusedLock.lock(); refused[k] = nil; refusedLock.unlock() }
 
     func play(_ url: URL, _ creds: Credentials?) {
         q.async {
             // the same stream with a changed login is a new request
             guard url != self.url || creds != self.creds || self.client == nil else { return }
-            self.url = url; self.creds = creds; self.refusals = 0
+            self.url = url; self.creds = creds
             self.connect()
         }
     }
@@ -124,6 +155,13 @@ final class LivePlayer: ObservableObject {
         meter.reset()
         DispatchQueue.main.async { self.kbps = 0 }
         guard let url else { return }
+        let loginKey = LivePlayer.key(url, creds)
+        let rest = LivePlayer.holdOff(loginKey)
+        if rest > 0 {
+            say("The camera refused its login. The password may have been changed.", live: false)
+            q.asyncAfter(deadline: .now() + rest) { if g == self.gen { self.connect() } }
+            return
+        }
         say("Connecting…", live: false)
         let c = RTSPClient(url: url, credentials: creds, queue: q)
         c.onParams = { [weak self] codec, sets in
@@ -143,7 +181,8 @@ final class LivePlayer: ObservableObject {
             if let id = self.recordAs { Recorder.shared.appendAudio(id, f, d) }
             if self.soundOn, !self.replaying { self.sound.live = true; self.sound.feed(f, d) }
         }
-        c.onAU = { [weak self] nals, key in
+        self.pacer.reset()
+        c.onFrame = { [weak self] nals, key, ts in
             guard let self, g == self.gen, let fmt = self.format else { return }
             self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
             if let id = self.recordAs { Recorder.shared.append(id, nals, key: key) }
@@ -158,24 +197,25 @@ final class LivePlayer: ObservableObject {
                 if gap > 0 { DispatchQueue.main.async { if self.trouble != t { self.trouble = t } } }
             }
             self.lock.lock(); self.count += 1; let first = self.count == 1; self.lock.unlock()
-            if first || !self.live { self.failures = 0; self.say("Live", live: true) }
+            if first || !self.live { self.failures = 0; LivePlayer.clearRefused(loginKey); self.say("Live", live: true) }
             if self.replaying { return }
             if self.waitKey { if !key { return }; self.waitKey = false }
-            guard let sb = LivePlayer.sample(nals, key: key, fmt) else { return }
+            // shown at the camera's own pace, a moment behind, so frames that arrive in clumps do not freeze and rush
+            let due = self.pacer.due(ts: ts, now: CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())))
+            guard let sb = LivePlayer.sample(nals, key: key, fmt, at: CMTime(seconds: due, preferredTimescale: 90000)) else { return }
             let r = self.layer.sampleBufferRenderer
-            if r.status == .failed { r.flush(); self.waitKey = true; return }
+            if r.status == .failed { r.flush(); self.waitKey = true; self.pacer.reset(); return }
             r.enqueue(sb)
             self.lock.lock(); self.drawnCount += 1; self.lock.unlock()
         }
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }
             let refused = c?.loginRefused == true
-            self.say(refused ? "The camera refused the login" : "No picture: \(why). Trying again…", live: false)
+            self.say(refused ? "The camera refused its login. The password may have been changed." : "No picture: \(why). Trying again…", live: false)
             // A refused login is asked again only rarely: cameras count wrong passwords and lock the account, and one
             // try every half hour stays under every count we know of. Anything else is retried, less and less often.
             self.failures += 1
-            if refused { self.refusals += 1 } else { self.refusals = 0 }
-            let wait = refused ? (self.refusals == 1 ? 600.0 : 1800.0) : min(3.0 * Double(self.failures), 30)
+            let wait = refused ? LivePlayer.noteRefused(loginKey) : min(3.0 * Double(self.failures), 30)
             self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
         }
         client = c
@@ -275,6 +315,7 @@ final class LivePlayer: ObservableObject {
             try? self.rFH?.close(); self.rFH = nil; self.rChunk = -1
             self.rSound = nil; self.sound.flush()
             self.layer.sampleBufferRenderer.flush()
+            self.pacer.reset()
             self.waitKey = true
         }
     }
@@ -300,7 +341,8 @@ final class LivePlayer: ObservableObject {
     }
 
     /// One compressed frame wrapped for the video layer, marked to be shown as soon as it is decoded.
-    static func sample(_ nals: [Data], key: Bool, _ fmt: CMVideoFormatDescription) -> CMSampleBuffer? {
+    /// With `at`, the frame is shown at that moment on the host clock instead (live pictures, evened out by `Pacer`).
+    static func sample(_ nals: [Data], key: Bool, _ fmt: CMVideoFormatDescription, at pts: CMTime? = nil) -> CMSampleBuffer? {
         var total = 0
         for n in nals { total += 4 + n.count }
         var bb: CMBlockBuffer?
@@ -315,12 +357,12 @@ final class LivePlayer: ObservableObject {
         }
         var sb: CMSampleBuffer?
         var size = total
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pts ?? CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
         guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: bb, formatDescription: fmt, sampleCount: 1, sampleTimingEntryCount: 1,
                                         sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sb) == noErr, let sb else { return nil }
         if let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true), CFArrayGetCount(arr) > 0 {
             let d = unsafeBitCast(CFArrayGetValueAtIndex(arr, 0), to: CFMutableDictionary.self)
-            CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+            if pts == nil { CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()) }
             if !key { CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_NotSync).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()) }
         }
         return sb

@@ -53,13 +53,13 @@
 		1B04AF74D086C6C5C547B5B2 /* LargeViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LargeViewTests.swift; sourceTree = "<group>"; };
 		1CCCE0E0D1D7C6C3407382C8 /* demo1.h264 */ = {isa = PBXFileReference; path = demo1.h264; sourceTree = "<group>"; };
 		1F20D7C1B4F296B93C2ECD1A /* Sound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Sound.swift; path = ../App/Sources/Sound.swift; sourceTree = "<group>"; };
+		2E22DA44D9643B1E22719B68 /* camd-a2 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "camd-a2"; path = ..; sourceTree = SOURCE_ROOT; };
 		301251F728BBE6A2BCFE7561 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Store.swift; path = ../App/Sources/Store.swift; sourceTree = "<group>"; };
 		3074BD21A657CC269570FDC2 /* ServerLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ServerLink.swift; path = ../App/Sources/ServerLink.swift; sourceTree = "<group>"; };
 		31BA48D33916B06F511069D2 /* CamdwellUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CamdwellUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3E9493946CF0019D32BFE468 /* demo4.h264 */ = {isa = PBXFileReference; path = demo4.h264; sourceTree = "<group>"; };
 		446D7024B983A883065E1C1C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		628CFDAD3337B6ED95A31D3A /* Capture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Capture.swift; sourceTree = "<group>"; };
-		69AA79E00F19846633F61B72 /* camd-audit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "camd-audit"; path = ..; sourceTree = SOURCE_ROOT; };
 		6ECA6030271E923540E629C7 /* Intents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Intents.swift; sourceTree = "<group>"; };
 		6FA61909BFAC3104B89D1295 /* Camdwell.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Camdwell.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		73B848366FA4A3D6B7E9B153 /* demo3.h264 */ = {isa = PBXFileReference; path = demo3.h264; sourceTree = "<group>"; };
@@ -133,7 +133,7 @@
 		A649BFA326103EC81E559DBC /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				69AA79E00F19846633F61B72 /* camd-audit */,
+				2E22DA44D9643B1E22719B68 /* camd-a2 */,
 			);
 			name = Packages;
 			sourceTree = "<group>";

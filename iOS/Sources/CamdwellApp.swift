@@ -18,8 +18,8 @@ struct CamdwellApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(lib).environmentObject(setup)
-                .overlay { if lockOnOpen && gate.locked { LockScreen() } }
                 .overlay { if opening { SplashScreen { opening = false } } }
+                .lockCovered()
                 .preferredColorScheme(.dark)
                 .tint(Color(red: 0.42, green: 0.62, blue: 1.0))
         }
@@ -86,7 +86,7 @@ struct RootView: View {
                                 Button { text = lib.wall; renamingWall = true } label: { Label("Rename This Wall…", systemImage: "pencil") }
                             }
                             // a wall is there for as long as it has a camera on it, so a new one starts with a camera
-                            Section("For a new wall, touch and hold a camera and choose Move to Wall.") {}
+                            Button("For a new wall, touch and hold a camera and choose Move to Wall.") {}.disabled(true)
                         } label: {
                             HStack(spacing: 5) { Text(lib.wall).font(.headline).lineLimit(1); Image(systemName: "chevron.down").font(.caption.weight(.bold)) }
                                 .foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 6).background(.white.opacity(0.12), in: .capsule)
@@ -117,9 +117,9 @@ struct RootView: View {
         }
         .sheet(item: $panel) { p in
             switch p {
-            case .find: FindScreen(model: setup)
-            case .stream: AddStreamScreen()
-            case .settings: SettingsScreen()
+            case .find: FindScreen(model: setup).lockCovered()
+            case .stream: AddStreamScreen().lockCovered()
+            case .settings: SettingsScreen().lockCovered()
             }
         }
         .fullScreenCover(item: $enlarged, onDismiss: { tick += 1 }) { cam in
@@ -131,24 +131,33 @@ struct RootView: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text("Giving it the name of another wall joins the two.") }
         // Siri and Shortcuts: "open a wall", "show a camera"
-        .onChange(of: router.wall) { _, w in
-            guard let w else { return }
-            router.wall = nil; panel = nil; enlarged = nil
-            if lib.walls.contains(w) { lib.show(wall: w) }
-        }
-        .onChange(of: router.camera) { _, id in
-            guard let id else { return }
-            router.camera = nil; panel = nil
-            guard let cam = lib.cameras.first(where: { $0.id == id }) else { return }
-            lib.show(wall: lib.group(of: cam))
-            if Plus.shared.open || !lib.beyondFree(cam, free: Plus.freeCameras) { enlarged = cam }
-        }
+        .onChange(of: router.wall) { _, _ in takeRoute() }
+        .onChange(of: router.camera) { _, _ in takeRoute() }
         .onAppear {
+            takeRoute()          // a request that came before this view was there (the app was started by it) has no change to wait for
             Plus.shared.start()
             RootView.syncServers(lib)
             #if DEVTOOLS
             DevTest.start(lib: lib, setup: setup, panel: { panel = $0 }, enlarge: { enlarged = $0 })
             #endif
+        }
+    }
+
+    /// Does what Siri or Shortcuts asked for: opens a wall, or shows a camera large. A panel or large view that is open
+    /// is closed first, and the camera is shown on the next turn of the run loop, once that has gone.
+    private func takeRoute() {
+        if let w = router.wall {
+            router.wall = nil; panel = nil; enlarged = nil
+            if lib.walls.contains(w) { lib.show(wall: w) }
+        }
+        if let id = router.camera {
+            router.camera = nil
+            let busy = panel != nil || enlarged != nil
+            panel = nil; enlarged = nil
+            guard let cam = lib.cameras.first(where: { $0.id == id }) else { return }
+            lib.show(wall: lib.group(of: cam))
+            guard Plus.shared.open || !lib.beyondFree(cam, free: Plus.freeCameras) else { return }
+            if busy { DispatchQueue.main.async { enlarged = cam } } else { enlarged = cam }
         }
     }
 
@@ -172,11 +181,11 @@ struct WelcomeView: View {
             Spacer(minLength: 0)
             Image(systemName: "video.fill").font(.system(size: 52)).foregroundStyle(.tint).accessibilityHidden(true)
             Text("Welcome to Camdwell").font(.title.weight(.semibold))
-            Text("Camdwell finds the cameras on your network and shows them all on one screen. It talks to your cameras and nothing else.")
+            Text("Camdwell finds the cameras on your network and shows them all on one screen. It talks only to your cameras, and to your own Camdwell server if you set one up.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 420)
             Button { panel = .find } label: { Text("Find My Cameras").frame(maxWidth: 260) }.buttonStyle(.borderedProminent).controlSize(.large)
-            Button("Add a Stream by Address") { panel = .stream }
-            Button("Try the Demonstration Cameras") { lib.addDemo() }
+            Button { panel = .stream } label: { Text("Add a Stream by Address").frame(minHeight: 44) }
+            Button { lib.addDemo() } label: { Text("Try the Demonstration Cameras").frame(minHeight: 44) }
             Text("Your device will ask to let Camdwell find devices on your local network. Choose Allow, or it cannot see your cameras.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
             Spacer(minLength: 0)
@@ -244,22 +253,32 @@ struct WallScreen: View {
                         .hoverEffect(.highlight)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(cam.name)
-                        .accessibilityValue(locked(cam) ? "Locked" : (Players.wall[cam.id]?.live == true ? "Live" : "Not connected"))
+                        // no "Live" or "Not connected" here: the wall does not watch its players, so it could not stay true
+                        // (the count of cameras not connected is said under the tiles)
+                        .accessibilityValue(locked(cam) ? "Locked" : "")
                         .accessibilityHint(locked(cam) ? "Opens Camdwell Plus, which shows more than \(Plus.freeCameras) cameras" : "Opens this camera large")
                         .accessibilityAddTraits(.isButton)
+                        // what the touch-and-hold menu offers, for VoiceOver users, who cannot reach it
+                        .accessibilityActions {
+                            Button("Rename") { text = cam.name; renaming = cam }
+                            ForEach(lib.walls.filter { $0 != lib.group(of: cam) }, id: \.self) { w in Button("Move to \(w)") { lib.move(cam, toWall: w) } }
+                            Button("Move to New Wall") { text = ""; moving = cam }
+                            if hasOwnLogin(cam) { Button("Change Login") { signing = cam } }
+                            Button("Remove") { removing = cam }
+                        }
                 }
             }
             .padding(8)
             Text(summary).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 16)
             if !lib.visible.isEmpty {
-                Text("Touch and hold a camera to rename, move or remove it.").font(.caption).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                Text("Touch and hold a camera to rename, move or remove it.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 14)
             }
         }
         .refreshable { for p in Players.wall.values { p.wake() }; RootView.syncServers(lib); try? await Task.sleep(nanoseconds: 800_000_000) }
-        .sheet(item: $steering) { cam in PTZSetupForm(cam: cam) { steering = nil }.environmentObject(lib) }
-        .sheet(item: $signing) { cam in ChangeLoginForm(cam: cam).environmentObject(lib) }
-        .sheet(isPresented: $buying) { PlusScreen() }
+        .sheet(item: $steering) { cam in PTZSetupForm(cam: cam) { steering = nil }.environmentObject(lib).lockCovered() }
+        .sheet(item: $signing) { cam in ChangeLoginForm(cam: cam).environmentObject(lib).lockCovered() }
+        .sheet(isPresented: $buying) { PlusScreen().lockCovered() }
         .alert("Rename camera", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $text)
             Button("Rename") { if let c = renaming { lib.rename(c, text) }; renaming = nil }

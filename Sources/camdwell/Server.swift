@@ -331,8 +331,12 @@ final class Server {
     let store: Store
     private var feeds = [String: Feed]()
     private let lock = NSLock()
-    private var failures = 0
-    private var lockedUntil = 0.0
+    /// Wrong passwords, counted per remote address (the socket's own, never a header the caller can set) and over the whole server.
+    private var strikes = [String: (times: [Double], until: Double)]()
+    private var allStrikes = [Double]()
+    /// The newest turn-and-zoom order of each camera, and the lock that lets one at a time reach it: an older order that
+    /// was overtaken while it waited is not sent at all.
+    private var ptzOrder = [String: Int](), ptzGate = [String: NSLock]()
     private var rec: Recording?
     /// The full-quality recording, when a folder has been chosen for it, and the connections that feed it.
     private var vault: Vault?
@@ -554,7 +558,7 @@ final class Server {
 
     // MARK: answering
 
-    struct Request { let method: String; let path: String; let query: [String: String]; let headers: [String: String]; let body: Data; let fd: Int32 }
+    struct Request { let method: String; let path: String; let query: [String: String]; let headers: [String: String]; let body: Data; let fd: Int32; var from = "" }
 
     func send(_ r: Request, _ status: String = "200 OK", type: String = "application/json", extra: [String] = [], _ body: Data) {
         // a picture that may be kept says so; anything else is never kept, and is never told both
@@ -577,6 +581,27 @@ final class Server {
         return nil
     }
     private func signedIn(_ r: Request) -> Bool { token(r).map { t in store.current().sessions.contains { sameText($0, t) } } ?? false }
+
+    /// Whether this address has used up its wrong passwords (five, then five minutes' wait), or the whole server has seen
+    /// far too many from everywhere at once (the backstop against a guesser who changes address).
+    private func locked(_ r: Request) -> Bool {
+        let now = Date().timeIntervalSince1970
+        lock.lock(); defer { lock.unlock() }
+        allStrikes.removeAll { $0 < now - 300 }
+        return now < (strikes[r.from]?.until ?? 0) || allStrikes.count >= 40
+    }
+    private func wrongPassword(_ r: Request) {
+        let now = Date().timeIntervalSince1970
+        lock.lock(); defer { lock.unlock() }
+        // old counts fade after five minutes, and the table cannot grow without end
+        if strikes.count > 2000 { strikes = strikes.filter { $0.value.until > now || ($0.value.times.last ?? 0) > now - 300 } }
+        var e = strikes[r.from] ?? (times: [], until: 0)
+        e.times.removeAll { $0 < now - 300 }
+        e.times.append(now)
+        if e.times.count >= 5 { e.times = []; e.until = now + 300 }
+        strikes[r.from] = e
+        allStrikes.append(now)
+    }
 
     private func newSession(_ r: Request) -> [String] {
         let t = randomHex(32)
@@ -641,21 +666,20 @@ final class Server {
             // the tracker's door: no session, the rule's token is the key (as with Surveillance Station)
             hookIntake(r); return
         case ("POST", "/api/signin"):
-            let now = Date().timeIntervalSince1970
-            lock.lock(); let locked = now < lockedUntil; lock.unlock()
-            if locked { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
+            if locked(r) { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
             let p = body(r)["password"] as? String ?? ""
             if !needsSetup, sameText(passwordHash(p, salt: s.salt), s.passwordHash) {
-                lock.lock(); failures = 0; lock.unlock()
+                lock.lock(); strikes[r.from] = nil; lock.unlock()
                 json(r, ["ok": true], extra: newSession(r))
             } else {
-                lock.lock(); failures += 1; if failures >= 5 { failures = 0; lockedUntil = now + 300 }; lock.unlock()
+                wrongPassword(r)
                 fail(r, "401 Unauthorized", "That password is not right.")
             }
             return
         default: break
         }
-        guard !needsSetup, signedIn(r) else { fail(r, "401 Unauthorized", "Sign in first."); return }
+        // `signedOut` lets the page tell an ended sign-in from a wrong password typed into a form (also a 401)
+        guard !needsSetup, signedIn(r) else { json(r, ["error": "Sign in first.", "signedOut": true], status: "401 Unauthorized"); return }
         switch (r.method, r.path) {
         case ("POST", "/api/signout"):
             if let t = token(r) { store.updateSettings { $0.sessions.removeAll { $0 == t } } }
@@ -673,12 +697,13 @@ final class Server {
             let b = body(r)
             let url = (b["url"] as? String ?? "").trimmingCharacters(in: .whitespaces)
             guard url.lowercased().hasPrefix("rtsp://"), let u = URL(string: url), let host = u.host else { fail(r, "400 Bad Request", "A stream address starts with rtsp://"); return }
+            guard !store.all().contains(where: { $0.mainURL == url }) else { fail(r, "409 Conflict", "That stream address is already in Camdwell."); return }
             let c = Credentials(user: b["user"] as? String ?? u.user ?? "", password: b["password"] as? String ?? u.password ?? "", allowPlain: true)
             let probe = CameraLogin.describe(url, c.user.isEmpty ? nil : c)
             guard probe.status == 200 else {
                 fail(r, "400 Bad Request", probe.status == 401 ? "The camera refused the username or password." : probe.status == 0 ? "Nothing answered at that address." : "The camera answered \(probe.status) for that address."); return
             }
-            let name = (b["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Camera " + (host.split(separator: ".").last.map(String.init) ?? host)
+            let name = (b["name"] as? String).map { String($0.trimmingCharacters(in: .whitespaces).prefix(60)) }.flatMap { $0.isEmpty ? nil : $0 } ?? "Camera " + (host.split(separator: ".").last.map(String.init) ?? host)
             store.update { $0.append(Camera(id: UUID().uuidString, name: name, ip: host, maker: nil, model: nil, mac: nil, picture: 0, mainURL: url, subURL: url,
                                             user: c.user, password: c.password, onvif: nil, ptzService: nil, ptzProfile: nil)) }
             sync()
@@ -686,6 +711,7 @@ final class Server {
         case ("POST", "/api/rename"):
             let b = body(r)
             guard let id = b["id"] as? String, let name = (b["name"] as? String)?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { fail(r, "400 Bad Request", "A name is needed."); return }
+            guard store.all().contains(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
             store.update { cs in if let i = cs.firstIndex(where: { $0.id == id }) { cs[i].name = String(name.prefix(60)) } }
             json(r, ["ok": true])
         case ("POST", "/api/camera-detect"):
@@ -699,6 +725,7 @@ final class Server {
             let wall = ((b["wall"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
             guard wall.count <= 40 else { fail(r, "400 Bad Request", "That name is too long."); return }
             let only = b["liveOnly"] as? Bool
+            guard store.all().contains(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
             store.update { cs in if let i = cs.firstIndex(where: { $0.id == id }) {
                 cs[i].group = wall.isEmpty || wall == "Home" ? nil : wall
                 if let only { cs[i].liveOnly = only ? true : nil }
@@ -707,6 +734,7 @@ final class Server {
             json(r, ["ok": true])
         case ("POST", "/api/remove"):
             let id = body(r)["id"] as? String ?? ""
+            guard store.all().contains(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
             store.update { $0.removeAll { $0.id == id } }
             sync()
             events.drop(camera: id)
@@ -912,7 +940,9 @@ final class Server {
             sound(r, String(r.path.dropFirst(7)))
         case ("POST", "/api/password"):
             let b = body(r), cur = store.current()
-            guard sameText(passwordHash(b["old"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { fail(r, "401 Unauthorized", "The current password is not right."); return }
+            // a stolen session must not be able to guess the password here either
+            if locked(r) { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
+            guard sameText(passwordHash(b["old"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { wrongPassword(r); fail(r, "401 Unauthorized", "The current password is not right."); return }
             guard let n = b["new"] as? String, n.count >= 8 else { fail(r, "400 Bad Request", "Choose a password of at least 8 characters."); return }
             let salt = randomHex(16)
             store.updateSettings { $0.salt = salt; $0.passwordHash = passwordHash(n, salt: salt); $0.sessions = [] }     // every browser is signed out
@@ -926,22 +956,35 @@ final class Server {
             let b = body(r)
             if let c = chanPTZFor(b["id"] as? String ?? "") {
                 func v(_ k: String) -> Double { min(max((b[k] as? Double) ?? 0, -1), 1) }
-                let ok = (b["preset"] as? String).map { c.goto(preset: $0) } ?? (b["stop"] as? Bool == true ? c.stop() : c.move(pan: v("pan"), tilt: v("tilt"), zoom: v("zoom")))
+                let ok = ptzOnce(b["id"] as? String ?? "") { (b["preset"] as? String).map { c.goto(preset: $0) } ?? (b["stop"] as? Bool == true ? c.stop() : c.move(pan: v("pan"), tilt: v("tilt"), zoom: v("zoom"))) }
                 if ok { json(r, ["ok": true]) } else { fail(r, "502 Bad Gateway", "The recorder did not accept that.") }
                 return
             }
             guard let (c, _, svc, profile) = ptzFor(b["id"] as? String ?? "") else { fail(r, "404 Not Found", "That camera cannot turn."); return }
-            var ok = false
-            if let p = b["preset"] as? String { ok = c.goto(service: svc, profile: profile, preset: p) }
-            else if b["stop"] as? Bool == true { ok = c.stop(service: svc, profile: profile) }
-            else {
-                func v(_ k: String) -> Double { min(max((b[k] as? Double) ?? 0, -1), 1) }
-                ok = c.move(service: svc, profile: profile, pan: v("pan"), tilt: v("tilt"), zoom: v("zoom"))
+            func v(_ k: String) -> Double { min(max((b[k] as? Double) ?? 0, -1), 1) }
+            // the page sends the order again every few seconds while a button is held: five seconds each, so a page
+            // that goes away leaves the camera moving for a few seconds at most
+            let ok = ptzOnce(b["id"] as? String ?? "") {
+                if let p = b["preset"] as? String { return c.goto(service: svc, profile: profile, preset: p) }
+                if b["stop"] as? Bool == true { return c.stop(service: svc, profile: profile) }
+                return c.move(service: svc, profile: profile, pan: v("pan"), tilt: v("tilt"), zoom: v("zoom"), timeout: 5)
             }
             if ok { json(r, ["ok": true]) } else { fail(r, "502 Bad Gateway", "The camera did not accept that.") }
         default:
             fail(r, "404 Not Found", "There is nothing at that address.")
         }
+    }
+
+    /// Sends one turn-and-zoom order, one at a time per camera, in the order they arrived. An order that a newer one overtook
+    /// while it waited is dropped (a move that a stop has already followed must not start the camera again).
+    private func ptzOnce(_ id: String, _ send: () -> Bool) -> Bool {
+        lock.lock()
+        let mine = (ptzOrder[id] ?? 0) + 1; ptzOrder[id] = mine
+        let gate = ptzGate[id] ?? NSLock(); ptzGate[id] = gate
+        lock.unlock()
+        gate.lock(); defer { gate.unlock() }
+        lock.lock(); let newest = ptzOrder[id] == mine; lock.unlock()
+        return newest ? send() : true
     }
 
     /// The way to turn a camera through its recorder, for a camera set up that way.
@@ -1333,11 +1376,13 @@ final class Server {
     /// six cameras with a connection each would leave none for anything else. Each piece is labelled:
     /// kind (1 byte), which camera (1 byte), length (4 bytes), then the piece itself.
     /// Kinds: 1 = this camera starts, the piece is the video format; 0 = video; 2 = this camera stopped, the piece is
-    /// a sentence to show (or empty); 3 = the moment the recording being played began; 9 = nothing, still here.
+    /// a sentence to show (or empty); 3 = the moment the recording being played began; 4 = there is no such camera (the
+    /// sentence says so, and the camera list the page holds is out of date); 9 = nothing, still here.
     private func mux(_ r: Request) {
         let known = Set(store.all().map { $0.id })
-        let ids = (r.query["ids"] ?? "").split(separator: ",").map(String.init).filter { known.contains($0) }.prefix(64)
-        guard !ids.isEmpty else { fail(r, "404 Not Found", "No cameras were asked for."); return }
+        // a camera that is not here keeps its place (the page matches pieces to tiles by position) and is told so
+        let ids = Array((r.query["ids"] ?? "").split(separator: ",", omittingEmptySubsequences: false).map(String.init).prefix(64))
+        guard !ids.isEmpty, ids != [""] else { fail(r, "404 Not Found", "No cameras were asked for."); return }
         let t = moment(r), rate = speed(r), full = r.query["q"] == "full"
         guard tcpWrite(r.fd, Data("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n".utf8)) else { return }
         let wl = NSLock()
@@ -1352,6 +1397,7 @@ final class Server {
         }
         let g = DispatchGroup()
         for (i, id) in ids.enumerated() {
+            guard known.contains(id) else { _ = emit(4, i, Data("This camera is not on this server any more.".utf8)); continue }
             g.enter()
             Thread.detachNewThread { [self] in
                 defer { g.leave() }
@@ -1491,7 +1537,20 @@ final class Server {
         ops.waitUntilAllOperationsAreFinished()
         if !added.isEmpty {
             let ips = Set(added.map { $0.ip })
-            store.update { cs in cs.removeAll { ips.contains($0.ip) }; cs += added.sorted { ($0.ip, $0.picture) < ($1.ip, $1.picture) } }
+            // a device logged into again keeps everything the person set up on its cameras (wall, view-only, movement,
+            // turn and zoom, recorder); only what the login itself finds is replaced
+            store.update { cs in
+                let old = cs
+                cs.removeAll { ips.contains($0.ip) }
+                cs += added.sorted { ($0.ip, $0.picture) < ($1.ip, $1.picture) }.map { n in
+                    guard var m = old.first(where: { $0.ip == n.ip && $0.picture == n.picture }) else { return n }
+                    m.maker = n.maker; m.model = n.model; m.mac = n.mac; m.mainURL = n.mainURL; m.subURL = n.subURL
+                    m.user = n.user; m.password = n.password
+                    // turn and zoom set up through a relay's own address is not found by this login: it stays
+                    if m.ptzHost == nil { m.onvif = n.onvif; m.ptzService = n.ptzService; m.ptzProfile = n.ptzProfile }
+                    return m
+                }
+            }
             // a login or address may have changed: restart those feeds
             lock.lock(); for c in added { feeds[c.id]?.stop(); feeds[c.id] = nil }; lock.unlock()
             sync()
@@ -1571,7 +1630,7 @@ final class Server {
                 if target.count > 1 { for kv in target[1].split(separator: "&") { let p = kv.split(separator: "=", maxSplits: 1); if p.count == 2 { query[String(p[0])] = String(p[1]).removingPercentEncoding ?? "" } } }
                 // a web page on another site must not be able to give orders to this server through the visitor's browser
                 if parts[0] != "GET", let o = headers["origin"], let host = headers["host"], !o.hasSuffix("//" + host) { _ = tcpWrite(c.fd, Data("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".utf8)); return }
-                self.handle(Request(method: String(parts[0]), path: String(target.first ?? "/"), query: query, headers: headers, body: body.prefix(need), fd: c.fd))
+                self.handle(Request(method: String(parts[0]), path: String(target.first ?? "/"), query: query, headers: headers, body: body.prefix(need), fd: c.fd, from: c.from))
             }
         }
     }

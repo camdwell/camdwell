@@ -74,7 +74,16 @@ struct CamdwellApp: App {
                 CommandGroup(replacing: .importExport) {
                     Button("Export Camera List…") { CamdwellApp.exportList(delegate.lib) }
                 }
+                CamdwellCommands(lib: delegate.lib)
             }
+    }
+
+    /// Tells the user a file could not be written, and why.
+    static func report(_ what: String, _ error: Error) {
+        let a = NSAlert()
+        a.messageText = what
+        a.informativeText = error.localizedDescription
+        a.runModal()
     }
 
     /// Saves the camera list as a file that Camdwell on an iPhone or iPad can bring in (Settings there).
@@ -83,7 +92,45 @@ struct CamdwellApp: App {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "Camdwell cameras.json"
         panel.message = "Cameras that need no login come across with their names and walls. Logins kept in this Mac's Keychain are not in the file."
-        if panel.runModal() == .OK, let url = panel.url { try? d.write(to: url, options: .atomic) }
+        if panel.runModal() == .OK, let url = panel.url {
+            do { try d.write(to: url, options: .atomic) } catch { report("The camera list could not be saved", error) }
+        }
+    }
+}
+
+/// What the Camera and Wall menus in the menu bar act on: the camera open large, and the wall on screen. The wall view fills it in.
+final class WallCommands: ObservableObject {
+    static let shared = WallCommands()
+    @Published var open: SavedCamera?
+    /// True while the wall (not the setup pages) is on screen.
+    @Published var shown = false
+    var rename: (SavedCamera) -> Void = { _ in }
+    var move: (SavedCamera, String) -> Void = { _, _ in }
+    var moveToNew: (SavedCamera) -> Void = { _ in }
+    var remove: (SavedCamera) -> Void = { _ in }
+    var renameWall: () -> Void = {}
+}
+
+struct CamdwellCommands: Commands {
+    @ObservedObject var lib: Library
+    @ObservedObject private var wc = WallCommands.shared
+
+    var body: some Commands {
+        CommandMenu("Camera") {
+            Button("Rename…") { if let c = wc.open { wc.rename(c) } }.disabled(wc.open == nil)
+            Menu("Move to Wall") {
+                ForEach(lib.walls, id: \.self) { w in
+                    Button(w) { if let c = wc.open { wc.move(c, w) } }.disabled(wc.open.map { lib.group(of: $0) == w } ?? true)
+                }
+                Divider()
+                Button("New Wall…") { if let c = wc.open { wc.moveToNew(c) } }
+            }.disabled(wc.open == nil)
+            Divider()
+            Button("Remove from Camdwell…") { if let c = wc.open { wc.remove(c) } }.disabled(wc.open == nil)
+        }
+        CommandMenu("Wall") {
+            Button("Rename This Wall…") { wc.renameWall() }.disabled(!wc.shown || lib.wall == "Home")
+        }
     }
 }
 
@@ -124,6 +171,11 @@ struct WallView: View {
     @AppStorage("tilesAcross") private var across = 0
     @State private var newWall = ""
     @State private var showEvents = false
+    @State private var removing: SavedCamera?
+    @State private var renamingWall = false
+    @State private var newWallName = ""
+    /// Read here so that the strip appears and goes the moment recording is switched on or off.
+    @AppStorage("record") private var recording = true
 
     var body: some View {
         ZStack {
@@ -146,21 +198,31 @@ struct WallView: View {
                                     TileView(cam: cam, player: lib.player(cam), large: false)
                                         .aspectRatio(16 / 9, contentMode: .fit)
                                         .onTapGesture { enlarged = cam }
+                                        // a tile opens with Return or Space too, and VoiceOver sees it as a button
+                                        .focusable()
+                                        .onKeyPress(.return) { enlarged = cam; return .handled }
+                                        .onKeyPress(.space) { enlarged = cam; return .handled }
+                                        .accessibilityElement(children: .ignore)
+                                        .accessibilityLabel(cam.name)
+                                        .accessibilityAddTraits(.isButton)
+                                        .accessibilityAction { enlarged = cam }
                                         .contextMenu {
                                             Button("Rename…") { newName = cam.name; renaming = cam }
                                             Button("Move to Another Wall…") { newWall = lib.group(of: cam); moving = cam }
                                             Menu("Movement on This Camera") {
-                                                let id = cam.id.uuidString, now = Detection.level(id)
-                                                ForEach([("", "The Same as the Other Cameras"), ("low", "Only Large Movement"), ("medium", "Normal"), ("high", "Small Movement Too"), ("off", "Nothing: Leave This Camera Out")], id: \.0) { v, title in
-                                                    Button((now == v ? "✓ " : "    ") + title) { Detection.setLevel(id, v) }
-                                                }
+                                                let id = cam.id.uuidString
+                                                Picker("Movement", selection: Binding(get: { Detection.level(id) }, set: { Detection.setLevel(id, $0) })) {
+                                                    ForEach([("", "The Same as the Other Cameras"), ("low", "Only Large Movement"), ("medium", "Normal"), ("high", "Small Movement Too"), ("off", "Nothing: Leave This Camera Out")], id: \.0) { v, title in
+                                                        Text(title).tag(v)
+                                                    }
+                                                }.pickerStyle(.inline)
                                             }
                                             if cam.mainURL != nil, cam.server == nil { Button("Turn and Zoom…") { steering = cam } }
                                             if cam.mainURL == nil {
                                                 Button("Open This Camera's Own Settings Page") { if let u = URL(string: "http://\(cam.ip)") { NSWorkspace.shared.open(u) } }
                                             }
                                             Divider()
-                                            Button("Remove from Camdwell", role: .destructive) { lib.remove(cam) }
+                                            Button("Remove from Camdwell…", role: .destructive) { removing = cam }
                                         }
                                         .help("Click to see \(cam.name) large. Right-click to rename or remove it.")
                                 }
@@ -171,21 +233,21 @@ struct WallView: View {
                     }
                 }
                 // the recording strip belongs only to walls that are actually recorded here, not to view-only walls from a recorder
-                if UserDefaults.standard.bool(forKey: "record"), lib.visible.contains(where: { lib.alwaysOn($0) }) {
+                if recording, lib.visible.contains(where: { lib.alwaysOn($0) }) {
                     RecordingNotice()
-                    TimelineBar(camOpen: enlarged != nil).padding(.horizontal, 10).padding(.bottom, 10)
+                    TimelineBar(camOpen: enlarged != nil && lib.visible.count > 1).padding(.horizontal, 10).padding(.bottom, 10)
                 }
             }
         }
+        // the system's own controls over the black picture area draw their dark look whatever the window's appearance (the toolbar is not touched)
+        .environment(\.colorScheme, .dark)
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 if lib.walls.count > 1 {
                     Menu {
-                        ForEach(lib.walls, id: \.self) { w in
-                            Button { enlarged = nil; lib.show(wall: w) } label: {
-                                Label(w, systemImage: w == lib.wall ? "checkmark" : "")
-                            }
-                        }
+                        Picker("Wall", selection: Binding(get: { lib.wall }, set: { w in enlarged = nil; lib.show(wall: w) })) {
+                            ForEach(lib.walls, id: \.self) { w in Text(w).tag(w) }
+                        }.pickerStyle(.inline)
                     } label: {
                         Label(lib.wall, systemImage: "rectangle.grid.2x2").labelStyle(.titleAndIcon)
                     }.help("Choose which wall to show")
@@ -217,19 +279,39 @@ struct WallView: View {
         }
         .navigationTitle(title)
         .onAppear {
+            // the menu bar's Camera and Wall menus act through these
+            let wc = WallCommands.shared
+            wc.shown = true
+            wc.rename = { cam in newName = cam.name; renaming = cam }
+            wc.move = { cam, w in lib.move(cam, toWall: w); enlarged = nil }
+            wc.moveToNew = { cam in newWall = lib.group(of: cam); moving = cam }
+            wc.remove = { cam in removing = cam }
+            wc.renameWall = { newWallName = lib.wall; renamingWall = true }
+            wc.open = enlarged
             #if DEVTOOLS
             if let i = DevTest.arg("--dev-enlarge").flatMap({ Int($0) }) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 8) { if i < lib.visible.count { enlarged = lib.visible[i] } }
             }
             #endif
         }
+        .onChange(of: enlarged) { _, cam in WallCommands.shared.open = cam }
+        .onDisappear { WallCommands.shared.shown = false; WallCommands.shared.open = nil }
+        .confirmationDialog("Remove \(removing?.name ?? "this camera") from Camdwell?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { cam in
+            Button("Remove", role: .destructive) { if enlarged?.id == cam.id { enlarged = nil }; lib.remove(cam); removing = nil }
+            Button("Cancel", role: .cancel) { removing = nil }
+        } message: { _ in Text("The camera itself is not changed. Its saved login and its events are removed from this Mac.") }
+        .alert("Rename This Wall", isPresented: $renamingWall) {
+            TextField("Wall name", text: $newWallName)
+            Button("Rename") { lib.renameWall(lib.wall, to: newWallName) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Home, the main wall, keeps its name.") }
         .sheet(item: $steering) { cam in PTZSetupForm(cam: cam) { steering = nil }.environmentObject(lib).formStyle(.grouped).frame(width: 460, height: 420) }
         .alert("Which wall should this camera be on?", isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } })) {
             TextField("Wall name", text: $newWall)
-            Button("Move") { if let c = moving { lib.move(c, toWall: newWall) }; moving = nil }
+            Button("Move") { if let c = moving { lib.move(c, toWall: newWall); if enlarged?.id == c.id { enlarged = nil } }; moving = nil }
             Button("Cancel", role: .cancel) { moving = nil }
         } message: { Text("Type a new name to make a new wall. Home is the main wall.") }
-        .alert("Rename camera", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+        .alert("Rename Camera", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
             Button("Rename") { if let c = renaming { lib.rename(c, newName) }; renaming = nil }
             Button("Cancel", role: .cancel) { renaming = nil }
@@ -269,7 +351,7 @@ struct RecordingNotice: View {
             }
             .font(.callout).foregroundStyle(.black)
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(Color.orange, in: .rect(cornerRadius: 10))
+            .background(Color.orange, in: .rect(cornerRadius: 12))
             .padding(.horizontal, 10).padding(.bottom, 8)
         }
     }
@@ -293,16 +375,16 @@ struct TileView: View {
                     StreamView(player: under)
                 } else {
                     VStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(waiting ?? player.status).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 12)
+                        ProgressView().controlSize(.small).tint(.white.opacity(0.7))
+                        Text(waiting ?? player.status).font(.caption).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center).padding(.horizontal, 12)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             HStack(spacing: 6) {
-                Text(cam.name).font(.system(size: large ? 14 : 11, weight: .semibold)).lineLimit(1)
+                Text(cam.name).font(.system(size: large ? 14 : 11, weight: .semibold)).lineLimit(1).truncationMode(.middle).layoutPriority(1).help(cam.name)
                 if !player.trouble.isEmpty {
-                    Label(player.trouble, systemImage: "exclamationmark.triangle.fill").font(.system(size: large ? 12 : 10, weight: .semibold)).foregroundStyle(.yellow).lineLimit(1)
+                    Label(player.trouble, systemImage: "exclamationmark.triangle.fill").font(.system(size: large ? 12 : 10, weight: .semibold)).foregroundStyle(.yellow).lineLimit(1).truncationMode(.tail)
                         .help("This camera sends a complete picture only now and then, so its tile is slow to appear. In the camera's own settings, set the \"I-frame interval\" (or \"GOP\") of this stream to about twice its frame rate.")
                 }
             }
@@ -324,14 +406,20 @@ extension EnlargedView {
         let name = "\(cam.name.replacingOccurrences(of: "/", with: "-")) \(f.string(from: Date())).jpg"
         if share {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-            guard (try? d.write(to: url)) != nil, let w = NSApp.keyWindow, let v = w.contentView else { return }
+            do { try d.write(to: url) } catch { CamdwellApp.report("The snapshot could not be prepared for sharing", error); return }
+            // the picture belongs to whichever window has the camera, even when focus is in a menu or a panel
+            guard let w = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first, let v = w.contentView else { try? FileManager.default.removeItem(at: url); return }
             let at = v.convert(w.mouseLocationOutsideOfEventStream, from: nil)
             NSSharingServicePicker(items: [url]).show(relativeTo: NSRect(x: at.x, y: at.y, width: 1, height: 1), of: v, preferredEdge: .minY)
+            // the chosen service has read the file long before this; the temporary copy is not left lying about
+            DispatchQueue.main.asyncAfter(deadline: .now() + 600) { try? FileManager.default.removeItem(at: url) }
         } else {
             let panel = NSSavePanel()
             panel.nameFieldStringValue = name
             panel.allowedContentTypes = [.jpeg]
-            if panel.runModal() == .OK, let url = panel.url { try? d.write(to: url, options: .atomic) }
+            if panel.runModal() == .OK, let url = panel.url {
+                do { try d.write(to: url, options: .atomic) } catch { CamdwellApp.report("The snapshot could not be saved", error) }
+            }
         }
     }
 }
@@ -382,7 +470,7 @@ struct EnlargedView: View {
                         .keyboardShortcut(.rightArrow, modifiers: []).help("The next camera on the wall (→)").accessibilityLabel("Next camera")
                 }
                 if player.hasSound {
-                    Toggle(isOn: $sound) { Label(sound ? "Sound On" : "Sound Off", systemImage: sound ? "speaker.wave.2.fill" : "speaker.slash.fill") }
+                    Toggle(isOn: $sound) { Label(sound ? "Sound On" : "Sound Off", systemImage: sound ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: 92, alignment: .leading) }
                         .toggleStyle(.button).keyboardShortcut("m", modifiers: [])
                         .help(pb.live || pb.rate == 1 ? "Hear this camera (M)" : "Sound plays at normal speed only")
                 }
@@ -392,21 +480,23 @@ struct EnlargedView: View {
                 } label: { Label("Snapshot", systemImage: "camera") }
                 .fixedSize().disabled(!pb.live || !player.live).help("Save or share the live picture as it is now")
                 if lighter {
-                    Label("Showing the lighter picture", systemImage: "wifi.exclamationmark").font(.callout).foregroundStyle(.yellow)
+                    Label("Showing the lighter picture", systemImage: "wifi.exclamationmark").font(.callout).foregroundStyle(.yellow).lineLimit(1)
                         .help("This camera's full-quality picture is not arriving fast enough to play, usually because its Wi-Fi or network link is slow or several programs are watching it at once. Camdwell is showing its lighter picture instead.")
                 }
                 if fuller {
-                    Label("This recorder keeps no lighter footage", systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+                    Label("This recorder has only full-quality footage for this camera.", systemImage: "info.circle").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
-                Text(EnlargedView.about(cam)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                // the first thing to give way when the window is narrow
+                Text(EnlargedView.about(cam)).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
                 if player.live || !pb.live {
                     Text(StreamChoice.words(quality: quality, picture: player.picture, kbps: player.kbps)).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
                         .help("The stream now playing, the size of its picture, and how much data it is using")
                 }
                 if canSwap {
                     // two buttons like the others in this row: a segmented control's unchosen half cannot be seen on the dark bar
-                    let chosen = (recorded && pref.isEmpty) || wantHD ? "hd" : "sd"
+                    // while the lighter picture stands in for HD, SD is what is playing
+                    let chosen = lighter && !recorded ? "sd" : ((recorded && pref.isEmpty) || wantHD ? "hd" : "sd")
                     HStack(spacing: 4) {
                         ForEach(["hd", "sd"], id: \.self) { q in
                             Toggle(q.uppercased(), isOn: Binding(get: { chosen == q }, set: { on in if on, chosen != q { pref = q; swap() } }))
@@ -431,8 +521,8 @@ struct EnlargedView: View {
                     } else {
                         Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
                         DatePicker("", selection: $lookWhen, in: ...Date()).labelsHidden().datePickerStyle(.field)
-                        Button("Play recording") { playRecorded() }
-                        ForEach([("-1m", -60.0), ("-15m", -900.0), ("-1h", -3600.0), ("-1d", -86400.0)], id: \.0) { label, dt in
+                        Button("Play Recording") { playRecorded() }
+                        ForEach([("−1 min", -60.0), ("−15 min", -900.0), ("−1 hour", -3600.0), ("−1 day", -86400.0)], id: \.0) { label, dt in
                             Button(label) { lookWhen = Date().addingTimeInterval(dt); playRecorded() }.buttonStyle(.bordered)
                         }
                     }
@@ -530,6 +620,8 @@ struct RecordingSettings: View {
     @State private var perDay: Int64? = Recorder.shared.bytesPerDay()
     @State private var used = Recorder.shared.bytesOnDisk
     @State private var confirm = false
+    /// The folder recordings were kept in before the last change of place, while it still holds footage Camdwell no longer looks after.
+    @State private var left: String?
     private let tick = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
 
     private func refresh() { place = rec.place; perDay = rec.bytesPerDay(); used = rec.bytesOnDisk }
@@ -541,8 +633,9 @@ struct RecordingSettings: View {
         p.message = "Choose a disk or folder for recordings: this Mac, an external drive, or a network share you have connected in Finder."
         p.directoryURL = URL(fileURLWithPath: "/Volumes")
         if p.runModal() == .OK, let u = p.url {
+            let before = place.path
             rec.use(folder: Recorder.folder(inside: u))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { refresh() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { refresh(); if place.path != before { left = before } }
         }
     }
 
@@ -575,12 +668,21 @@ struct RecordingSettings: View {
                         Text(place.path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 260, alignment: .trailing)
                         HStack {
                             Button("Choose…") { choose() }
-                            Button("Use This Mac") { rec.use(folder: nil); DispatchQueue.main.asyncAfter(deadline: .now() + 1) { refresh() } }
+                            Button("Use This Mac") {
+                                let before = place.path
+                                rec.use(folder: nil)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { refresh(); if place.path != before { left = before } }
+                            }
                                 .disabled(place.path == Recorder.defaultFolder.path)
                         }
                     }
                 }
                 .disabled(!record)
+                Text("If you record somewhere else, the earlier footage stays where it was. Camdwell no longer shows it or clears it away.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let left, left != place.path {
+                    Button("Show the Old Folder in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: left)]) }
+                }
                 Picker("Keep for", selection: $days) {
                     ForEach([1.0, 2, 3, 7, 14, 30, 60, 90], id: \.self) { Text(dayText($0)).tag($0) }
                 }

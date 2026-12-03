@@ -15,6 +15,11 @@ import StoreKit
     @Published private(set) var product: Product?
     @Published var note = ""
     @Published private(set) var busy = false
+    /// True while the price is being asked for again.
+    @Published private(set) var loading = false
+    /// False until the App Store has answered once about what this Apple account owns: until then no tile is locked
+    /// (a buyer must not see locks for a moment), though the purchase screen still says what is known.
+    @Published private(set) var known = false
     /// The limit applies only on a device where the purchase has actually been offered: a copy of the app that the
     /// App Store has never shown the product to (a test build before the product exists) is not held to it.
     @AppStorage("plusOffered") private var offered = false
@@ -30,13 +35,13 @@ import StoreKit
         #if DEVTOOLS
         if let p = Plus.pretend { return p == "unlocked" }
         #endif
-        return unlocked || !offered
+        return unlocked || !offered || !known
     }
 
     func start() {
         guard updates == nil else { return }
         updates = Task { for await t in Transaction.updates { if case .verified(let v) = t { await v.finish() }; await self.refresh() } }
-        Task { await self.load(); await self.refresh() }
+        Task { await self.refresh(); await self.load() }       // what is owned first: asking for the price can wait on the network
     }
 
     private func load() async {
@@ -50,12 +55,16 @@ import StoreKit
         }
         if unlocked != has { unlocked = has }
         UserDefaults.standard.set(has, forKey: "plusOwned")
+        // the purchase that was waiting for approval has come through
+        if has, note.hasPrefix("The purchase is waiting") { note = "" }
+        if !known { known = true }
     }
 
     /// Asks the App Store again for the price when it has not answered yet (the purchase screen was opened again).
     func again() {
-        guard updates != nil, product == nil else { return }
-        Task { await self.load(); await self.refresh() }
+        guard updates != nil, product == nil, !loading else { return }
+        loading = true
+        Task { await self.load(); await self.refresh(); loading = false }
     }
 
     func buy() {
@@ -84,8 +93,8 @@ import StoreKit
         Task {
             defer { busy = false }
             do { try await AppStore.sync(); await refresh(); note = unlocked ? "Restored. Every camera is unlocked." : "No earlier purchase was found on this Apple account." }
-            catch StoreKitError.userCancelled {}   // closing the sign-in is not an error
-            catch let e as SKError where e.code == .paymentCancelled {}
+            catch StoreKitError.userCancelled { note = "Nothing was restored." }   // closing the sign-in is not an error
+            catch let e as SKError where e.code == .paymentCancelled { note = "Nothing was restored." }
             catch { note = "The App Store could not be reached: \(error.localizedDescription)" }
         }
     }
@@ -117,7 +126,9 @@ struct PlusScreen: View {
                         Button { plus.buy() } label: { HStack { Text(plus.busy ? "Talking to the App Store…" : "Unlock for \(p.displayPrice)"); if plus.busy { ProgressView() } }.frame(maxWidth: .infinity) }
                             .buttonStyle(.borderedProminent).controlSize(.large).disabled(plus.busy)
                     } else {
-                        Text("The App Store has not answered with the price yet. Check the connection and open this screen again.").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Text("The App Store has not answered with the price yet. Check the connection and try again.").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button { plus.again() } label: { HStack { Text(plus.loading ? "Asking the App Store…" : "Try Again"); if plus.loading { ProgressView() } }.frame(maxWidth: .infinity) }
+                            .buttonStyle(.bordered).controlSize(.large).disabled(plus.loading)
                     }
                     Button("Restore an Earlier Purchase") { plus.restore() }.disabled(plus.busy)
                     if !plus.note.isEmpty { Text(plus.note).font(.callout).multilineTextAlignment(.center).foregroundStyle(.secondary) }

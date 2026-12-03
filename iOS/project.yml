@@ -48,7 +48,7 @@ targets:
           NSAllowsLocalNetworking: true
         NSPhotoLibraryAddUsageDescription: Camdwell saves the snapshots and videos you take of your cameras to Photos. It never reads your library.
         NSFaceIDUsageDescription: Camdwell uses Face ID to unlock itself when you have switched on Lock Camdwell in its settings.
-        NSLocalNetworkUsageDescription: Camdwell looks for cameras on your network and shows their video. Nothing leaves your network.
+        NSLocalNetworkUsageDescription: Camdwell looks for cameras on your network and shows their video. It talks only to your cameras, and to your own Camdwell server if you set one up.
         NSBonjourServices: ["_rtsp._tcp", "_onvif._tcp", "_axis-video._tcp", "_psia._tcp", "_camera._tcp"]
     settings:
       base:

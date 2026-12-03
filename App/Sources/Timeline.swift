@@ -61,16 +61,23 @@ struct RatePicker: View, Equatable {
     let set: (Double) -> Void
     static func == (a: RatePicker, b: RatePicker) -> Bool { a.rate == b.rate }
     var body: some View {
-        Picker("", selection: Binding(get: { rate }, set: { set($0) })) { Text("1×").tag(1.0); Text("4×").tag(4.0); Text("16×").tag(16.0) }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 120)
+        // separate buttons like the others in the bar: a segmented control's unchosen parts cannot be seen on the dark bar
+        HStack(spacing: 4) {
+            ForEach([1.0, 4.0, 16.0], id: \.self) { r in
+                Toggle("\(Int(r))×", isOn: Binding(get: { rate == r }, set: { on in if on { set(r) } })).toggleStyle(.button)
+                    .accessibilityLabel("Speed \(Int(r)) times")
+            }
+        }.fixedSize()
     }
 }
 
 /// One clock for every camera: drag to look back, press Live to return.
 struct TimelineBar: View {
     @EnvironmentObject var pb: Playback
-    /// With a camera open large the plain arrow keys move between cameras, so the ten-second steps take Shift.
+    /// With a camera open large (and another on the wall to step to) the plain arrow keys move between cameras, so the ten-second steps take Shift.
     var camOpen = false
+    /// The time under the pointer while it is over the bar.
+    @State private var hover: Double?
 
     var body: some View {
         let now = Date().timeIntervalSince1970
@@ -95,12 +102,22 @@ struct TimelineBar: View {
                 }
                 .frame(maxHeight: .infinity)
                 .contentShape(.rect)
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let p): hover = start + span * Double(min(max(p.x / max(w, 1), 0), 1))
+                    case .ended: hover = nil
+                    }
+                }
+                .help(hover.map { Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .standard) } ?? "Drag to look back through the recording")
+                .accessibilityElement()
+                .accessibilityLabel("Recording timeline")
+                .accessibilityValue(pb.live ? "Live" : Date(timeIntervalSince1970: pb.cursor).formatted(date: .abbreviated, time: .standard))
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { v in pb.scrub(to: start + span * Double(min(max(v.location.x / w, 0), 1)), final: false) }
                     .onEnded { v in pb.scrub(to: start + span * Double(min(max(v.location.x / w, 0), 1)), final: true); pb.playing = true })
             }
             .frame(height: 24)
-            Text(gb(Recorder.shared.bytesOnDisk) + " kept").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            Text("Recordings: " + gb(Recorder.shared.bytesOnDisk) + " on disk").font(.caption).monospacedDigit().foregroundStyle(.secondary)
                 .help("The recording, kept on the disk you chose in Settings and nowhere else")
             if pb.live {
                 Label("LIVE", systemImage: "dot.radiowaves.left.and.right").font(.callout.weight(.semibold)).foregroundStyle(.green)

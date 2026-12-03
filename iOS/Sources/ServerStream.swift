@@ -86,6 +86,8 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
         onClose?(why)
     }
 
+    /// Said on every tile of a server whose password it refused (one refusal is remembered for all of them).
+    static let refusedNote = "The server refused the saved password. Open Settings, Camdwell Server, to type it again."
     private static let accessNote = "Cloudflare Access is asking for a sign-in. Add this server's service token under Settings"
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -105,7 +107,7 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
             switch ServerLink.shared.signIn(ServerLink.base(of: url)) {
             case .ok: open()
             case .access: loginRefused = true; fail(ServerStream.accessNote)
-            case .wrongPassword: loginRefused = true; fail("the server refused the saved password")
+            case .wrongPassword: loginRefused = true; fail(ServerStream.refusedNote)
             case .locked: loginRefused = true; fail("the server is refusing sign-ins for five minutes after too many wrong passwords")
             case .needsSetup: loginRefused = true; fail("the server has no password yet")
             case .unreachable(let why): fail(why)
@@ -146,20 +148,21 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
     /// The video's settings, from the header the server sends first.
     private func header(_ b: ArraySlice<UInt8>) {
         func u16(_ i: Int) -> Int { Int(b[i]) << 8 | Int(b[i + 1]) }
-        if let p = Boxes.find("avcC", in: b), p + 8 <= b.endIndex {
+        if let p = Boxes.find("avcC", in: b) {
+            guard p + 8 <= b.endIndex else { fail("the server's video header is damaged"); return }
             let n = u16(p + 6)
             let s = p + 8
-            guard s + n + 3 <= b.endIndex else { return }
+            guard s + n + 3 <= b.endIndex else { fail("the server's video header is damaged"); return }
             let m = u16(s + n + 1), t = s + n + 3
-            guard t + m <= b.endIndex else { return }
+            guard t + m <= b.endIndex else { fail("the server's video header is damaged"); return }
             codec = .h264
             onParams?(.h264, [Data(b[s..<(s + n)]), Data(b[t..<(t + m)])])
         } else if let p = Boxes.find("hvcC", in: b) {
             var i = p + 23, sets = [Data]()
             for _ in 0..<3 {
-                guard i + 5 <= b.endIndex else { return }
+                guard i + 5 <= b.endIndex else { fail("the server's video header is damaged"); return }
                 let n = u16(i + 3)
-                guard i + 5 + n <= b.endIndex else { return }
+                guard i + 5 + n <= b.endIndex else { fail("the server's video header is damaged"); return }
                 sets.append(Data(b[(i + 5)..<(i + 5 + n)]))
                 i += 5 + n
             }
@@ -205,6 +208,7 @@ final class ServerSound: NSObject, URLSessionDataDelegate {
     private var status = 0
     private var channels = 1
     private var bytes = 0
+    private var retried = false
     /// Told, on any thread, what the user should know when sound is not arriving ("" when it is).
     var onNote: ((String) -> Void)?
 
@@ -244,6 +248,18 @@ final class ServerSound: NSObject, URLSessionDataDelegate {
         if recorded {
             aac = (h?.value(forHTTPHeaderField: "Content-Type") ?? "").contains("audio/mp4")
             rate = Int(h?.value(forHTTPHeaderField: "X-Rate") ?? "") ?? rate
+        }
+        if status == 401, !retried {
+            // the sign-in ran out: sign in again once (the same single request every tile shares), then ask again
+            retried = true
+            completionHandler(.cancel)
+            let base = ServerLink.base(of: url)
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                guard let self, self.session != nil else { return }
+                if ServerLink.shared.signIn(base) == .ok { self.stop(); self.start() }
+                else { self.onNote?("No sound: the server refused the saved password.") }
+            }
+            return
         }
         if ServerLink.isAccess(response.url) { onNote?("No sound: Cloudflare Access turned the request away.") }
         else if status != 200, !recorded { onNote?("No sound: the server answered \(status) for this camera's sound.") }
