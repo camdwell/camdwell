@@ -450,7 +450,8 @@ struct EnlargedView: View {
     var step: (Int) -> Void = { _ in }
     @StateObject private var player = LivePlayer()
     @AppStorage("sound") private var sound = false
-    @AppStorage(EnhancerSettings.keys.on) private var enhanceOn = false
+    /// This camera's own Enhance switch (kept by `EnhanceSwitch`).
+    @State private var enhanceOn = false
     @State private var enhancing = false
     /// The window is too narrow for every button's words: the buttons show their pictures only, so what the stream is
     /// (HD or SD, its size and how much data) stays readable in full.
@@ -598,6 +599,7 @@ struct EnlargedView: View {
         }
         .padding(.bottom, 8)
         .foregroundStyle(.white)
+        .modifier(EnhanceSwitch(camera: cam.id.uuidString, on: $enhanceOn))
         .onAppear {
             player.replayAs = cam.id.uuidString; player.enhanceFor = cam.id.uuidString
             player.replaySound = pb.rate == 1; hear()

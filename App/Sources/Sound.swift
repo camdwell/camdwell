@@ -192,16 +192,32 @@ final class SoundPlayer {
 /// The sound enhancer's switch and its five amounts, for the camera that is playing. The same panel serves the Mac
 /// and the iPhone, and what is chosen here is heard at once. Moving a slider gives the camera amounts of its own;
 /// until then it uses the usual ones.
+/// Keeps a view's Enhance switch the same as what is saved for its camera, both ways: each camera has a switch of
+/// its own, and the button over the picture and the one in the panel show the same thing.
+struct EnhanceSwitch: ViewModifier {
+    let camera: String
+    @Binding var on: Bool
+    func body(content: Content) -> some View {
+        content
+            .onAppear { on = EnhancerSettings.isOn(for: camera) }
+            .onChange(of: on) { _, now in if EnhancerSettings.isOn(for: camera) != now { EnhancerSettings.setOn(now, for: camera) } }
+            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
+                let saved = EnhancerSettings.isOn(for: camera)
+                if saved != on { on = saved }
+            }
+    }
+}
+
 struct EnhancerPanel: View {
     let camera: String
     let name: String
-    @AppStorage(EnhancerSettings.keys.on) private var on = false
+    @State private var on = false
     @State private var s = EnhancerSettings()
     @State private var own = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Toggle(isOn: $on) { Text("Enhance Sound").font(.headline) }
+            Toggle(isOn: $on) { Text("Enhance Sound").font(.headline) }.accessibilityLabel("Enhance the sound of \(name)")
             Text("Camera microphones are small and far from whoever is speaking. Adjust these while the camera is playing until it sounds right.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Group {
@@ -224,6 +240,7 @@ struct EnhancerPanel: View {
         }
         .padding(18)
         .onAppear { load() }
+        .modifier(EnhanceSwitch(camera: camera, on: $on))
     }
 
     private func load() { s = EnhancerSettings.saved(for: camera); own = EnhancerSettings.hasOwn(camera) }

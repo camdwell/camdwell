@@ -86,7 +86,8 @@ The detail is in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
   Voice Clarity, Loudness (quiet sound up, loud sound held back) and Rumble Cut. There is one usual setting for
   every camera on that device, and a camera can have amounts of its own: move a slider while that camera is open.
   Use the Usual gives a camera back the usual amounts, and Make These the Usual gives its amounts to every camera
-  without its own. It works on live and recorded sound and on videos saved on the iPhone, adds about a thirtieth
+  without its own. The Enhance switch is each camera's own as well: switching it on for one camera leaves the
+  others as they were. It works on live and recorded sound and on videos saved on the iPhone, adds about a thirtieth
   of a second of delay, and is done on your device. It starts switched off. Too much Noise Reduction muffles
   voices and chops the background: start low.
 - **Sound enhancer in the web page.** The large view in the page has the same Enhance button and the same five

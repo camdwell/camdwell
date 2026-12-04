@@ -34,12 +34,30 @@ public struct EnhancerSettings: Equatable {
     }
 
     // Cameras differ: one hisses, another is in a room that rings. So each camera can have amounts of its own, kept
-    // under its id. A camera without any uses the usual amounts above. The switch itself is one for all cameras.
+    // under its id. A camera without any uses the usual amounts above. Each camera has its own switch too: one
+    // camera's sound may need the enhancer and another's may be better left alone. A camera whose switch was never
+    // touched follows the usual one (`keys.on`, the one switch there was before cameras had their own).
     static let camerasKey = "enhanceCameras"
+    public static let switchesKey = "enhanceOnCameras"
 
-    /// The settings for one camera: its own amounts if it has any, the usual ones if not.
+    /// Whether the enhancer is on for this camera.
+    public static func isOn(for camera: String?, _ d: UserDefaults = .standard) -> Bool {
+        if let camera, let own = d.dictionary(forKey: switchesKey)?[camera] as? Bool { return own }
+        return d.bool(forKey: keys.on)
+    }
+
+    /// Switches the enhancer on or off for this camera alone.
+    public static func setOn(_ on: Bool, for camera: String, _ d: UserDefaults = .standard) {
+        var all = d.dictionary(forKey: switchesKey) ?? [:]
+        guard all[camera] as? Bool != on else { return }
+        all[camera] = on
+        d.set(all, forKey: switchesKey)
+    }
+
+    /// The settings for one camera: its own switch and amounts where it has them, the usual ones where not.
     public static func saved(for camera: String?, _ d: UserDefaults = .standard) -> EnhancerSettings {
         var s = saved(d)
+        s.on = isOn(for: camera, d)
         guard let camera, let own = d.dictionary(forKey: camerasKey)?[camera] as? [String: Any] else { return s }
         func amount(_ k: String, _ v: inout Double) { if let n = own[k] as? Double { v = min(max(n, 0), 1) } }
         amount("noise", &s.noise); amount("voice", &s.voice); amount("boost", &s.boost); amount("rumble", &s.rumble); amount("echo", &s.echo)

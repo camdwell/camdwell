@@ -459,8 +459,8 @@ function openBig(cam){
   if(soundWanted&&cam.audio)soundOn(cam);
   // the enhancer's switch and its sliders, for sound the server sends as plain samples (not AAC, which the browser plays itself)
   const e=$('#bigEnh'),ea=$('#bigEnhAdj'),can=cam.audio==='pcm';
-  const eLabel=()=>{const show=can&&soundWanted;e.style.display=show?'':'none';ea.style.display=show&&enhOn?'':'none';e.textContent=enhOn?'🎙 Enhance on':'🎙 Enhance off';e.setAttribute('aria-pressed',enhOn)};
-  e.onclick=()=>{enhOn=!enhOn;localStorage.setItem('enhOn',enhOn?'1':'0');eLabel();if(soundWanted)soundOn(cam)};
+  const eLabel=()=>{const show=can&&soundWanted,on=enhIsOn(cam);e.style.display=show?'':'none';ea.style.display=show&&on?'':'none';e.textContent=on?'🎙 Enhance on':'🎙 Enhance off';e.setAttribute('aria-pressed',on)};
+  e.onclick=()=>{enhSetOn(cam,!enhIsOn(cam));eLabel();if(soundWanted)soundOn(cam)};
   ea.onclick=()=>enhPanel(cam);
   const was=b.onclick; b.onclick=()=>{was();eLabel()}; eLabel();
 }
@@ -505,12 +505,15 @@ function soundOn(cam){
 // much of each by the address the sound is asked at. The amounts are kept in this browser: the usual ones, and a
 // camera's own once one of its sliders has been moved.
 const ENH=[['noise','Noise Reduction','Turns down hiss, hum, fans and steady traffic. Too much muffles voices.',15],['echo','Room Echo','Turns down the ring of the room that makes a voice sound hollow.',25],['voice','Voice Clarity','Brings out the words and takes out boxiness.',70],['boost','Loudness','Brings quiet sound up, and holds loud sound back.',45],['rumble','Rumble Cut','Removes wind and low rumble.',50]];
-let enhOn=localStorage.getItem('enhOn')==='1',enhTimer=0;
+let enhTimer=0;
 const enhRead=k=>{try{const v=JSON.parse(localStorage.getItem(k)||'{}');return v&&typeof v==='object'?v:{}}catch(e){return{}}};
 const enhClean=o=>{const a={};for(const e of ENH){const v=+o[e[0]];a[e[0]]=Number.isFinite(v)?Math.min(100,Math.max(0,Math.round(v))):e[3]}return a};
 function enhUsual(){return enhClean(enhRead('enh'))}
 function enhFor(cam){const own=enhRead('enhCams')[cam.id];return own?enhClean(Object.assign(enhUsual(),own)):enhUsual()}
-function enhQuery(cam){if(!enhOn||cam.audio!=='pcm')return'';const a=enhFor(cam);return 'enh='+ENH.map(e=>a[e[0]]).join(',')}
+// each camera has a switch of its own; one that was never switched follows the usual switch (the one there was before)
+function enhIsOn(cam){const own=enhRead('enhOnCams')[cam.id];return typeof own==='boolean'?own:localStorage.getItem('enhOn')==='1'}
+function enhSetOn(cam,on){const all=enhRead('enhOnCams');all[cam.id]=!!on;localStorage.setItem('enhOnCams',JSON.stringify(all))}
+function enhQuery(cam){if(!enhIsOn(cam)||cam.audio!=='pcm')return'';const a=enhFor(cam);return 'enh='+ENH.map(e=>a[e[0]]).join(',')}
 function enhPanel(cam){
   const my=openDlg();
   const draw=()=>{if(my!==dlgSeq)return;const a=enhFor(cam),own=!!enhRead('enhCams')[cam.id];

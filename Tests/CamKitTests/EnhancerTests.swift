@@ -192,7 +192,14 @@ final class EnhancerTests: XCTestCase {
         XCTAssertTrue(EnhancerSettings.hasOwn("a", d))
         XCTAssertEqual(EnhancerSettings.saved(for: "a", d).noise, 0.8)
         XCTAssertEqual(EnhancerSettings.saved(for: "a", d).echo, 0.1)
-        XCTAssertTrue(EnhancerSettings.saved(for: "a", d).on)                      // the switch is one for all cameras
+        XCTAssertTrue(EnhancerSettings.saved(for: "a", d).on)                      // never switched itself: it follows the usual switch
+        EnhancerSettings.setOn(false, for: "a", d)                                 // each camera has a switch of its own
+        XCTAssertFalse(EnhancerSettings.saved(for: "a", d).on)
+        XCTAssertTrue(EnhancerSettings.saved(for: "b", d).on && EnhancerSettings.saved(d).on)
+        EnhancerSettings.setOn(true, for: "a", d); d.set(false, forKey: EnhancerSettings.keys.on)
+        XCTAssertTrue(EnhancerSettings.isOn(for: "a", d))
+        XCTAssertFalse(EnhancerSettings.isOn(for: "b", d) || EnhancerSettings.isOn(for: nil, d))
+        d.set(true, forKey: EnhancerSettings.keys.on)
         XCTAssertEqual(EnhancerSettings.saved(for: "b", d).noise, 0.3)             // another camera is untouched
         XCTAssertEqual(EnhancerSettings.saved(for: nil, d).noise, 0.3)
         s.saveAsUsual(d)

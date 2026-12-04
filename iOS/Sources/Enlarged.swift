@@ -47,7 +47,8 @@ struct EnlargedScreen: View {
     var step: (Int) -> Void = { _ in }
     @StateObject private var player = LivePlayer()
     @AppStorage("sound") private var sound = false
-    @AppStorage(EnhancerSettings.keys.on) private var enhanceOn = false
+    /// This camera's own Enhance switch (kept by `EnhanceSwitch`).
+    @State private var enhanceOn = false
     @State private var enhancing = false
     /// The wall tile of this camera has given up its place at the camera to this view (a camera with room for few viewers).
     @State private var yielded = false
@@ -180,6 +181,7 @@ struct EnlargedScreen: View {
         }
         .foregroundStyle(.white)
         .statusBarHidden(filling)
+        .modifier(EnhanceSwitch(camera: cam.id.uuidString, on: $enhanceOn))
         .onAppear {
             player.soundOn = sound; player.enhanceFor = cam.id.uuidString
             Players.enlarged = { [weak player] in player }
