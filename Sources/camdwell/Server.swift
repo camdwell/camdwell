@@ -74,6 +74,9 @@ struct Settings: Codable {
     var alertAddress: String? = nil     // an address told (POST, JSON) when something goes wrong, and when it is right again
     var healthToken: String? = nil      // the key to /api/health and /metrics; nil = they answer no one
     var stillToken: String? = nil       // the key to /still/<camera>.jpg for another system; nil = only the signed in get a picture
+    var recognise: Bool? = nil          // the server's own detector of people, vehicles, cats and dogs; nil = off (see Recognise.swift)
+    var recogniseNot: [String]? = nil   // the cameras it leaves alone (by id); nil = it looks at every recorded camera
+    var recogniseSize: [String: Double]? = nil      // camera -> how tall a thing must be, as a share of the picture's height; none = 0.05
 }
 
 /// Cameras and settings, each in a small JSON file written atomically with owner-only permissions.
@@ -406,6 +409,8 @@ final class Server {
     private var ptz = [String: OnvifClient]()
     private var chanPTZ = [String: RecorderPTZ]()
     let events: EventLog
+    /// The server's own detector of people, vehicles and animals (see Recognise.swift).
+    let recogniser: Recogniser
     /// Detections from outside: their rules' state and what has happened to them.
     let hooks = HookDesk()
     /// What is wrong, and who has been told (see Health.swift).
@@ -440,6 +445,7 @@ final class Server {
             let sp = v.space
             f.full = HealthFacts.Disk(on: true, available: v.available, notice: v.notice, free: sp.free, total: sp.total, reserve: Recording.reserve(total: sp.total))
         }
+        if s.recognise ?? false { f.recognition = recogniser.report.figures }
         return f
     }
     /// Their pictures, kept for a time of their own (see Snapshots.swift).
@@ -463,7 +469,9 @@ final class Server {
     private func newFeed(_ c: Camera) -> Feed {
         let id = c.id
         if c.liveOnly ?? false { return Feed(c, rec: nil, watcher: nil) }
-        return Feed(c, rec: rec, watcher: Watcher(camera: c.id, events: events) { [weak self] in
+        // a picture in which something moved is offered to the server's own detector, which takes it or leaves it at once
+        let desk = recogniser
+        return Feed(c, rec: rec, watcher: Watcher(camera: c.id, events: events, moved: { rgb, w, h, t in desk.offer(camera: id, rgb: rgb, width: w, height: h, at: t) }) { [weak self] in
             guard let self else { return DetectionSettings(on: false, sensitivity: .medium, detector: "", minConfidence: 0.45) }
             var d = self.detection
             // a camera may have a setting of its own (a view of a busy road is better left quiet)
@@ -479,6 +487,7 @@ final class Server {
     init(store: Store) {
         self.store = store
         events = EventLog(folder: store.dir.appendingPathComponent("events", isDirectory: true))
+        recogniser = Recogniser(folder: store.dir.appendingPathComponent("detector", isDirectory: true))
         alerts = AlertDesk(told: Server.alertsKept(store.dir), at: Date().timeIntervalSince1970)
         // sign-ins kept by earlier builds had no date: they begin their thirty days now
         store.updateSettings { s in
@@ -501,6 +510,9 @@ final class Server {
             rec = r
             log(r.available ? "Recording to \(folder.path), keeping \(Int(s.recDays ?? 3)) days" : "Recording paused: " + r.notice)
         } else { log("Recording is switched off") }
+        recogniser.settings = { [weak self] in self?.recognition ?? RecogniseSettings() }
+        recogniser.seen = { [weak self] job, seen in self?.builtInSeen(job, seen) }
+        recogniser.sync()               // fetched and opened on a thread of its own: nothing below waits for it
         for c in store.all() where !(c.liveOnly ?? false) { feeds[c.id] = newFeed(c); feeds[c.id]?.start() }
         syncFull()
         // view-only cameras are connected when someone looks at them, and let go a little after the last viewer leaves
@@ -1002,6 +1014,7 @@ final class Server {
                 guard d.count <= 200, d.isEmpty || !d.lowercased().hasPrefix("https://") else { fail(r, "400 Bad Request", "Only http:// addresses on your own network are supported."); return }
                 store.updateSettings { $0.detector = d.isEmpty ? nil : d }
             }
+            if let why = recognisePOST(b) { fail(r, "400 Bad Request", why); return }
             var out = detectionJSON()
             if b["test"] as? Bool == true { out["test"] = testDetector() }
             json(r, out)
@@ -1038,7 +1051,10 @@ final class Server {
             let from = Double(r.query["from"] ?? "") ?? now - 86_400, to = Double(r.query["to"] ?? "") ?? now + 60
             let cam = r.query["camera"].flatMap { $0.isEmpty ? nil : $0 }
             json(r, ["events": events.list(from: from, to: to, camera: cam, limit: 400).map { e in
-                ["id": e.id, "camera": e.camera, "start": e.start, "end": e.end, "peak": e.peak, "labels": e.labels, "picture": e.hasPicture] as [String: Any]
+                // `source` says who recognised what is in it: "built-in", "outside", or "movement" when nobody did
+                var o: [String: Any] = ["id": e.id, "camera": e.camera, "start": e.start, "end": e.end, "peak": e.peak, "labels": e.labels, "picture": e.hasPicture, "source": e.origin]
+                if let b = e.box { o["box"] = b }
+                return o
             }])
         case ("GET", _) where r.path.hasPrefix("/event/") && r.path.hasSuffix(".jpg"):
             let id = String(r.path.dropFirst(7).dropLast(4))
@@ -1142,7 +1158,7 @@ final class Server {
         lock.lock(); let ws = feeds.values.compactMap { $0.watcher }; lock.unlock()
         let reports = ws.map { $0.report() }
         return ["available": FFmpeg.path != nil, "on": d.on, "sensitivity": d.sensitivity.rawValue, "detector": d.detector,
-                "looked": reports.reduce(0) { $0 + $1.looked }, "problem": reports.first { !$0.problem.isEmpty }?.problem ?? ""]
+                "looked": reports.reduce(0) { $0 + $1.looked }, "problem": reports.first { !$0.problem.isEmpty }?.problem ?? "", "recognise": recogniseJSON()]
     }
 
     /// Sends the detector a plain grey picture, to tell the user whether it answers at all.

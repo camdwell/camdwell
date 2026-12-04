@@ -404,6 +404,7 @@ struct ServerTests {
             event = e
             return e["picture"] as? Bool == true || MP4WriterTests.ffprobe == nil
         }, "no event with a picture")
+        #expect(event["source"] as? String == "outside")              // it says where it came from
         if MP4WriterTests.ffprobe != nil, let eid = event["id"] as? String {
             let jpg = s.get("/event/\(eid).jpg")
             #expect(jpg.status == 200 && jpg.body.prefix(2) == Data([0xff, 0xd8]))
@@ -608,6 +609,58 @@ struct ServerTests {
     }
 
     /// Lines of text gathered from another thread.
+    @Test("the built-in detector is off until switched on; one that cannot be had leaves everything else working", .timeLimit(.minutes(3)))
+    func builtInDetectorSettings() throws {
+        // the library is named, and is not there: switching on must fail plainly, at once, without fetching anything
+        let s = try #require(Running(env: ["CAMDWELL_ORT_LIB": "/nowhere/libonnxruntime.so"]), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let cam = FakeCamera(genericProfile(codec: .h264, audio: .none))
+        defer { cam.stop() }
+        #expect(s.post("/api/setup", ["password": "test-" + randomToken(8)]).status == 200)
+        func rc() -> [String: Any] { s.get("/api/detection").json["recognise"] as? [String: Any] ?? [:] }
+        #expect(rc()["on"] as? Bool == false && rc()["state"] as? String == "off" && rc()["looked"] as? Int == 0)
+        #expect(!FileManager.default.fileExists(atPath: s.data.appendingPathComponent("detector").path))
+        let c = cam.creds()
+        #expect(s.post("/api/add-address", ["url": cam.url("main"), "user": c.user, "password": c.password, "name": "Fake"]).status == 200)
+        var id = ""
+        #expect(s.wait(30, "/api/state") { st in id = ((st["cameras"] as? [[String: Any]])?.first?["id"] as? String) ?? ""; return !id.isEmpty })
+        // every camera is looked at unless left out, with the usual least size
+        let one = (rc()["cameras"] as? [[String: Any]])?.first ?? [:]
+        #expect(one["id"] as? String == id && one["on"] as? Bool == true && one["size"] as? Double == 0.05)
+
+        // requests that make no sense are refused and change nothing
+        #expect(s.post("/api/detection", ["recognise": "yes"]).status == 400)
+        #expect(s.post("/api/detection", ["recogniseCamera": "nope", "look": false]).status == 400)
+        #expect(s.post("/api/detection", ["recogniseCamera": id, "size": 5]).status == 400)
+        #expect(s.post("/api/detection", ["recogniseCamera": id, "look": "no"]).status == 400)
+        #expect(rc()["on"] as? Bool == false)
+        // leaving a camera out, and its least size, do not touch the movement detector's own switch
+        let left = s.post("/api/detection", ["recogniseCamera": id, "look": false])
+        #expect(left.status == 200 && left.json["on"] as? Bool == true)
+        #expect(s.post("/api/detection", ["recogniseCamera": id, "size": 0.1]).status == 200)
+        var now = (rc()["cameras"] as? [[String: Any]])?.first ?? [:]
+        #expect(now["on"] as? Bool == false && now["size"] as? Double == 0.1)
+
+        // switched on: it tries, fails, says why, and stays on in the settings so that the reason is seen
+        #expect(s.post("/api/detection", ["recognise": true]).status == 200)
+        #expect(s.wait(20, "/api/detection") { ($0["recognise"] as? [String: Any])?["state"] as? String == "failed" })
+        #expect((rc()["reason"] as? String ?? "").contains("CAMDWELL_ORT_LIB") && rc()["on"] as? Bool == true)
+        // the rest of the server is as it was: the camera is live, and the figures are there and say nought
+        #expect(s.wait(30, "/api/state") { st in ((st["cameras"] as? [[String: Any]])?.first?["live"] as? Bool) == true })
+        let key = (s.post("/api/alerts", ["healthToken": true]).json["healthToken"] as? String) ?? ""
+        let figures = String(decoding: s.get("/metrics?token=" + key).body, as: UTF8.self)
+        #expect(figures.contains("camdwell_recognition_pictures_total 0\n") && figures.contains("camdwell_recognition_dropped_total 0\n"))
+        // all of it is kept across a restart
+        s.kill(); s.start()
+        #expect(s.wait(20, "/api/detection") { ($0["recognise"] as? [String: Any])?["state"] as? String == "failed" })
+        now = (rc()["cameras"] as? [[String: Any]])?.first ?? [:]
+        #expect(now["on"] as? Bool == false && now["size"] as? Double == 0.1)
+        // and switched off it is off, with no figures
+        #expect(s.post("/api/detection", ["recognise": false]).status == 200)
+        #expect(rc()["on"] as? Bool == false && rc()["state"] as? String == "off")
+        #expect(!String(decoding: s.get("/metrics?token=" + key).body, as: UTF8.self).contains("camdwell_recognition"))
+    }
+
     final class Box: @unchecked Sendable {
         private let l = NSLock(); private var items = [String]()
         func add(_ s: String) { l.lock(); items.append(s); l.unlock() }

@@ -148,11 +148,12 @@ extension Server {
         // An event already going on that camera (movement, or another rule) gains the label; otherwise one begins.
         // Both are changed in one step, so the movement detector's own saving cannot undo it.
         var e: CamEvent
-        if let going = events.list(from: now - 15, to: now + 1, camera: cam.id).last(where: { $0.end >= now - 15 && now - $0.start < 600 }),
-           let joined = events.update(going.id, { e in e.end = max(e.end, now); e.labels[rule.label] = 1 }) {
+        // An event made by the server's own detector is never joined: the two are kept apart so they can be compared.
+        if let going = events.list(from: now - 15, to: now + 1, camera: cam.id).last(where: { $0.source != CamEvent.builtIn && $0.end >= now - 15 && now - $0.start < 600 }),
+           let joined = events.update(going.id, { e in e.end = max(e.end, now); e.labels[rule.label] = 1; e.source = CamEvent.outside }) {
             e = joined
         } else {
-            e = CamEvent(id: randomHex(8), camera: cam.id, start: now, end: now, peak: 0, labels: [rule.label: 1])
+            e = CamEvent(id: randomHex(8), camera: cam.id, start: now, end: now, peak: 0, labels: [rule.label: 1], source: CamEvent.outside)
             events.merge(e)
         }
         hooks.made(rule, event: e.id, at: now)

@@ -33,7 +33,7 @@ select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--
 .field{display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap}.field>span:first-child,.field>label:first-child{width:120px;color:var(--dim)}h3{margin:18px 0 4px;font-size:15px}
 #scrubwrap{flex:1 1 140px;min-width:60px;position:relative;display:flex}#marks{position:absolute;left:8px;right:8px;top:-7px;height:5px;pointer-events:none}#marks i{position:absolute;top:0;height:5px;min-width:2px;border-radius:2px;background:var(--warn);opacity:.85}#marks i.k{background:var(--accent);opacity:1}#have{position:absolute;left:8px;right:8px;bottom:-5px;height:3px;pointer-events:none}#clipw{display:inline-flex;gap:6px;flex-wrap:wrap}@media(max-width:760px){#grid{padding-bottom:130px}}#have i{position:absolute;top:0;height:3px;min-width:1px;border-radius:2px;background:var(--accent);opacity:.55}
 .ev{display:flex;gap:12px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}.ev:last-child{border:0}.ev:hover{background:#ffffff0d}.ev img,.ev .noimg{width:128px;height:72px;object-fit:cover;border-radius:6px;background:#000;flex:none}.ev small{color:var(--dim);display:block}
-.tag{display:inline-block;background:var(--accent);color:#0b0c0e;border-radius:99px;padding:0 8px;font-size:12px;font-weight:600;margin-right:4px}.tag.m{background:var(--warn)}
+.tag{display:inline-block;background:var(--accent);color:#0b0c0e;border-radius:99px;padding:0 8px;font-size:12px;font-weight:600;margin-right:4px}.tag.m{background:var(--warn)}.src{color:var(--dim);font-size:11px}
 @media(max-width:620px){header{flex-wrap:wrap;gap:8px;padding:8px 10px}header .sp{display:none}header b{margin-right:auto}header button{padding:6px 10px;font-size:14px}header>span{display:none}
   #bar{gap:6px;padding:8px}#bar #b10{display:none}#big .bar{flex-wrap:wrap;gap:6px;padding:8px}#big .bar button{padding:6px 9px}#bigRate{font-size:12px}#bigName{max-width:100%}#bigInfo{display:none}dialog{padding:14px}.field>span:first-child,.field>label:first-child{width:100%}.ev img,.ev .noimg{width:96px;height:54px}}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--dim);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}@keyframes s{to{transform:rotate(360deg)}}
@@ -223,8 +223,23 @@ async function saveClip(btn,url){btn.disabled=true;const ctl=new AbortController
     ctl.abort();const a=document.createElement('a');a.href=url;a.download='';document.body.append(a);a.click();a.remove()}
   catch(e){if(e.name!=='AbortError')toast('The clip could not be saved: '+e.message)}finally{btn.disabled=false}}
 // ---- what the cameras saw
+// The server's own detector, in Settings under "Movement and objects": the switch, how it is doing, and the cameras.
+let rcTimer=0;
+function recogniseSection(d){
+  const c=d.recognise||{},n=(c.looked||0).toLocaleString();
+  const did=c.looked?' '+n+' pictures looked at, '+c.ms+' ms each on average'+(c.dropped?', '+c.dropped.toLocaleString()+' passed over because it was busy':'')+'.':'';
+  const st=!c.on?'Off.':c.state==='fetching'?'Fetching the detector and getting it ready…':c.state==='ready'?(d.on?'Ready.':'Ready, but it only looks at pictures in which something moved: switch "Notice movement" on.')+did+(c.problem?' The last picture could not be looked at: '+esc(c.problem):''):
+    'Off, because: '+esc(c.reason||'it could not be started.')+' Switch it off and on to try again.';
+  const sizes=[1,2,3,5,8,10,15,20,30,50];
+  return '<div class="field"><span>Recognise people, vehicles and animals</span><label><input type="checkbox" id="rcOn" '+(c.on?'checked':'')+'> '+(c.on?'on':'off')+'</label></div>'+
+    '<p id="rcState" style="color:'+(c.on&&c.state==='failed'?'var(--warn)':'var(--dim)')+'">'+st+'</p>'+
+    (c.on&&(c.cameras||[]).length?'<div class="rows" style="max-height:30vh">'+c.cameras.map(x=>{const pc=Math.round(x.size*100),all=sizes.includes(pc)?sizes:sizes.concat(pc).sort((a,b)=>a-b);
+      return '<div class="row"><label><input type="checkbox" data-rc-cam="'+esc(x.id)+'" '+(x.on?'checked':'')+'> '+esc(x.name)+'</label><span class="sp"></span><select data-rc-size="'+esc(x.id)+'" title="How tall a person, vehicle or animal must be, as a share of the picture\'s height, to count" aria-label="Smallest size for '+esc(x.name)+'" '+(x.on?'':'disabled')+'>'+
+        all.map(v=>'<option value="'+v+'" '+(v===pc?'selected':'')+'>at least '+v+'% tall</option>').join('')+'</select></div>'}).join('')+'</div>':'')+
+    '<p>Optional, and needs no other program: Camdwell itself tells people, vehicles, cats and dogs apart, on this machine. It looks only at pictures in which something moved, on the cameras ticked here, and marks what it finds on the timeline and in Events as <i>built-in</i>. The first time it is switched on it fetches what it needs (ONNX Runtime and the YOLOX-Tiny model, about 30 MB) into Camdwell\'s folder.</p>';
+}
 function goTo(t){const start=recInfo?Math.min(recInfo.start,recInfo.now-60):0;mode={past:true,t:Math.max(start,Math.min(t,Date.now()/1000-3)),rate:1,paused:false};wall()}
-const words=e=>{const k=Object.keys(e.labels).sort((a,b)=>e.labels[b]-e.labels[a]);return k.length?k.map(l=>'<span class="tag">'+esc(l)+'</span>').join(''):'<span class="tag m">movement</span>'};
+const words=e=>{const k=Object.keys(e.labels).sort((a,b)=>e.labels[b]-e.labels[a]);return k.length?k.map(l=>'<span class="tag">'+esc(l)+'</span>').join('')+(e.source&&e.source!=='movement'?'<small class="src">'+esc(e.source)+'</small>':''):'<span class="tag m">movement</span>'};
 let evFilter={camera:'',known:false};
 async function eventsList(){
   const my=openDlg(); dlg.innerHTML='<h2>Events</h2><p><span class="spin"></span> Loading…</p>';
@@ -237,7 +252,7 @@ async function eventsList(){
     (!d.available?'<p>Camdwell needs FFmpeg to notice movement, and it is not installed on this machine. Install it with <b>sudo apt install ffmpeg</b> and restart Camdwell.</p>':!d.on?'<p>Noticing movement is switched off. Turn it on in Settings.</p>':
      '<p>Movement your cameras saw in the last three days, newest first. Click one to watch it.</p>')+
     '<div class="line"><select id="evCam"><option value="">Every camera</option>'+state.cameras.map(c=>'<option value="'+c.id+'" '+(c.id===evFilter.camera?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select>'+
-    (d.detector?'<label><input type="checkbox" id="evKnown" '+(evFilter.known?'checked':'')+'> Only when something was recognised</label>':'')+'</div>'+
+    (d.detector||(d.recognise&&d.recognise.on)?'<label><input type="checkbox" id="evKnown" '+(evFilter.known?'checked':'')+'> Only when something was recognised</label>':'')+'</div>'+
     '<div class="rows" style="max-height:56vh">'+(list.length?list.map((e,i)=>'<div class="ev" data-i="'+i+'">'+(e.picture?'<img loading="lazy" alt="" src="/event/'+e.id+'.jpg">':'<span class="noimg"></span>')+
       '<span><b>'+esc(name(e.camera))+'</b><small>'+day(e.start)+' '+hms(e.start)+' · '+Math.max(1,Math.round(e.end-e.start))+' s</small><span>'+words(e)+'</span></span></div>').join(''):'<div class="row"><span style="color:var(--dim)">Nothing yet.</span></div>')+'</div>'+
     '<div class="line"><span class="sp"></span><button id="close">Close</button></div>';
@@ -384,7 +399,7 @@ async function settings(note,where,mine){
       '<div class="field"><span>Notice movement</span><label><input type="checkbox" id="detOn" '+(d.on?'checked':'')+'> '+(d.on?'on':'off')+'</label><select id="detSens" title="How easily movement is noticed"><option value="low">Only large movement</option><option value="medium">Normal</option><option value="high">Small movement too</option></select></div>'+
       '<p>Each camera is checked about once a second. Movement shows as marks on the timeline and in Events.'+(d.on&&d.looked?' '+d.looked.toLocaleString()+' pictures checked since Camdwell started.':'')+'</p>'+
       '<div class="field"><span>Recognise objects</span><input type="text" id="detAddr" placeholder="http://192.168.1.50:32168" value="'+esc(d.detector||'')+'" style="flex:1"><button id="detSave">Save and Test</button></div>'+
-      '<p>Optional. To tell people and cars from swaying trees, give the address of an object-detection service on your network that answers the DeepStack request (CodeProject.AI Server is one). Run it on a machine with a graphics card for speed. Camdwell sends it one small picture when movement starts.'+(d.problem?' <span style="color:var(--warn)">'+esc(d.problem)+'</span>':'')+'</p>')+
+      '<p>Optional. To tell people and cars from swaying trees, give the address of an object-detection service on your network that answers the DeepStack request (CodeProject.AI Server is one). Run it on a machine with a graphics card for speed. Camdwell sends it one small picture when movement starts.'+(d.problem?' <span style="color:var(--warn)">'+esc(d.problem)+'</span>':'')+'</p>'+recogniseSection(d))+
     '<h3>Password</h3><form id="pwForm"><input type="text" name="username" value="camdwell" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;opacity:0"><div class="field"><label for="pwOld">Current password</label><input type="password" id="pwOld" autocomplete="current-password" required></div><div class="field"><label for="pwNew">New password</label><input type="password" id="pwNew" autocomplete="new-password" minlength="8" placeholder="8 or more characters" required></div><div class="field"><label for="pwNew2">New password again</label><input type="password" id="pwNew2" autocomplete="new-password" required><button type="submit" id="pwGo">Change Password</button></div></form><p>Changing the password signs out every other browser.</p>'+
     accessSection(al,where&&where.access?note:'',where&&where.access)+
     '<div class="note">'+esc(where&&(where.full||where.hooks||where.snaps||where.access)?'':note||'')+'</div><div class="line"><span class="sp"></span><button id="close">Done</button></div>';
@@ -392,7 +407,12 @@ async function settings(note,where,mine){
   const post=async(body,msg)=>{try{const x=await api('/api/recording',body);again(x.restartNeeded?'Restart Camdwell for this to take effect (systemctl restart camdwell).':msg||'')}catch(e){again(e.message)}};
   const det=async(body,msg)=>{try{const x=await api('/api/detection',body);again(body.test?(x.test==='ok'?'The detector answered.':x.test):msg||'Saved.')}catch(e){again(e.message)}};
   if($('#detOn')){$('#detSens').value=d.sensitivity;$('#detOn').onchange=e=>det({on:e.target.checked});$('#detSens').onchange=e=>det({sensitivity:e.target.value});
-    $('#detSave').onclick=()=>{const a=$('#detAddr').value.trim();det(a?{detector:a,test:true}:{detector:''},'Objects will not be recognised.')}}
+    $('#detSave').onclick=()=>{const a=$('#detAddr').value.trim();det(a?{detector:a,test:true}:{detector:''},'Objects will not be recognised.')};
+    $('#rcOn').onchange=e=>det({recognise:e.target.checked},e.target.checked?'Recognising is being switched on.':'Saved.');
+    dlg.querySelectorAll('[data-rc-cam]').forEach(x=>x.onchange=()=>det({recogniseCamera:x.dataset.rcCam,look:x.checked}));
+    dlg.querySelectorAll('[data-rc-size]').forEach(x=>x.onchange=()=>det({recogniseCamera:x.dataset.rcSize,size:parseInt(x.value,10)/100}));
+    // while it is being fetched the page looks again by itself, so that "ready" or the reason appears without a click
+    clearTimeout(rcTimer);if(d.recognise&&d.recognise.on&&d.recognise.state==='fetching')rcTimer=setTimeout(()=>{if(my===dlgSeq&&dlg.open)again(note,where)},3000)}
   $('#recOn').onchange=e=>post({on:e.target.checked}); $('#recDays').onchange=e=>post({days:parseFloat(e.target.value)},'Saved.');
   $('#recUse').onclick=()=>post({folder:$('#recPath').value},'Recording to that folder from now on. What was recorded before stays where it was.');
   if($('#recDel'))$('#recDel').onclick=async()=>{if(confirm('Delete everything Camdwell has recorded? This cannot be undone. Live pictures are not affected.')){await api('/api/recording/delete',{});again('The recording was deleted.')}};

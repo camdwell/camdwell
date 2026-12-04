@@ -8,8 +8,9 @@ import CamKit
 // a camera sends, about one a second. Decoding one picture a second costs very little, so this runs on small
 // machines without a graphics card.
 //
-// Recognising what moved (a person, a car) is optional and is done by a detection service the user runs
-// themselves, on a machine with a graphics card if they want speed. See `ObjectDetector`.
+// Recognising what moved (a person, a car) is optional. It is done by a detection service the user runs
+// themselves, on a machine with a graphics card if they want speed (see `ObjectDetector`), or by the server's own
+// detector, which is handed the same pictures (see Recognise.swift).
 
 enum FFmpeg {
     /// Where FFmpeg is, if it is installed.
@@ -88,8 +89,12 @@ final class Watcher {
 
     func report() -> (looked: Int, problem: String) { q.sync { (looked, problem) } }
 
-    init(camera: String, events: EventLog, settings: @escaping () -> DetectionSettings) {
-        self.camera = camera; self.events = events; self.settings = settings
+    /// Told of each picture in which something moved (red, green, blue bytes; width; height; when), for the server's
+    /// own detector. Must return at once.
+    private let moved: ((Data, Int, Int, Double) -> Void)?
+
+    init(camera: String, events: EventLog, moved: ((Data, Int, Int, Double) -> Void)? = nil, settings: @escaping () -> DetectionSettings) {
+        self.camera = camera; self.events = events; self.settings = settings; self.moved = moved
         q = DispatchQueue(label: "watch." + camera, qos: .utility)
         tracker = EventTracker(camera: camera)
     }
@@ -190,6 +195,7 @@ final class Watcher {
         }
         let reading = grey.withUnsafeBufferPointer { motion.feed($0) }
         let now = Date().timeIntervalSince1970
+        if reading.moving { moved?(rgb, w, h, now) }
         switch tracker.feed(reading, at: now) {
         case .began(var e):
             detections = 0
@@ -219,7 +225,7 @@ final class Watcher {
                 case .ok(let found):
                     problem = ""
                     guard !found.isEmpty else { return }
-                    events.update(id) { e in for f in found { e.labels[f.label] = max(e.labels[f.label] ?? 0, f.confidence) } }
+                    events.update(id) { e in for f in found { e.labels[f.label] = max(e.labels[f.label] ?? 0, f.confidence) }; e.source = CamEvent.outside }
                 }
             }
         }

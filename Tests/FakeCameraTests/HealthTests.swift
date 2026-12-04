@@ -228,9 +228,12 @@ struct HealthServerTests {
             let a = s.post(path, ["id": "x", "current": watch, "old": watch, "new": "another-" + randomToken(8), "password": "another-" + randomToken(8), "address": "http://127.0.0.1:1/x", "healthToken": true, "stillToken": true])
             #expect([403, 409].contains(a.status), "\(path) let someone who only watches in (\(a.status))")
         }
+        // nor may a watcher switch the built-in detector on or choose its cameras
+        #expect(s.post("/api/detection", ["recognise": true]).status == 403 && s.post("/api/detection", ["recogniseCamera": "x", "look": false]).status == 403)
         #expect(s.cookie == viewer)                                                    // and none of that made it anyone else
         // the owner is still the owner, and nothing was changed
         s.cookie = owner
+        #expect((s.get("/api/detection").json["recognise"] as? [String: Any])?["on"] as? Bool == false)
         #expect(s.get("/api/hooks").status == 200 && s.get("/api/alerts").json["healthToken"] as? String == "" && s.get("/api/alerts").json["stillToken"] as? String == "")
 
         // a new watching password signs the watchers out, and leaves the owner in
