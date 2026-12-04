@@ -157,10 +157,23 @@ public struct CamEvent: Codable, Equatable {
     public var labels: [String: Double]
     /// True when a still picture of the moment was kept.
     public var hasPicture: Bool
+    /// Who said what was in it: `builtIn` (the server's own detector) or `outside` (another program, through a rule
+    /// or a detection service). nil for plain movement, and in events stored before this was kept: see `origin`.
+    public var source: String?
+    /// Where the recognised thing was, as shares of the picture (x, y, width, height), when the server's own detector found it.
+    public var box: [Double]?
 
-    public init(id: String, camera: String, start: Double, end: Double, peak: Double, labels: [String: Double] = [:], hasPicture: Bool = false) {
+    public static let builtIn = "built-in", outside = "outside", movement = "movement"
+
+    public init(id: String, camera: String, start: Double, end: Double, peak: Double, labels: [String: Double] = [:], hasPicture: Bool = false,
+                source: String? = nil, box: [Double]? = nil) {
         self.id = id; self.camera = camera; self.start = start; self.end = end; self.peak = peak; self.labels = labels; self.hasPicture = hasPicture
+        self.source = source; self.box = box
     }
+
+    /// Where the event came from, in one word. An event stored before the source was kept, with something
+    /// recognised in it, can only have come from outside: there was no detector in the server then.
+    public var origin: String { source ?? (labels.isEmpty ? CamEvent.movement : CamEvent.outside) }
 }
 
 /// Turns a stream of readings into events: movement begins an event, a quiet spell ends it.
@@ -250,6 +263,7 @@ public final class EventLog {
         m.start = min(m.start, e.start); m.end = max(m.end, e.end); m.peak = max(m.peak, e.peak)
         for (k, v) in e.labels { m.labels[k] = max(m.labels[k] ?? 0, v) }
         m.hasPicture = m.hasPicture || e.hasPicture
+        m.source = m.source ?? e.source; m.box = m.box ?? e.box          // who first said what it was stays said
         events[i] = m
         dirty = true
     }

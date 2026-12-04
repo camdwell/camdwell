@@ -54,6 +54,7 @@ public struct HealthFacts {
     public var cams = [Cam]()                  // the cameras the server watches all the time (not the view-only ones)
     public var rec = Disk()
     public var full = Disk()
+    public var recognition: RecognitionFigures? = nil      // the server's own detector, while it is switched on
     public init(now: Double, started: Double) { self.now = now; self.started = started }
 }
 
@@ -153,6 +154,13 @@ public enum HealthJudge {
         family("camdwell_recording_folder_available", "gauge", "1 while the recording folder can be written to.", disks.map { ("quality=\"\($0.0)\"", $0.1.available ? 1 : 0) })
         family("camdwell_recording_disk_free_bytes", "gauge", "Free space on the recording's disk.", disks.filter { $0.1.available }.map { ("quality=\"\($0.0)\"", Double($0.1.free)) })
         family("camdwell_recording_disk_size_bytes", "gauge", "Size of the recording's disk.", disks.filter { $0.1.available }.map { ("quality=\"\($0.0)\"", Double($0.1.total)) })
+        if let g = f.recognition {
+            family("camdwell_recognition_pictures_total", "counter", "Pictures the built-in detector has looked at.", [("", Double(g.looked))])
+            family("camdwell_recognition_dropped_total", "counter", "Pictures the built-in detector passed over because it was busy.", [("", Double(g.dropped))])
+            family("camdwell_recognition_events_total", "counter", "Events the built-in detector has made, by label.",
+                   g.events.sorted { $0.key < $1.key }.map { ("label=\"\(label($0.key))\"", Double($0.value)) })
+            family("camdwell_recognition_milliseconds_average", "gauge", "Average time the built-in detector takes over one picture.", [("", (g.average * 10).rounded() / 10)])
+        }
         return out
     }
 }
