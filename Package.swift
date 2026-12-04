@@ -11,10 +11,14 @@ let package = Package(
     ],
     targets: [
         .target(name: "CamKit"),
+        // The server's own detector: ONNX Runtime, opened while the server runs (dlopen), never linked when it is built.
+        // The apps do not use these two.
+        .target(name: "COrt", linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))]),
+        .target(name: "CamDetect", dependencies: ["CamKit", "COrt"]),
         .executableTarget(name: "camdwell-scan", dependencies: ["CamKit"]),
-        .executableTarget(name: "camdwell", dependencies: ["CamKit"]),
+        .executableTarget(name: "camdwell", dependencies: ["CamKit", "CamDetect"]),
         .testTarget(name: "CamKitTests", dependencies: ["CamKit"]),
         // fake cameras on 127.0.0.1 (swift-testing); the fixtures are read from the source tree, not bundled
-        .testTarget(name: "FakeCameraTests", dependencies: ["CamKit"], exclude: ["Fixtures"]),
+        .testTarget(name: "FakeCameraTests", dependencies: ["CamKit", "CamDetect"], exclude: ["Fixtures"]),
     ]
 )
