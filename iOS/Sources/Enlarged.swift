@@ -431,6 +431,10 @@ struct EnlargedScreen: View {
     @State private var scrubbing: Date?
     /// Why looking back could not start, when it could not.
     @State private var lookNote = ""
+    /// Where the server that keeps this camera's recording has footage of it (see `askFootage`), and which camera
+    /// and span that was asked for.
+    @State private var footage = [ClosedRange<Double>]()
+    @State private var footageFor = ""
     /// The narrowest a look-back button may be: it grows with the text size, so that words are never cut or run over a neighbour.
     @ScaledMetric(relativeTo: .footnote) private var cellMin: CGFloat = 92
 
@@ -478,6 +482,10 @@ struct EnlargedScreen: View {
             .font(.footnote).tint(.white)
         }
         .padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 14))
+        // asked when the camera or the span shown changes, and again every minute while this is on screen
+        .task(id: "\(cam.id) \(hours)") {
+            while !Task.isCancelled { askFootage(); try? await Task.sleep(nanoseconds: 60_000_000_000) }
+        }
     }
 
     private static let ranges = [(1, "1 hour"), (6, "6 hours"), (24, "24 hours")]
@@ -509,6 +517,10 @@ struct EnlargedScreen: View {
                     let w = g.size.width
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.14)).frame(height: 8)
+                        // where the server has recordings of this camera: brighter stretches, and the breaks left dim
+                        ForEach(Array(FootageBand.parts(footage, from: begin.timeIntervalSince1970, to: now.timeIntervalSince1970).enumerated()), id: \.offset) { _, p in
+                            Rectangle().fill(.white.opacity(0.3)).frame(width: max(w * CGFloat(p.length), 1), height: 8).offset(x: w * CGFloat(p.start))
+                        }
                         // an hour mark for a short span, three-hourly for a long one
                         ForEach(EnlargedScreen.marks(from: begin, to: now, every: hours > 6 ? 3 : 1), id: \.self) { m in
                             Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: 14)
@@ -530,6 +542,7 @@ struct EnlargedScreen: View {
                 HStack {
                     Text(EnlargedScreen.short(begin, now: now)).font(.caption2).foregroundStyle(.secondary)
                     Spacer()
+                    if !footage.isEmpty { Text("Brighter where there is a recording").font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7); Spacer() }
                     Text("Now").font(.caption2).foregroundStyle(.secondary)
                 }
             }
@@ -612,6 +625,22 @@ struct EnlargedScreen: View {
             if let host = current.nvrHost { StreamChoice.noteNoLighter(host) }
             fuller = true
             player.play(full, c)
+        }
+    }
+
+    /// Asks the server that keeps this camera's recording where it has footage, for the timeline to show. A camera
+    /// that looks back another way (straight through its recorder) shows none, and nor does an older server that
+    /// does not say.
+    private func askFootage() {
+        let key = "\(cam.id) \(hours)"
+        if footageFor != key { footage = []; footageFor = key }
+        guard let s = lib.lookBackServer(current) else { return }
+        let from = Int(Date().timeIntervalSince1970) - hours * 3600 - 600
+        DispatchQueue.global(qos: .utility).async {
+            let r = ServerLink.shared.call(s.base, "/api/footage?from=\(from)")
+            guard r.status == 200 else { return }
+            let spans = FootageBand.spans(r.json, camera: s.id)
+            DispatchQueue.main.async { if footageFor == key { footage = spans } }
         }
     }
 

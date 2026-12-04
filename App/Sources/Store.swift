@@ -582,14 +582,21 @@ final class Library: ObservableObject {
     /// Whether this camera's recorder can be asked for old footage.
     func canLookBack(_ cam: SavedCamera) -> Bool { if cam.server != nil { return cam.serverRecords == true }; if cam.recServer != nil, cam.recID != nil { return true }; return cam.nvrHost != nil && cam.nvrTrack != nil && nvrSecret(cam.nvrHost ?? "") != nil }
 
+    /// The Camdwell server whose recording is played when this camera is looked back through, and the camera's name
+    /// there; nil for a camera that looks back another way (or not at all).
+    func lookBackServer(_ cam: SavedCamera) -> (base: String, id: String)? {
+        let direct = cam.server == nil && cam.nvrHost != nil && cam.nvrTrack != nil && cam.nvrHost.flatMap({ nvrSecret($0) }) != nil
+        guard !direct, let base = cam.server ?? cam.recServer, let id = cam.server != nil ? cam.serverID : cam.recID else { return nil }
+        return (base, id)
+    }
+
     /// The recorded-video stream for a time, straight from the camera's recorder. `span` seconds are asked for.
     /// `main`: the full-quality footage (true), the lighter (false), or whichever the source gives by itself (nil). A
     /// source that does not hold the one asked for plays the other.
     func lookBack(_ cam: SavedCamera, from: Date, span: TimeInterval = 7200, main: Bool? = nil) -> (URL, Credentials)? {
         // A camera this device reaches itself, with a recorder whose login is saved here, is looked back through that
         // recorder directly: its footage comes with its sound, which a server passing the footage on does not carry.
-        let direct = cam.server == nil && cam.nvrHost != nil && cam.nvrTrack != nil && cam.nvrHost.flatMap({ nvrSecret($0) }) != nil
-        if !direct, let base = cam.server ?? cam.recServer, let id = cam.server != nil ? cam.serverID : cam.recID {
+        if let (base, id) = lookBackServer(cam) {
             // the server's own recording, from the nearest complete picture at or before that moment
             guard let u = URL(string: "\(base)/play/\(id).mp4?t=\(Int(from.timeIntervalSince1970))&tz=\(TimeZone.current.secondsFromGMT(for: from))" + (main.map { $0 ? "&q=hd" : "&q=sd" } ?? "")) else { return nil }
             return (u, Credentials(user: "", password: ""))
