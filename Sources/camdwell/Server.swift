@@ -68,6 +68,11 @@ struct Settings: Codable {
     var hooks: [HookRule]? = nil        // detections from outside (the tracker): see Hooks.swift
     var snapDays: Double? = nil         // how long the library of their pictures is kept; nil = 30
     var snapGB: Double? = nil           // and how much of the disk it may take; nil = 2
+    var logins: [Login]? = nil          // signed-in browsers and apps, each ending thirty days after it began (see Health.swift)
+    var viewerSalt: String? = nil
+    var viewerHash: String? = nil       // a second password, for someone who may watch and look back and change nothing
+    var alertAddress: String? = nil     // an address told (POST, JSON) when something goes wrong, and when it is right again
+    var healthToken: String? = nil      // the key to /api/health and /metrics; nil = they answer no one
 }
 
 /// Cameras and settings, each in a small JSON file written atomically with owner-only permissions.
@@ -392,6 +397,39 @@ final class Server {
     let events: EventLog
     /// Detections from outside: their rules' state and what has happened to them.
     let hooks = HookDesk()
+    /// What is wrong, and who has been told (see Health.swift).
+    let alerts = AlertDesk()
+    let startedAt = Date().timeIntervalSince1970
+    private var healthTimer: DispatchSourceTimer?
+
+    /// What the server knows of itself now, as plain values for the judging in Health.swift.
+    func healthFacts() -> HealthFacts {
+        let s = store.current(), now = Date().timeIntervalSince1970
+        lock.lock(); let small = feeds, v = vault, fulls = fullFeeds, r = rec; lock.unlock()
+        var f = HealthFacts(now: now, started: startedAt)
+        let recHealth = Dictionary((r?.health() ?? []).map { ($0.camera, $0) }, uniquingKeysWith: { a, _ in a })
+        let fullHealth = Dictionary((v?.health() ?? []).map { ($0.camera, $0) }, uniquingKeysWith: { a, _ in a })
+        let chosen = s.fullFolder == nil ? [:] : (s.fullCameras ?? [:])
+        for c in store.all() where !(c.liveOnly ?? false) {
+            let i = small[c.id]?.info
+            var one = HealthFacts.Cam(id: c.id, name: c.name, live: i?.live ?? false, status: i?.status ?? "")
+            if let h = recHealth[c.id] { one.recLastWrite = h.lastWrite; one.recDropped = h.dropped; one.recErrors = h.errors }
+            if chosen[c.id] != nil, URL(string: c.mainURL)?.host != nil {
+                one.full = true; one.fullStatus = fulls[c.id]?.status ?? "Not connected"
+                if let h = fullHealth[c.id] { one.fullLastWrite = h.lastWrite; one.fullDropped = h.dropped; one.fullErrors = h.errors }
+            }
+            f.cams.append(one)
+        }
+        if let r {
+            let p = r.place
+            f.rec = HealthFacts.Disk(on: true, available: r.available, notice: r.notice, free: p.freeBytes, total: p.totalBytes, reserve: Recording.reserve(total: p.totalBytes))
+        }
+        if let v {
+            let sp = v.space
+            f.full = HealthFacts.Disk(on: true, available: v.available, notice: v.notice, free: sp.free, total: sp.total, reserve: Recording.reserve(total: sp.total))
+        }
+        return f
+    }
     /// Their pictures, kept for a time of their own (see Snapshots.swift).
     let snaps: SnapshotLibrary
 
@@ -429,6 +467,13 @@ final class Server {
     init(store: Store) {
         self.store = store
         events = EventLog(folder: store.dir.appendingPathComponent("events", isDirectory: true))
+        // sign-ins kept by earlier builds had no date: they begin their thirty days now
+        store.updateSettings { s in
+            guard !s.sessions.isEmpty else { return }
+            let now = Date().timeIntervalSince1970
+            s.logins = (s.logins ?? []) + s.sessions.map { Login(token: $0, made: now) }
+            s.sessions = []
+        }
         snaps = SnapshotLibrary(folder: store.dir.appendingPathComponent("snapshots", isDirectory: true), keep: { [store] in
             let s = store.current()
             return SnapshotLibrary.Keep(days: s.snapDays ?? 30, bytes: Int64((s.snapGB ?? 2) * 1e9))
@@ -468,6 +513,11 @@ final class Server {
         }
         t.resume()
         tidy = t
+        let h = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        h.schedule(deadline: .now() + Server.healthEvery, repeating: Server.healthEvery)
+        h.setEventHandler { [weak self] in self?.healthLook() }
+        h.resume()
+        healthTimer = h
     }
 
     private func feed(_ id: String) -> Feed? { lock.lock(); defer { lock.unlock() }; return feeds[id] }
@@ -592,7 +642,18 @@ final class Server {
         }
         return nil
     }
-    private func signedIn(_ r: Request) -> Bool { token(r).map { t in store.current().sessions.contains { sameText($0, t) } } ?? false }
+    enum Role { case owner, viewer }
+    /// Who is asking: nobody, the owner, or someone who signed in with the watching password. A sign-in that has
+    /// run its thirty days is nobody's.
+    private func role(_ r: Request) -> Role? {
+        guard let t = token(r) else { return nil }
+        let now = Date().timeIntervalSince1970
+        var found: Role?
+        // every sign-in is compared in full, so how long this takes says nothing about how close a guess was
+        for l in store.current().logins ?? [] where sameText(l.token, t) && l.alive(at: now) { found = (l.viewer ?? false) ? .viewer : .owner }
+        return found
+    }
+    private func signedIn(_ r: Request) -> Bool { role(r) != nil }
 
     /// Whether this address has used up its wrong passwords (five, then five minutes' wait), or the whole server has seen
     /// far too many from everywhere at once (the backstop against a guesser who changes address).
@@ -615,9 +676,9 @@ final class Server {
         allStrikes.append(now)
     }
 
-    private func newSession(_ r: Request) -> [String] {
-        let t = randomHex(32)
-        store.updateSettings { $0.sessions.append(t); if $0.sessions.count > 40 { $0.sessions.removeFirst($0.sessions.count - 40) } }
+    private func newSession(_ r: Request, viewer: Bool = false) -> [String] {
+        let t = randomHex(32), now = Date().timeIntervalSince1970
+        store.updateSettings { $0.logins = Login.adding(Login(token: t, made: now, viewer: viewer ? true : nil), to: $0.logins ?? [], at: now) }
         let secure = (r.headers["x-forwarded-proto"] ?? "").lowercased() == "https"
         return ["Set-Cookie: hs=\(t); Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict\(secure ? "; Secure" : "")"]
     }
@@ -664,15 +725,21 @@ final class Server {
         switch (r.method, r.path) {
         case ("GET", "/"): send(r, type: "text/html; charset=utf-8", Data(Web.page.utf8)); return
         case ("GET", "/api/state"):
-            let ok = !needsSetup && signedIn(r)
-            json(r, ["needsSetup": needsSetup, "signedIn": ok, "cameras": ok ? store.all().map(cameraJSON) : [], "version": "0.4.3"]); return
+            let who = needsSetup ? nil : role(r)
+            let ok = who != nil
+            json(r, ["needsSetup": needsSetup, "signedIn": ok, "viewer": who == .viewer, "cameras": ok ? store.all().map(cameraJSON) : [], "version": Server.version]); return
+        case ("GET", "/api/health"), ("GET", "/metrics"):
+            // a monitor's door: its own key, or the owner's sign-in. Anyone else learns nothing, not even that it is here.
+            guard healthKeyFits(r) || (!needsSetup && role(r) == .owner) else { fail(r, "401 Unauthorized", "This needs the health key."); return }
+            if r.path == "/metrics" { metricsAnswer(r) } else { healthAnswer(r) }
+            return
         case ("POST", "/api/setup"):
             // the very first visitor chooses the password; after that this door is shut
             guard needsSetup else { fail(r, "409 Conflict", "A password has already been chosen."); return }
             let p = body(r)["password"] as? String ?? ""
             guard p.count >= 8 else { fail(r, "400 Bad Request", "Choose a password of at least 8 characters."); return }
             let salt = randomHex(16)
-            store.updateSettings { $0.salt = salt; $0.passwordHash = passwordHash(p, salt: salt); $0.sessions = [] }
+            store.updateSettings { $0.salt = salt; $0.passwordHash = passwordHash(p, salt: salt); $0.sessions = []; $0.logins = [] }
             json(r, ["ok": true], extra: newSession(r)); return
         case (_, Server.hookPath) where r.method == "GET" || r.method == "POST":
             // the tracker's door: no session, the rule's token is the key (as with Surveillance Station)
@@ -683,6 +750,9 @@ final class Server {
             if !needsSetup, sameText(passwordHash(p, salt: s.salt), s.passwordHash) {
                 lock.lock(); strikes[r.from] = nil; lock.unlock()
                 json(r, ["ok": true], extra: newSession(r))
+            } else if !needsSetup, let vh = s.viewerHash, !vh.isEmpty, sameText(passwordHash(p, salt: s.viewerSalt ?? ""), vh) {
+                lock.lock(); strikes[r.from] = nil; lock.unlock()
+                json(r, ["ok": true, "viewer": true], extra: newSession(r, viewer: true))
             } else {
                 wrongPassword(r)
                 fail(r, "401 Unauthorized", "That password is not right.")
@@ -691,10 +761,13 @@ final class Server {
         default: break
         }
         // `signedOut` lets the page tell an ended sign-in from a wrong password typed into a form (also a 401)
-        guard !needsSetup, signedIn(r) else { json(r, ["error": "Sign in first.", "signedOut": true], status: "401 Unauthorized"); return }
+        guard !needsSetup, let who = role(r) else { json(r, ["error": "Sign in first.", "signedOut": true], status: "401 Unauthorized"); return }
+        // The watching password opens what is named in `viewerMay` and nothing else: a door added later is shut to it
+        // until someone decides otherwise.
+        if who == .viewer, !Server.viewerMay(r.method, r.path) { fail(r, "403 Forbidden", "This sign-in can watch and look back. It cannot change anything."); return }
         switch (r.method, r.path) {
         case ("POST", "/api/signout"):
-            if let t = token(r) { store.updateSettings { $0.sessions.removeAll { $0 == t } } }
+            if let t = token(r) { store.updateSettings { $0.logins?.removeAll { sameText($0.token, t) } } }
             json(r, ["ok": true], extra: ["Set-Cookie: hs=; Path=/; Max-Age=0"])
         case ("POST", "/api/scan"):
             let have = Set(store.all().map { $0.ip })
@@ -957,8 +1030,29 @@ final class Server {
             guard sameText(passwordHash(b["old"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { wrongPassword(r); fail(r, "401 Unauthorized", "The current password is not right."); return }
             guard let n = b["new"] as? String, n.count >= 8 else { fail(r, "400 Bad Request", "Choose a password of at least 8 characters."); return }
             let salt = randomHex(16)
-            store.updateSettings { $0.salt = salt; $0.passwordHash = passwordHash(n, salt: salt); $0.sessions = [] }     // every browser is signed out
+            guard !sameText(passwordHash(n, salt: cur.viewerSalt ?? ""), cur.viewerHash ?? "-") else { fail(r, "400 Bad Request", "That is the watching password. Choose another."); return }
+            store.updateSettings { $0.salt = salt; $0.passwordHash = passwordHash(n, salt: salt); $0.sessions = []; $0.logins = [] }     // every browser is signed out
             json(r, ["ok": true], extra: newSession(r))
+        case ("POST", "/api/viewer"):
+            // The watching password: {"current": the owner's password, "password": the new one, or "" for none}.
+            // Whoever watched with the old one is signed out.
+            let b = body(r), cur = store.current()
+            if locked(r) { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
+            guard sameText(passwordHash(b["current"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { wrongPassword(r); fail(r, "401 Unauthorized", "The current password is not right."); return }
+            let n = b["password"] as? String ?? ""
+            if n.isEmpty {
+                store.updateSettings { $0.viewerSalt = nil; $0.viewerHash = nil; $0.logins?.removeAll { $0.viewer ?? false } }
+            } else {
+                guard n.count >= 8 else { fail(r, "400 Bad Request", "Choose a password of at least 8 characters."); return }
+                guard !sameText(passwordHash(n, salt: cur.salt), cur.passwordHash) else { fail(r, "400 Bad Request", "That is your own password. The watching password must be a different one."); return }
+                let salt = randomHex(16)
+                store.updateSettings { $0.viewerSalt = salt; $0.viewerHash = passwordHash(n, salt: salt); $0.logins?.removeAll { $0.viewer ?? false } }
+            }
+            json(r, ["ok": true, "viewer": !n.isEmpty])
+        case ("GET", "/api/alerts"):
+            json(r, alertsJSON())
+        case ("POST", "/api/alerts"):
+            alertsPOST(r)
         case ("GET", "/api/ptz"):
             if let c = chanPTZFor(r.query["id"] ?? "") { json(r, ["presets": c.presets().map { ["id": $0.id, "name": $0.name] }]); return }
             guard let (c, cam, svc, profile) = ptzFor(r.query["id"] ?? "") else { fail(r, "404 Not Found", "That camera cannot turn."); return }

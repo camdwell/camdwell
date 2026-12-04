@@ -149,7 +149,7 @@ function wall(){
   const wallOf=c=>c.group||'Home', walls=['Home']; state.cameras.forEach(c=>{if(!walls.includes(wallOf(c)))walls.push(wallOf(c))});
   if(!walls.includes(curWall))curWall='Home';
   const cams=state.cameras.filter(c=>wallOf(c)===curWall), n=cams.length, total=state.cameras.length;
-  app.innerHTML='<header><b>Camdwell</b>'+(walls.length>1?'<select id="wallSel" title="Choose which wall to show">'+walls.map(w=>'<option '+(w===curWall?'selected':'')+'>'+esc(w)+'</option>').join('')+'</select>':'')+'<span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><select id="tilesSel" title="How many tiles sit side by side">'+[0,1,2,3,4,5,6,8].map(t=>'<option value="'+t+'" '+(t==+(localStorage.getItem('tiles')||0)?'selected':'')+'>'+(t?t+' across':'Fit all')+'</option>').join('')+'</select><button onclick="addCameras()">+ Add Cameras</button><button onclick="eventsList()">Events</button><button onclick="settings()">Settings</button><button onclick="signOut()">Sign Out</button></header><div id="banner" style="display:none"></div>'+
+  app.innerHTML='<header><b>Camdwell</b>'+(walls.length>1?'<select id="wallSel" title="Choose which wall to show">'+walls.map(w=>'<option '+(w===curWall?'selected':'')+'>'+esc(w)+'</option>').join('')+'</select>':'')+'<span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><select id="tilesSel" title="How many tiles sit side by side">'+[0,1,2,3,4,5,6,8].map(t=>'<option value="'+t+'" '+(t==+(localStorage.getItem('tiles')||0)?'selected':'')+'>'+(t?t+' across':'Fit all')+'</option>').join('')+'</select>'+(state.viewer?'<span style="color:var(--dim)" title="This sign-in can watch and look back. It cannot change anything.">Watching only</span>':'<button onclick="addCameras()">+ Add Cameras</button>')+'<button onclick="eventsList()">Events</button>'+(state.viewer?'':'<button onclick="settings()">Settings</button>')+'<button onclick="signOut()">Sign Out</button></header><div id="banner" style="display:none"></div>'+
     (total?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(Math.max(n,1))+',1fr)"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Camdwell can look for the cameras on your network.</p><button class="primary" onclick="addCameras()">Find My Cameras</button></div>');
   const ts=$('#tilesSel'); if(ts)ts.onchange=()=>{localStorage.setItem('tiles',ts.value);wall()};
   const sel=$('#wallSel'); if(sel)sel.onchange=()=>{curWall=sel.value;localStorage.setItem('wall',curWall);wall()};
@@ -176,7 +176,7 @@ function wall(){
 const listKey=l=>JSON.stringify(l.map(c=>[c.id,c.name,c.group||'',c.liveOnly,c.hd,c.audio,c.detect,c.ptz,c.ptzRecorder,c.ptzRecorderCan,c.lookBack]));
 let checking=false;
 async function checkList(){if(checking||dlg.open)return;checking=true;
-  try{const st=await api('/api/state');if(!st.signedIn){authLost();return}if(!dlg.open&&listKey(st.cameras)!==listKey(state.cameras)){state=st;wall()}}catch(e){}finally{checking=false}}
+  try{const st=await api('/api/state');if(!st.signedIn){authLost();return}watchOnly(st);if(!dlg.open&&listKey(st.cameras)!==listKey(state.cameras)){state=st;wall()}}catch(e){}finally{checking=false}}
 // ---- the timeline: one clock for every camera
 let recInfo=null,tlSeq=0;
 const hm=t=>new Date(t*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}), hms=t=>new Date(t*1000).toLocaleTimeString();
@@ -228,7 +228,7 @@ const words=e=>{const k=Object.keys(e.labels).sort((a,b)=>e.labels[b]-e.labels[a
 let evFilter={camera:'',known:false};
 async function eventsList(){
   const my=openDlg(); dlg.innerHTML='<h2>Events</h2><p><span class="spin"></span> Loading…</p>';
-  let d={},r={events:[]}; try{d=await api('/api/detection');r=await api('/api/events?from='+(Date.now()/1000-86400*3)+(evFilter.camera?'&camera='+encodeURIComponent(evFilter.camera):''))}catch(e){if(my!==dlgSeq)return;dlg.innerHTML='<h2>Events</h2><p class="note">Events could not be loaded: '+esc(e.message)+'</p><div class="line"><button id="again">Try Again</button><span class="sp"></span><button id="close">Close</button></div>';$('#again').onclick=eventsList;$('#close').onclick=()=>dlg.close();return}
+  let d={},r={events:[]}; try{d=state.viewer?{}:await api('/api/detection');r=await api('/api/events?from='+(Date.now()/1000-86400*3)+(evFilter.camera?'&camera='+encodeURIComponent(evFilter.camera):''))}catch(e){if(my!==dlgSeq)return;dlg.innerHTML='<h2>Events</h2><p class="note">Events could not be loaded: '+esc(e.message)+'</p><div class="line"><button id="again">Try Again</button><span class="sp"></span><button id="close">Close</button></div>';$('#again').onclick=eventsList;$('#close').onclick=()=>dlg.close();return}
   if(my!==dlgSeq)return;
   const name=id=>(state.cameras.find(c=>c.id===id)||{}).name||'A camera that was removed';
   const list=r.events.filter(e=>!evFilter.known||Object.keys(e.labels).length).reverse().slice(0,200);
@@ -364,11 +364,11 @@ async function settings(note,where,mine){
   const my=redraw?mine:openDlg(), again=(n,w)=>{if(my===dlgSeq)settings(n,w,my)};
   if(!redraw)dlg.innerHTML='<h2>Settings</h2><p><span class="spin"></span> Loading…</p>';
   // all of it is asked for at once; if any part cannot be had, that is said (an unanswered question is not "recording is off")
-  const got=await Promise.allSettled([api('/api/recording'),api('/api/detection'),api('/api/full'),api('/api/hooks'),api('/api/snapshots?limit='+snapN)]);
+  const got=await Promise.allSettled([api('/api/recording'),api('/api/detection'),api('/api/full'),api('/api/hooks'),api('/api/snapshots?limit='+snapN),api('/api/alerts')]);
   if(my!==dlgSeq)return;
   const bad=got.find(x=>x.status==='rejected');
   if(bad){dlg.innerHTML='<h2>Settings</h2><p class="note">Settings could not be loaded: '+esc(bad.reason&&bad.reason.message||'no answer')+'</p><div class="line"><button id="again">Try Again</button><span class="sp"></span><button id="close">Close</button></div>';$('#again').onclick=()=>settings();$('#close').onclick=()=>dlg.close();return}
-  const [r,d,f,k,p]=got.map(x=>x.value);
+  const [r,d,f,k,p,al]=got.map(x=>x.value);
   // a redraw keeps the place the person had reached and the control they were on
   const keepTop=redraw?dlg.scrollTop:0, a=document.activeElement, fk=redraw&&a&&dlg.contains(a)?(a.id?'#'+a.id:[...a.attributes].filter(x=>x.name.startsWith('data-')).map(x=>'['+x.name+'="'+x.value+'"]')[0]):null;
   const v=r.on?verdict(r):['',false];
@@ -386,7 +386,8 @@ async function settings(note,where,mine){
       '<div class="field"><span>Recognise objects</span><input type="text" id="detAddr" placeholder="http://192.168.1.50:32168" value="'+esc(d.detector||'')+'" style="flex:1"><button id="detSave">Save and Test</button></div>'+
       '<p>Optional. To tell people and cars from swaying trees, give the address of an object-detection service on your network that answers the DeepStack request (CodeProject.AI Server is one). Run it on a machine with a graphics card for speed. Camdwell sends it one small picture when movement starts.'+(d.problem?' <span style="color:var(--warn)">'+esc(d.problem)+'</span>':'')+'</p>')+
     '<h3>Password</h3><form id="pwForm"><input type="text" name="username" value="camdwell" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;opacity:0"><div class="field"><label for="pwOld">Current password</label><input type="password" id="pwOld" autocomplete="current-password" required></div><div class="field"><label for="pwNew">New password</label><input type="password" id="pwNew" autocomplete="new-password" minlength="8" placeholder="8 or more characters" required></div><div class="field"><label for="pwNew2">New password again</label><input type="password" id="pwNew2" autocomplete="new-password" required><button type="submit" id="pwGo">Change Password</button></div></form><p>Changing the password signs out every other browser.</p>'+
-    '<div class="note">'+esc(where&&(where.full||where.hooks||where.snaps)?'':note||'')+'</div><div class="line"><span class="sp"></span><button id="close">Done</button></div>';
+    accessSection(al,where&&where.access?note:'',where&&where.access)+
+    '<div class="note">'+esc(where&&(where.full||where.hooks||where.snaps||where.access)?'':note||'')+'</div><div class="line"><span class="sp"></span><button id="close">Done</button></div>';
   if(redraw){dlg.scrollTop=keepTop;if(fk){const e=dlg.querySelector(fk);if(e&&!e.disabled)e.focus()}}
   const post=async(body,msg)=>{try{const x=await api('/api/recording',body);again(x.restartNeeded?'Restart Camdwell for this to take effect (systemctl restart camdwell).':msg||'')}catch(e){again(e.message)}};
   const det=async(body,msg)=>{try{const x=await api('/api/detection',body);again(body.test?(x.test==='ok'?'The detector answered.':x.test):msg||'Saved.')}catch(e){again(e.message)}};
@@ -422,7 +423,33 @@ async function settings(note,where,mine){
   if($('#snDays')){$('#snDays').onchange=e=>sn({days:parseFloat(e.target.value)});$('#snGB').onchange=e=>sn({gb:parseFloat(e.target.value)})}
   $('#pwForm').onsubmit=async e=>{e.preventDefault();if($('#pwNew').value!==$('#pwNew2').value){again('The two new passwords are not the same.');return}
     try{await api('/api/password',{old:$('#pwOld').value,new:$('#pwNew').value});again('The password was changed.')}catch(e){again(e.message)}};
+  $('#vwForm').onsubmit=async e=>{e.preventDefault();const n=$('#vwNew').value;if(!n){again('Type the watching password to set.',{access:'viewer'});return}
+    try{await api('/api/viewer',{current:$('#vwCur').value,password:n});again('The watching password was set. Anyone who watched with the old one is signed out.',{access:'viewer'})}catch(e){again(e.message,{access:'viewer'})}};
+  if($('#vwOff'))$('#vwOff').onclick=async()=>{if(!$('#vwCur').value){again('Type your own password first.',{access:'viewer'});return}
+    try{await api('/api/viewer',{current:$('#vwCur').value,password:''});again('The watching password was removed.',{access:'viewer'})}catch(e){again(e.message,{access:'viewer'})}};
+  const alp=async(body,msg)=>{try{await api('/api/alerts',body);again(msg,{access:'alerts'})}catch(e){again(e.message,{access:'alerts'})}};
+  $('#alSave').onclick=()=>alp({address:$('#alAddr').value},$('#alAddr').value.trim()?'Saved.':'No address will be told.');
+  $('#alTest').onclick=()=>alp({test:true},'A test was sent. What came of it is in the list below in a few seconds.');
+  $('#hkNew').onclick=()=>{if(!al.healthToken||confirm('Make a new key? The monitor using the old one stops getting answers until it is given the new one.'))alp({healthToken:true},'A new key was made.')};
+  if($('#hkOff'))$('#hkOff').onclick=()=>{if(confirm('Switch the key off? A monitor using it stops getting answers.'))alp({healthToken:false},'The key was switched off.')};
   $('#close').onclick=()=>{dlg.close();refresh()};
+}
+// Who else may come in, and who is told when something is wrong.
+function accessSection(al,note,w){
+  const kuma=location.origin+'/api/health?token='+al.healthToken, prom=location.origin+'/metrics?token='+al.healthToken;
+  const hist=(al.history||[]).slice(0,8).map(h=>'<div>'+esc(new Date(h.at*1000).toLocaleString())+' · '+esc(h.what==='raised'?'Wrong: ':h.what==='cleared'?'Right again: ':'')+esc(h.text)+'</div>').join('');
+  return '<h3>Someone who only watches</h3><p>A second password, for a person who may watch and look back and change nothing: no settings, no turning a camera, no adding or removing. '+(al.viewer?'<b>A watching password is set.</b>':'None is set.')+'</p>'+
+    '<form id="vwForm"><input type="text" name="username" value="camdwell-watching" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;opacity:0"><div class="field"><label for="vwCur">Your own password</label><input type="password" id="vwCur" autocomplete="current-password" required></div>'+
+    '<div class="field"><label for="vwNew">Watching password</label><input type="password" id="vwNew" autocomplete="new-password" minlength="8" placeholder="8 or more characters"><button type="submit">'+(al.viewer?'Change':'Set')+'</button>'+(al.viewer?'<button type="button" id="vwOff">Remove</button>':'')+'</div></form>'+
+    '<div class="note">'+esc(w==='viewer'?note:'')+'</div>'+
+    '<h3>When something goes wrong</h3>'+((al.problems||[]).length?'<p style="color:var(--warn)">'+al.problems.map(x=>esc(x.text)).join('<br>')+'</p>':'<p>Nothing is wrong now.</p>')+
+    '<div class="field"><span>Tell this address</span><input type="text" id="alAddr" placeholder="http://homeassistant.local:8123/api/webhook/camdwell" value="'+esc(al.address||'')+'" style="flex:1"><button id="alSave">Save</button><button id="alTest" '+(al.address?'':'disabled')+'>Send a Test</button></div>'+
+    '<p>Camdwell tells this address when a camera has been offline for three minutes, when a recording stops, when a recording disk is nearly full and when a recording folder is not there, and again when it is right. It sends a POST with JSON: what (raised or cleared), kind, camera, text and time. A Home Assistant or n8n webhook takes that as it is.</p>'+
+    '<div class="field"><span>A key for a monitor</span><button id="hkNew">'+(al.healthToken?'New Key':'Make a Key')+'</button>'+(al.healthToken?'<button id="hkOff">Switch Off</button>':'')+'</div>'+
+    (al.healthToken?'<p>For Uptime Kuma, an HTTP monitor on this address answers 200 while all is well, and 503 with the reasons when not. <button data-hk-copy="'+esc(kuma)+'">Copy Address</button></p><p>For Prometheus, the figures are at /metrics with the same key (as <b>token</b>, or as a bearer token). <button data-hk-copy="'+esc(prom)+'">Copy Address</button></p>':
+      '<p>A key lets Uptime Kuma or Prometheus ask Camdwell how it is, without your password. Without a key those addresses answer no one.</p>')+
+    (hist?'<p style="color:var(--dim)">Lately:</p><div style="color:var(--dim);font-size:13px">'+hist+'</div>':'')+
+    '<div class="note">'+esc(w==='alerts'?note:'')+'</div>';
 }
 let bigCam=null,sound=null,soundWanted=false,bigTurn=0,wantQ=['hd','sd'].includes(localStorage.getItem('q'))?localStorage.getItem('q'):'',nowQ='';
 // what is said about the stream now playing: "HD · 1920×1080 · 3.2 Mbit/s"
@@ -591,7 +618,8 @@ async function scan(){const my=openDlg();tried=null;dlg.innerHTML='<h2>Looking f
   try{const r=await api('/api/scan',{});if(my!==dlgSeq)return;devices=r.devices.map(d=>({...d,sel:!d.have&&d.kind!=='possible'&&d.maker!=='go2rtc'}));showDevices()}catch(e){if(my!==dlgSeq)return;devices=[];showDevices(e.message)}}
 function addCameras(){scan()}
 
-async function refresh(){try{state=await api('/api/state')}catch(e){app.innerHTML='<div class="center"><h1>Camdwell is not answering</h1><p>'+esc(e.message)+'</p><button onclick="refresh()">Try Again</button></div>';return}
+function watchOnly(st){if(st.viewer)(st.cameras||[]).forEach(c=>{c.ptz=false;c.ptzRecorderCan=false})}
+async function refresh(){try{state=await api('/api/state');watchOnly(state)}catch(e){app.innerHTML='<div class="center"><h1>Camdwell is not answering</h1><p>'+esc(e.message)+'</p><button onclick="refresh()">Try Again</button></div>';return}
   if(state.needsSetup)passwordScreen(true);else if(!state.signedIn)passwordScreen(false);else wall()}
 refresh();
 </script></body></html>

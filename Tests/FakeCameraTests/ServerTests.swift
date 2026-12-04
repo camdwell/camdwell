@@ -22,7 +22,11 @@ struct ServerTests {
                 .appendingPathComponent(".build/release/camdwell").path
         }
 
-        init?() {
+        /// Extra environment for the server (the health tests hurry its waiting).
+        let env: [String: String]
+
+        init?(env: [String: String] = [:]) {
+            self.env = env
             guard FileManager.default.isExecutableFile(atPath: Self.binary) else { return nil }
             data = FileManager.default.temporaryDirectory.appendingPathComponent("camdwell-servertest-\(UUID().uuidString)", isDirectory: true)
             port = deadLoopbackPort()
@@ -33,6 +37,7 @@ struct ServerTests {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: Self.binary)
             p.arguments = ["--port", "\(port)", "--data", data.path]
+            if !env.isEmpty { p.environment = ProcessInfo.processInfo.environment.merging(env) { _, new in new } }
             p.standardOutput = FileHandle.nullDevice
             p.standardError = FileHandle.nullDevice
             try? p.run()
