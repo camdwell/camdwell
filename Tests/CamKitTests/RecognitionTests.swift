@@ -147,6 +147,33 @@ final class RecognitionTests: XCTestCase {
         XCTAssertEqual(Recognition.seen([Recognition.Thing(kind: 16, score: 0.5, x: 0, y: 0, w: 0.1, h: 0.05)]).map { $0.label }, ["dog"])
     }
 
+    func testOnlyWhatIsWhereThePictureMovedCounts() {
+        // a car passes top left (the movement); something bottom right that never moves is taken for a person
+        let still = Recognition.Thing(kind: 0, score: 0.7, x: 0.72, y: 0.78, w: 0.10, h: 0.22)
+        let car = Recognition.Thing(kind: 2, score: 0.6, x: 0.20, y: 0.30, w: 0.15, h: 0.10)
+        let walker = Recognition.Thing(kind: 0, score: 0.55, x: 0.30, y: 0.25, w: 0.05, h: 0.20)
+        let moved = [0.18, 0.28, 0.20, 0.14]
+        XCTAssertEqual(Recognition.seen([still, car], moved: moved).map { $0.label }, ["vehicle"])
+        // the person who is where the movement is counts, though the one who stands still is the surer
+        let s = Recognition.seen([still, car, walker], moved: moved)
+        XCTAssertEqual(s.map { $0.label }, ["vehicle", "person"])
+        XCTAssertEqual(s[1].score, 0.55)
+        // with nothing said about where it moved, everything counts
+        XCTAssertEqual(Recognition.seen([still, car]).map { $0.label }, ["person", "vehicle"])
+        // the edges: touching counts, a little short of touching counts (the movement's cells are coarse), far off does not
+        func at(_ x: Double, _ y: Double) -> Recognition.Thing { Recognition.Thing(kind: 0, score: 0.9, x: x, y: y, w: 0.1, h: 0.1) }
+        let m = [0.4, 0.4, 0.2, 0.2]
+        XCTAssertTrue(Recognition.touches(at(0.45, 0.45), moved: m))            // inside
+        XCTAssertTrue(Recognition.touches(at(0.3, 0.3), moved: m))              // corner to corner
+        XCTAssertTrue(Recognition.touches(at(0.26, 0.45), moved: m))            // 0.04 to the left
+        XCTAssertFalse(Recognition.touches(at(0.24, 0.45), moved: m))           // 0.06 to the left
+        XCTAssertTrue(Recognition.touches(at(0.64, 0.45), moved: m)); XCTAssertFalse(Recognition.touches(at(0.66, 0.45), moved: m))
+        XCTAssertTrue(Recognition.touches(at(0.45, 0.26), moved: m)); XCTAssertFalse(Recognition.touches(at(0.45, 0.24), moved: m))
+        XCTAssertTrue(Recognition.touches(at(0.45, 0.64), moved: m)); XCTAssertFalse(Recognition.touches(at(0.45, 0.66), moved: m))
+        XCTAssertFalse(Recognition.touches(at(0.45, 0.45), moved: m, slack: -0.2))
+        XCTAssertTrue(Recognition.touches(at(0, 0), moved: []))                 // not a box: nothing is ruled out
+    }
+
     func testALabelCountsOnceSeenInTwoOfTheLastThreePictures() {
         var c = Confirmer()
         XCTAssertEqual(c.feed(["person"], at: 100), [])                          // once is not enough

@@ -471,7 +471,7 @@ final class Server {
         if c.liveOnly ?? false { return Feed(c, rec: nil, watcher: nil) }
         // a picture in which something moved is offered to the server's own detector, which takes it or leaves it at once
         let desk = recogniser
-        return Feed(c, rec: rec, watcher: Watcher(camera: c.id, events: events, moved: { rgb, w, h, t in desk.offer(camera: id, rgb: rgb, width: w, height: h, at: t) }) { [weak self] in
+        return Feed(c, rec: rec, watcher: Watcher(camera: c.id, events: events, moved: { rgb, w, h, t, box in desk.offer(camera: id, rgb: rgb, width: w, height: h, at: t, moved: box) }) { [weak self] in
             guard let self else { return DetectionSettings(on: false, sensitivity: .medium, detector: "", minConfidence: 0.45) }
             var d = self.detection
             // a camera may have a setting of its own (a view of a busy road is better left quiet)

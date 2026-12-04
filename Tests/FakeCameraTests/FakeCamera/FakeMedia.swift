@@ -7,7 +7,9 @@ import Foundation
 
 enum FakeCodec: String, Codable { case h264, h265 }
 enum FakeAudio: String, Codable { case none, pcma, pcmu, aac }
-enum FakeQuality: String, Codable { case main, sub }
+/// `person` is a longer clip for the built-in detector: a plain grey view for 720 frames, then a photograph of a man
+/// that steps across it (see Fixtures/media/README.md). H.264 only.
+enum FakeQuality: String, Codable { case main, sub, person }
 
 struct FakeClip {
     let codec: FakeCodec
@@ -45,7 +47,7 @@ struct FakeClip {
             if vcl { frames.append(cur); cur = [] }
         }
         let order: [UInt8] = codec == .h264 ? [7, 8] : [32, 33, 34]
-        let clip = FakeClip(codec: codec, width: q == .main ? 640 : 320, height: q == .main ? 360 : 180, frames: frames, sets: order.compactMap { sets[$0] })
+        let clip = FakeClip(codec: codec, width: q == .sub ? 320 : 640, height: q == .sub ? 180 : 360, frames: frames, sets: order.compactMap { sets[$0] })
         cache[name] = clip
         return clip
     }

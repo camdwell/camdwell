@@ -142,11 +142,21 @@ public enum Recognition {
         public init(label: String, score: Double, box: [Double]) { self.label = label; self.score = score; self.box = box }
     }
 
+    /// Whether a box reaches into the part of the picture that moved (`moved` is x, y, width, height as shares of
+    /// the picture), give or take `slack` of the picture on every side: the movement detector works in coarse cells.
+    public static func touches(_ t: Thing, moved m: [Double], slack: Double = 0.05) -> Bool {
+        guard m.count == 4 else { return true }
+        return t.x <= m[0] + m[2] + slack && t.x + t.w >= m[0] - slack && t.y <= m[1] + m[3] + slack && t.y + t.h >= m[1] - slack
+    }
+
     /// What counts: sure enough, tall enough (as a share of the picture's height: a person far down the road is a
-    /// few dots, and a few dots are often wrong), and of a kind with a label. The surest of each label, surest first.
-    public static func seen(_ things: [Thing], minScore: Double = 0.5, minHeight: Double = 0.05) -> [Seen] {
+    /// few dots, and a few dots are often wrong), of a kind with a label, and, when `moved` says where the picture
+    /// changed, reaching into that part. The last is what keeps a thing that never moves (a hose reel taken for a
+    /// person, a parked car) from being announced each time something else passes. The surest of each label,
+    /// surest first.
+    public static func seen(_ things: [Thing], minScore: Double = 0.5, minHeight: Double = 0.05, moved: [Double]? = nil) -> [Seen] {
         var best = [String: Seen]()
-        for t in things where t.score >= minScore && t.h >= minHeight {
+        for t in things where t.score >= minScore && t.h >= minHeight && (moved == nil || touches(t, moved: moved!)) {
             guard let l = label(t.kind), t.score > (best[l]?.score ?? 0) else { continue }
             best[l] = Seen(label: l, score: t.score, box: [t.x, t.y, t.w, t.h])
         }

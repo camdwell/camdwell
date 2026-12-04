@@ -5,7 +5,8 @@ import CamDetect
 /// Recognising people, vehicles, cats and dogs with the server's own detector (YOLOX-Tiny, run by ONNX Runtime).
 ///
 /// It is off unless switched on. It adds no decoder: it is handed the pictures the movement detector already has
-/// (about one a second per camera), and only those in which something moved. There is ONE worker, which looks at
+/// (about one a second per camera), and only those in which something moved; and of what it finds in one, only
+/// what is where the movement was counts. There is ONE worker, which looks at
 /// one picture at a time. If pictures arrive faster than it can look, the oldest waiting is passed over, so it can
 /// never fall behind or pile pictures up in memory. Nothing here is ever waited for by recording or live viewing.
 ///
@@ -21,7 +22,8 @@ struct RecogniseSettings {
 
 final class Recogniser {
     enum State: Equatable { case off, fetching, ready, failed(String) }
-    struct Job { let camera: String; let rgb: Data; let width: Int; let height: Int; let at: Double }
+    /// One picture to look at: `moved` is where in it the movement was (x, y, width, height as shares of the picture).
+    struct Job { let camera: String; let rgb: Data; let width: Int; let height: Int; let at: Double; let moved: [Double] }
 
     private let folder: URL
     private let lock = NSLock()
@@ -92,11 +94,11 @@ final class Recogniser {
     }
 
     /// Hands over one picture in which something moved. Returns at once, whatever the detector is doing.
-    func offer(camera: String, rgb: Data, width: Int, height: Int, at: Double) {
+    func offer(camera: String, rgb: Data, width: Int, height: Int, at: Double, moved: [Double]) {
         guard settings().wants(camera) else { return }
         lock.lock(); defer { lock.unlock() }
         guard state == .ready else { return }
-        waiting.append(Job(camera: camera, rgb: rgb, width: width, height: height, at: at))
+        waiting.append(Job(camera: camera, rgb: rgb, width: width, height: height, at: at, moved: moved))
         if waiting.count > Recogniser.room { waiting.removeFirst(waiting.count - Recogniser.room); figures.dropped += 1 }
         if !busy { busy = true; work.async { [self] in drain() } }
     }
@@ -120,7 +122,8 @@ final class Recogniser {
         catch { lock.lock(); problem = "\(error)"; lock.unlock(); return }
         let ms = Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6
         lock.lock(); figures.looked += 1; figures.ms += ms; problem = ""; lock.unlock()
-        let found = Recognition.seen(things, minScore: RecogniseSettings.minScore, minHeight: s.sizes[job.camera] ?? RecogniseSettings.usualSize)
+        // only what reaches into the part that moved: a thing that stands still is not news each time something else passes
+        let found = Recognition.seen(things, minScore: RecogniseSettings.minScore, minHeight: s.sizes[job.camera] ?? RecogniseSettings.usualSize, moved: job.moved)
         let sure = confirm[job.camera, default: Confirmer()].feed(Set(found.map { $0.label }), at: job.at)
         if confirm.count > 2000 { confirm = [:] }                       // cameras long gone are not remembered for ever
         let confirmed = found.filter { sure.contains($0.label) }

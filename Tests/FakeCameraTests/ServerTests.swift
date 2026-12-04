@@ -661,6 +661,74 @@ struct ServerTests {
         #expect(!String(decoding: s.get("/metrics?token=" + key).body, as: UTF8.self).contains("camdwell_recognition"))
     }
 
+    /// The whole of it with the real library and model: a fake camera shows a plain view and then a man stepping
+    /// across it (Fixtures/media/h264_person.h264). Nothing but the two files' places is given to the server.
+    @Test("the built-in detector, end to end: a person in a camera's view becomes a built-in event with a picture, apart from detections from outside",
+          .enabled(if: ProcessInfo.processInfo.environment["CAMDWELL_ORT_LIB"] != nil && ProcessInfo.processInfo.environment["CAMDWELL_DETECT_MODEL"] != nil && MP4WriterTests.ffprobe != nil,
+                   "set CAMDWELL_ORT_LIB and CAMDWELL_DETECT_MODEL to run it; it needs FFmpeg"), .timeLimit(.minutes(4)))
+    func builtInDetectorEndToEnd() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let cam = FakeCamera(genericProfile { $0.streams = [plainStream("main", "/stream", codec: .h264, quality: .person, audio: .none)] })
+        cam.rtsp.streamSeconds = 600
+        defer { cam.stop() }
+        #expect(s.post("/api/setup", ["password": "test-" + randomToken(8)]).status == 200)
+        func rc() -> [String: Any] { s.get("/api/detection").json["recognise"] as? [String: Any] ?? [:] }
+        #expect(s.post("/api/detection", ["recognise": true]).status == 200)
+        #expect(s.wait(30, "/api/detection") { ($0["recognise"] as? [String: Any])?["state"] as? String == "ready" }, "the detector did not start: \(rc())")
+        let c = cam.creds()
+        #expect(s.post("/api/add-address", ["url": cam.url("main"), "user": c.user, "password": c.password, "name": "Fake"]).status == 200)
+        var id = ""
+        #expect(s.wait(30, "/api/state") { st in id = ((st["cameras"] as? [[String: Any]])?.first?["id"] as? String) ?? ""; return !id.isEmpty })
+
+        // the man is in view from about 18 seconds in; two pictures of him are needed before anything is said
+        var event: [String: Any] = [:]
+        #expect(s.wait(120, "/api/events") { j in
+            guard let e = (j["events"] as? [[String: Any]])?.first(where: { $0["source"] as? String == "built-in" }) else { return false }
+            event = e
+            return e["picture"] as? Bool == true
+        }, "no built-in event with a picture: \(rc()) \(String(decoding: s.get("/api/events").body, as: UTF8.self))")
+        let eid = event["id"] as? String ?? ""
+        #expect(event["camera"] as? String == id && ((event["labels"] as? [String: Double])?["person"] ?? 0) >= 0.5)
+        // where he was: the photograph is 144 x 200 of 640 x 360, from 120 down, and he fills most of it
+        let box = event["box"] as? [Double] ?? []
+        #expect(box.count == 4 && box[2] > 0.08 && box[2] < 0.3 && box[1] > 0.3 && box[1] + box[3] < 0.95 && box[3] > 0.3, "\(box)")
+        let jpg = s.get("/event/\(eid).jpg")
+        #expect(jpg.status == 200 && jpg.body.prefix(2) == Data([0xff, 0xd8]))
+        // nothing was looked at while nothing moved: far fewer pictures than the camera has sent
+        let looked = rc()["looked"] as? Int ?? 0
+        #expect(looked >= 2 && looked < 40 && (rc()["ms"] as? Double ?? 0) > 0 && (rc()["events"] as? [String: Int])?["person"] ?? 0 >= 1, "\(rc())")
+
+        // a detection from outside on the same camera at the same moment makes or joins an event of its own kind,
+        // never the detector's; and the detector's event stays the detector's
+        let made = s.post("/api/hooks", ["add": ["camera": id, "label": "person"]])
+        let token = (made.json["rules"] as? [[String: Any]])?.first?["token"] as? String ?? ""
+        let mine = s.cookie
+        s.cookie = ""
+        #expect(s.get(Self.hookPath + "?token=" + token).json["success"] as? Bool == true)
+        s.cookie = mine
+        #expect(s.wait(20, "/api/events") { j in (j["events"] as? [[String: Any]])?.contains { $0["source"] as? String == "outside" && ($0["labels"] as? [String: Any])?["person"] != nil } == true })
+        let all = s.get("/api/events").json["events"] as? [[String: Any]] ?? []
+        let outside = all.filter { $0["source"] as? String == "outside" }, builtIn = all.filter { $0["source"] as? String == "built-in" }
+        #expect(outside.count == 1 && !builtIn.isEmpty && !builtIn.contains { $0["id"] as? String == outside.first?["id"] as? String })
+        #expect(builtIn.contains { $0["id"] as? String == eid })
+        #expect(all.allSatisfy { ["built-in", "outside", "movement"].contains($0["source"] as? String ?? "") })
+        // no rule's history, and so no other address, heard of the detector's own events
+        #expect((s.get("/api/hooks").json["history"] as? [[String: Any]])?.count == 1)
+
+        // the figures say the same
+        let key = (s.post("/api/alerts", ["healthToken": true]).json["healthToken"] as? String) ?? ""
+        let figures = String(decoding: s.get("/metrics?token=" + key).body, as: UTF8.self)
+        #expect(figures.contains("camdwell_recognition_events_total{label=\"person\"}") && !figures.contains("camdwell_recognition_pictures_total 0\n"))
+        // a camera left out is looked at no more
+        #expect(s.post("/api/detection", ["recogniseCamera": id, "look": false]).status == 200)
+        usleep(1_500_000)
+        let then = rc()["looked"] as? Int ?? 0
+        usleep(4_000_000)
+        #expect(rc()["looked"] as? Int == then)
+    }
+    static let hookPath = "/webapi/SurveillanceStation/Webhook/Incoming/v1"
+
     final class Box: @unchecked Sendable {
         private let l = NSLock(); private var items = [String]()
         func add(_ s: String) { l.lock(); items.append(s); l.unlock() }

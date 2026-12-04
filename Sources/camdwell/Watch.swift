@@ -89,11 +89,11 @@ final class Watcher {
 
     func report() -> (looked: Int, problem: String) { q.sync { (looked, problem) } }
 
-    /// Told of each picture in which something moved (red, green, blue bytes; width; height; when), for the server's
-    /// own detector. Must return at once.
-    private let moved: ((Data, Int, Int, Double) -> Void)?
+    /// Told of each picture in which something moved (red, green, blue bytes; width; height; when; and where the
+    /// movement was, as shares of the picture: x, y, width, height), for the server's own detector. Must return at once.
+    private let moved: ((Data, Int, Int, Double, [Double]) -> Void)?
 
-    init(camera: String, events: EventLog, moved: ((Data, Int, Int, Double) -> Void)? = nil, settings: @escaping () -> DetectionSettings) {
+    init(camera: String, events: EventLog, moved: ((Data, Int, Int, Double, [Double]) -> Void)? = nil, settings: @escaping () -> DetectionSettings) {
         self.camera = camera; self.events = events; self.settings = settings; self.moved = moved
         q = DispatchQueue(label: "watch." + camera, qos: .utility)
         tracker = EventTracker(camera: camera)
@@ -195,7 +195,7 @@ final class Watcher {
         }
         let reading = grey.withUnsafeBufferPointer { motion.feed($0) }
         let now = Date().timeIntervalSince1970
-        if reading.moving { moved?(rgb, w, h, now) }
+        if reading.moving, let b = reading.box { moved?(rgb, w, h, now, [b.0, b.1, b.2, b.3]) }
         switch tracker.feed(reading, at: now) {
         case .began(var e):
             detections = 0
