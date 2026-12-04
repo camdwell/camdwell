@@ -53,6 +53,14 @@ public struct VideoTrack: Equatable {
     // H.265 only: the profile fields copied into the MP4 header
     let ptl: [UInt8]            // 12 bytes: space/tier/profile, 4 compatibility, 6 constraint, level
     let chroma: UInt8, lumaDepth: UInt8, chromaDepth: UInt8
+
+    /// True when `o` is the same kind and size of picture and differs, if at all, only in the parameter sets
+    /// themselves. Some cameras alter a set every few seconds (the starting quality, under their space-saving
+    /// encoding): a recording file carries on through that, with the altered sets written beside the pictures.
+    public func sameShape(as o: VideoTrack) -> Bool {
+        codec == o.codec && width == o.width && height == o.height && sets.count == o.sets.count && codecString == o.codecString
+            && ptl == o.ptl && chroma == o.chroma && lumaDepth == o.lumaDepth && chromaDepth == o.chromaDepth
+    }
 }
 
 public enum FMP4 {

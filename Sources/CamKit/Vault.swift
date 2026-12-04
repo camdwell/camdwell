@@ -73,6 +73,7 @@ public final class Vault {
         var want: (RTSPClient.Codec, [Data])?
         var wantSound: AudioFormat?
         var video: VideoTrack?                    // what the open file was started with
+        var inband = [Data]()                     // the camera's sets now, when they are not the ones the file began with
         var sound: AudioFormat?
         var fh: FileHandle?
         var url: URL?
@@ -461,7 +462,10 @@ public final class Vault {
             t.cut = false
             flush(t, nextRTP: rtp, now: now)
             guard let w = t.want, let v = FMP4.track(w.0, w.1) else { shut(t); return }      // not understood: nothing is kept of it
-            let changed = t.video != v || t.sound != t.wantSound
+            // Altered parameter sets alone do not end a file (some cameras alter one every few seconds): from then
+            // on each complete picture carries the sets it goes with, in front of it, wherever they are not the
+            // ones the file began with. A viewer may start at any complete picture and has what it needs.
+            let changed = t.video.map { !$0.sameShape(as: v) } ?? true || t.sound != t.wantSound
             if t.fh == nil || changed || now - t.fileStart >= Vault.fileLength || now < t.fileStart || t.size > 3_500_000_000 {
                 shut(t)
                 // a disk that has just refused is not asked again at once: a full disk must not be given a new
@@ -469,6 +473,7 @@ public final class Vault {
                 if now >= t.retryAt || now < t.retryAt - 60 { open(t, v, now) }
             }
             guard t.fh != nil else { return }
+            t.inband = t.video?.sets == v.sets ? [] : v.sets
             // The camera's clock says how far apart pictures are; this machine's says where a piece belongs. The
             // two are kept together a little at a time as each piece is written (see `flush`). When they are a
             // second apart all the same (pictures were lost, the camera stood still), the piece is put where this
@@ -488,8 +493,9 @@ public final class Vault {
             t.group[t.group.count - 1].duration = d > 0 && d <= Vault.longestPicture ? d : 3600
         }
         t.lastRTP = rtp
-        t.group.append(FMP4.Picture(nals: nals, key: key, duration: 3600))
-        t.groupBytes += nals.reduce(0) { $0 + $1.count + 4 }
+        let whole = key && !t.inband.isEmpty ? t.inband + nals : nals
+        t.group.append(FMP4.Picture(nals: whole, key: key, duration: 3600))
+        t.groupBytes += whole.reduce(0) { $0 + $1.count + 4 }
         // a camera that sends no complete picture for a long while must not grow a piece without end
         // (cameras that save space send one only every minute or more): the piece is written as far as it has got, and
         // the pictures that follow carry on from it in the same file

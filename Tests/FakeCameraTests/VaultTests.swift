@@ -111,6 +111,52 @@ struct VaultTests {
         #expect(Vault.safe(".hidden") == "hidden")
     }
 
+    @Test("a camera that alters its settings every few seconds stays in one file, and each complete picture carries the settings it goes with")
+    func alteredSets() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        Self.start(v)
+        var other = Rig.clip.sets
+        other[2][other[2].endIndex - 1] ^= 0x10                    // the last set (the picture settings), one bit different
+        rig.feed(v, count: 100)
+        v.params("cam", .h265, other); rig.feed(v, count: 100)
+        v.params("cam", .h265, Rig.clip.sets); rig.feed(v, count: 100)
+        v.params("cam", .h265, other); rig.feed(v, count: 100)
+        v.close()
+        #expect(rig.files("Garden").count == 1, "\(rig.files("Garden"))")
+        #expect(v.health().first?.errors == 0)
+        // read back: every complete picture of the altered stretches begins with the altered sets, the others with none
+        let c = try #require(VaultCursor(files: v.files("cam"), at: rig.time - 16 + 0.01))
+        var kinds = [Int](), pictures = 0
+        repeat {
+            let nals = try #require(c.read()); pictures += 1
+            let lead = nals.prefix { (32...34).contains(($0[$0.startIndex] >> 1) & 0x3f) }
+            // (the test clip sends its own sets with each complete picture as well: what the recorder adds comes first)
+            if c.key { kinds.append(Array(lead.prefix(3)) == other ? (lead.count <= 6 ? 1 : 2) : (lead.count <= 3 ? 0 : 2)) }
+        } while c.advance()
+        #expect(pictures == 400)
+        #expect(!kinds.contains(2), "a picture carried settings more than once")
+        #expect(kinds.first == 0 && kinds.last == 1 && kinds.contains(1))
+        var runs = [Int](); for k in kinds where runs.last != k { runs.append(k) }
+        #expect(runs == [0, 1, 0, 1], "\(kinds)")
+        // a second start in the altered stretch has what it needs at its first picture
+        let mid = try #require(VaultCursor(files: v.files("cam"), at: rig.time - 2))
+        let lead = Array(try #require(mid.read()).prefix(3))
+        #expect(mid.key && lead == other)
+        // a different picture altogether still begins a new file
+        let w = rig.vault(); Self.start(w, "x", name: "Other")
+        rig.feed(w, "x", count: 50)
+        let h264 = FakeClip.load(.h264, .main)
+        w.params("x", .h264, h264.sets)
+        var n = 0; while !h264.frames[n].contains(where: { $0[$0.startIndex] & 0x1f == 5 }) { n += 1 }
+        for i in 0..<30 { let au = h264.frames[(n + i) % h264.frames.count]; w.append("x", au, key: au.contains { $0[$0.startIndex] & 0x1f == 5 }, rtp: rig.rtp); rig.rtp &+= 3600; rig.advance(1.5) }
+        w.close()
+        #expect(rig.files("Other").count == 2, "\(rig.files("Other"))")
+        guard let p = MP4WriterTests.probe(v.files("cam")[0].url) else { return }
+        #expect(p.errors == "", "ffprobe complained: \(p.errors)")
+        #expect(p.packets.first == 400)
+    }
+
     @Test("a new file starts every ten minutes, on a complete picture")
     func rollover() {
         let rig = Rig(start: 1_796_145_000 - 8); defer { rig.clean() }
