@@ -58,8 +58,8 @@ public struct HealthFacts {
 }
 
 /// One thing that is wrong.
-public struct Problem: Equatable {
-    public enum Kind: String { case cameraOffline = "camera-offline", recordingStopped = "recording-stopped", diskFull = "disk-full", shareMissing = "share-missing" }
+public struct Problem: Equatable, Codable {
+    public enum Kind: String, Codable { case cameraOffline = "camera-offline", recordingStopped = "recording-stopped", diskFull = "disk-full", shareMissing = "share-missing" }
     public let key: String                     // the same fault has the same key for as long as it lasts
     public let kind: Kind
     public let camera: String                  // its name, or "" when the fault is not one camera's
@@ -133,7 +133,8 @@ public enum HealthJudge {
             out += "# HELP \(name) \(help)\n# TYPE \(name) \(kind)\n"
             for (labels, v) in rows { out += name + (labels.isEmpty ? "" : "{\(labels)}") + " " + (v == v.rounded() && abs(v) < 1e15 ? String(Int64(v)) : String(v)) + "\n" }
         }
-        func cam(_ c: HealthFacts.Cam, _ more: String = "") -> String { "camera=\"\(label(c.name))\"" + (more.isEmpty ? "" : "," + more) }
+        // the id as well as the name: two cameras may be called the same, and a series must be one camera's
+        func cam(_ c: HealthFacts.Cam, _ more: String = "") -> String { "camera=\"\(label(c.name))\",id=\"\(label(c.id))\"" + (more.isEmpty ? "" : "," + more) }
         func age(_ t: Double) -> Double { t > 0 ? max(0, (f.now - t).rounded()) : -1 }
         family("camdwell_info", "gauge", "The version that is running.", [("version=\"\(label(version))\"", 1)])
         family("camdwell_uptime_seconds", "gauge", "Seconds since Camdwell started.", [("", max(0, f.now - f.started).rounded())])
@@ -162,15 +163,19 @@ public final class AlertDesk {
     private var seen = [String: (since: Double, told: Bool, problem: Problem)]()
     private(set) var history = [[String: Any]]()
     public init() {}
+    /// A desk that begins knowing what had been told before a restart, so that the end of those faults is told too.
+    public init(told: [Problem], at now: Double) { for p in told { seen[p.key] = (since: now, told: true, problem: p) } }
 
     /// One look at what is wrong now. Returns what has become news: faults that have outlasted their grace, and
     /// told faults that are over.
     /// `hurry` divides the waiting (tests only: nobody wants to wait three minutes for a camera to count as offline).
-    public func step(_ problems: [Problem], at now: Double, hurry: Double = 1) -> (raised: [Problem], cleared: [Problem]) {
+    /// `clearing: false` is for the first minutes after a start, when cameras are still connecting and nothing can be
+    /// said to be over yet.
+    public func step(_ problems: [Problem], at now: Double, hurry: Double = 1, clearing: Bool = true) -> (raised: [Problem], cleared: [Problem]) {
         lock.lock(); defer { lock.unlock() }
         var raised = [Problem](), cleared = [Problem]()
         let keys = Set(problems.map { $0.key })
-        for (k, e) in seen where !keys.contains(k) {
+        for (k, e) in seen where !keys.contains(k) && (clearing || !e.told) {
             if e.told { cleared.append(e.problem) }
             seen[k] = nil
         }

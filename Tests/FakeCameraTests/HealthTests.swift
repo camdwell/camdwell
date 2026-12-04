@@ -125,6 +125,24 @@ struct HealthJudgeTests {
         #expect(fast.step([share], at: 1, hurry: 60).raised == [share])
     }
 
+    @Test("what was told before a restart is still known after it, and nothing is called over while cameras are still connecting")
+    func deskAcrossRestart() {
+        let off = Problem(key: "offline:a", kind: .cameraOffline, camera: "Gate", text: "Gate is offline.")
+        let kept = try? JSONDecoder().decode([Problem].self, from: JSONEncoder().encode([off]))
+        #expect(kept == [off])
+        let d = AlertDesk(told: [off], at: 100)
+        #expect(d.current == [off])
+        #expect(d.step([off], at: 130).raised.isEmpty)                         // not told a second time
+        let early = d.step([], at: 160, clearing: false)
+        #expect(early.cleared.isEmpty && d.current == [off])                   // too soon to say
+        #expect(d.step([], at: 500).cleared == [off])
+        // a fault not yet told is still forgotten while settling: it was never news
+        let other = Problem(key: "share:rec", kind: .shareMissing, camera: "", text: "x")
+        _ = d.step([other], at: 600)
+        _ = d.step([], at: 610, clearing: false)
+        #expect(d.step([other], at: 665).raised.isEmpty)                       // its minute began again at 665
+    }
+
     @Test("a sign-in ends after thirty days, and watchers cannot push the owner out")
     func logins() {
         let now = Self.now
@@ -148,9 +166,9 @@ struct HealthJudgeTests {
         let p = HealthJudge.problems(f)
         let m = HealthJudge.metrics(f, problems: p, version: "9.9")
         #expect(m.contains("camdwell_info{version=\"9.9\"} 1\n"))
-        #expect(m.contains("camdwell_camera_live{camera=\"Back \\\"door\\\"\\\\ yard\"} 0\n"))
+        #expect(m.contains("camdwell_camera_live{camera=\"Back \\\"door\\\"\\\\ yard\",id=\"a\"} 0\n"))
         #expect(m.contains("camdwell_problems{kind=\"camera-offline\"} 1\n") && m.contains("camdwell_problems{kind=\"disk-full\"} 0\n"))
-        #expect(m.contains("quality=\"wall\"} 3\n") && m.contains("camdwell_recording_disk_free_bytes{quality=\"full\"} 900000000000\n"))
+        #expect(m.contains("id=\"a\",quality=\"wall\"} 3\n") && m.contains("camdwell_recording_disk_free_bytes{quality=\"full\"} 900000000000\n"))
         #expect(m.contains("camdwell_uptime_seconds 3600\n"))
         // every line is a comment or `name{labels} number`
         for line in m.split(separator: "\n") where !line.hasPrefix("#") {
@@ -192,6 +210,9 @@ struct HealthServerTests {
         #expect(!viewer.isEmpty && viewer != owner)
         let st = s.get("/api/state").json
         #expect(st["signedIn"] as? Bool == true && st["viewer"] as? Bool == true)
+        // the span of the recording, for the timeline; not where it is kept or how its disk is
+        let span = s.get("/api/recording").json
+        #expect(span["now"] != nil && span["on"] != nil && span["path"] == nil && span["health"] == nil && span["notice"] == nil)
         for path in ["/api/recording", "/api/events", "/api/footage?id=x", "/api/snapshots"] {
             #expect([200, 400, 404].contains(s.get(path).status), "\(path) is shut to someone watching")
         }
@@ -313,7 +334,7 @@ struct HealthServerTests {
         let ill = s.get("/api/health?token=" + key)
         #expect(ill.status == 503 && ill.json["ok"] as? Bool == false && ((ill.json["problems"] as? [String])?.first ?? "").hasPrefix("Gate is offline"))
         let figures = String(decoding: s.get("/metrics?token=" + key).body, as: UTF8.self)
-        #expect(figures.contains("camdwell_camera_live{camera=\"Gate\"} 0\n") && figures.contains("camdwell_problems{kind=\"camera-offline\"} 1\n"))
+        #expect(figures.contains("camdwell_camera_live{camera=\"Gate\",id=\"") && figures.contains("\"} 0\n") && figures.contains("camdwell_problems{kind=\"camera-offline\"} 1\n"))
         let page = s.get("/api/alerts").json
         #expect((page["problems"] as? [[String: Any]])?.first?["kind"] as? String == "camera-offline")
         // what is written down of the telling names the host, never the rest of the address
@@ -330,5 +351,61 @@ struct HealthServerTests {
         #expect(s.post("/api/alerts", ["healthToken": false]).json["healthToken"] as? String == "")
         s.cookie = ""
         #expect(s.get("/api/health?token=" + key).status == 401)
+    }
+
+    @Test("news the address did not take is tried again; a restart does not tell it twice, and still tells its end", .timeLimit(.minutes(3)))
+    func alertsKeepTrying() throws {
+        let s = try #require(Running(env: ["CAMDWELL_HEALTH_HURRY": "60"]), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let cam = FakeCamera(genericProfile(codec: .h264, audio: .none))
+        defer { cam.stop() }
+        let taken = ServerTests.Box(), tried = ServerTests.Box(), answering = ServerTests.Box()
+        let listener = try #require(FakeListener { c in
+            guard let m = c.readMessage(timeout: 5) else { return }
+            let body = String(decoding: m.body, as: UTF8.self)
+            tried.add(body)
+            if answering.all.isEmpty { c.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return }
+            taken.add(body)
+            c.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        })
+        defer { listener.stop() }
+        #expect(s.post("/api/setup", ["password": "test-" + randomToken(8)]).status == 200)
+        let c = cam.creds()
+        #expect(s.post("/api/add-address", ["url": cam.url("main"), "user": c.user, "password": c.password, "name": "Gate"]).status == 200)
+        #expect(s.wait(30, "/api/state") { st in ((st["cameras"] as? [[String: Any]])?.first?["live"] as? Bool) == true }, "the camera never came live")
+        #expect(s.post("/api/alerts", ["address": "http://127.0.0.1:\(listener.port)/alert"]).status == 200)
+
+        // the camera goes while the address is answering 503: the news is offered, refused, and kept
+        cam.stop()
+        #expect(tried.wait(60) { $0.contains { $0.contains("camera-offline") && $0.contains("raised") } }, "the news was never offered")
+        usleep(1_500_000)
+        #expect(taken.all.isEmpty && (s.get("/api/alerts").json["waiting"] as? Int ?? 0) >= 1)
+        // the address is back: it hears it without anything new having to happen, and hears it once
+        answering.add("yes")
+        #expect(taken.wait(20) { $0.contains { $0.contains("camera-offline") && $0.contains("raised") } }, "the news was not tried again")
+        usleep(2_000_000)
+        #expect(taken.all.filter { $0.contains("raised") }.count == 1 && s.get("/api/alerts").json["waiting"] as? Int == 0)
+
+        // a restart: the fault is still there and is not told a second time...
+        s.kill(); s.start()
+        usleep(9_000_000)                                           // well past the three (hurried) minutes
+        #expect(taken.all.filter { $0.contains("raised") }.count == 1, "told again after a restart: \(taken.all)")
+        #expect((s.get("/api/alerts").json["problems"] as? [[String: Any]])?.count == 1)
+        // ...and its end is told, in words that fit a camera taken off the list
+        let id = ((s.get("/api/state").json["cameras"] as? [[String: Any]])?.first?["id"] as? String) ?? ""
+        #expect(s.post("/api/remove", ["id": id]).status == 200)
+        #expect(taken.wait(30) { $0.contains { $0.contains("\"what\":\"cleared\"") && $0.contains("no longer watched") } }, "its end was not told: \(taken.all)")
+
+        // an address given while something is wrong hears of it then
+        let cam2 = FakeCamera(genericProfile(codec: .h264, audio: .none))
+        let c2 = cam2.creds()
+        #expect(s.post("/api/alerts", ["address": ""]).status == 200)
+        #expect(s.post("/api/add-address", ["url": cam2.url("main"), "user": c2.user, "password": c2.password, "name": "Yard"]).status == 200)
+        #expect(s.wait(30, "/api/state") { st in ((st["cameras"] as? [[String: Any]])?.first?["live"] as? Bool) == true }, "the second camera never came live")
+        cam2.stop()
+        #expect(s.wait(60, "/api/alerts") { a in ((a["problems"] as? [[String: Any]])?.first?["camera"] as? String) == "Yard" }, "the second camera was never seen to go")
+        #expect(!taken.all.contains { $0.contains("Yard") })
+        #expect(s.post("/api/alerts", ["address": "http://127.0.0.1:\(listener.port)/alert"]).status == 200)
+        #expect(taken.wait(20) { $0.contains { $0.contains("\"camera\":\"Yard\"") && $0.contains("raised") } }, "the new address was not told what is wrong now")
     }
 }

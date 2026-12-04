@@ -9,6 +9,42 @@ import CamKit
 ///
 /// The judging itself is in CamKit (Health.swift), on plain values, so that each fault can be tested by itself.
 
+/// News waiting for the alert address: one call at a time, in order, and a piece of news stays in line until the
+/// address has taken it. So a camera cabinet losing power (twenty faults in one look) is twenty calls one after
+/// another, not twenty at once, and an address that is away for a while hears all of it when it is back.
+final class AlertPost {
+    private let lock = NSLock()
+    private var waiting = [[String: Any]]()
+    private var busy = false
+
+    func add(_ body: [String: Any]) {
+        lock.lock(); defer { lock.unlock() }
+        waiting.append(body)
+        if waiting.count > 200 { waiting.removeFirst(waiting.count - 200) }      // an address away for days does not fill the memory
+    }
+    func clear() { lock.lock(); waiting = []; lock.unlock() }
+    var count: Int { lock.lock(); defer { lock.unlock() }; return waiting.count }
+
+    /// Sends the first in line, and the next when that one was taken. One that was not taken waits for the next look.
+    func pump(_ server: Server) {
+        lock.lock()
+        guard !busy, let first = waiting.first else { lock.unlock(); return }
+        busy = true
+        lock.unlock()
+        let mark = first["time"] as? Double, what = first["what"] as? String, text = first["text"] as? String
+        server.alertSend(first) { [weak self, weak server] ok in
+            guard let self else { return }
+            self.lock.lock()
+            self.busy = false
+            // the one that was sent, if it is still the first (the line may have been emptied meanwhile)
+            if ok, let f = self.waiting.first, f["time"] as? Double == mark, f["what"] as? String == what, f["text"] as? String == text { self.waiting.removeFirst() }
+            let more = ok && !self.waiting.isEmpty
+            self.lock.unlock()
+            if more, let server { server.alertPost.pump(server) }
+        }
+    }
+}
+
 extension Server {
     static let version = "0.4.3"
     /// For tests only: CAMDWELL_HEALTH_HURRY=60 looks every half second and counts a second as a minute of waiting.
@@ -19,6 +55,7 @@ extension Server {
     static func viewerMay(_ method: String, _ path: String) -> Bool {
         if method == "POST" { return path == "/api/signout" }
         guard method == "GET" else { return false }
+        // (/api/recording answers a watcher with the span of the recording only: see `handle`)
         if ["/mux", "/api/recording", "/api/footage", "/api/events", "/api/snapshots"].contains(path) { return true }
         for (pre, suf) in [("/live/", ".mp4"), ("/play/", ".mp4"), ("/export/", ".mp4"), ("/snapshot/", ".jpg"), ("/event/", ".jpg"), ("/audio/", "")]
         where path.hasPrefix(pre) && path.hasSuffix(suf) { return true }
@@ -54,29 +91,63 @@ extension Server {
     /// One look, every half minute: what is wrong, what has become news, and the telling of it.
     func healthLook() {
         let now = Date().timeIntervalSince1970
-        let news = alerts.step(HealthJudge.problems(healthFacts()), at: now, hurry: Server.hurry)
+        let facts = healthFacts()
+        let news = alerts.step(HealthJudge.problems(facts), at: now, hurry: Server.hurry, clearing: now - startedAt > 300 / Server.hurry)
+        let watched = Set(facts.cams.map { $0.id })
         for p in news.raised { log("Alert: " + p.text); alertTell(p, "raised", at: now) }
-        for p in news.cleared { log("Over: " + p.text); alertTell(p, "cleared", at: now) }
+        for p in news.cleared {
+            // a camera taken off the list is not "right again": its fault is over because nobody is watching it
+            let parts = p.key.split(separator: ":", maxSplits: 1).map(String.init)
+            let gone = parts.count == 2 && ["offline", "rec-stopped", "full-stopped"].contains(parts[0]) && !watched.contains(parts[1])
+            log((gone ? "No longer watched: " : "Over: ") + p.text)
+            alertTell(p, "cleared", at: now, words: gone ? "\(p.camera) is no longer watched, so this is over: \(p.text)" : nil)
+        }
+        if !news.raised.isEmpty || !news.cleared.isEmpty { alertsKeep() }
+        alertPost.pump(self)                                 // and anything the address did not take last time is tried again
     }
 
-    /// Tells the alert address, if there is one. Five seconds, no redirects, no cookies; what came of it goes in the history.
-    func alertTell(_ p: Problem?, _ what: String, at t: Double) {
-        guard let address = store.current().alertAddress, !address.isEmpty, let u = URL(string: address), ["http", "https"].contains(u.scheme?.lowercased() ?? "") else { return }
+    /// What has been told is kept across a restart, so that its end can be told.
+    static func alertsKept(_ dir: URL) -> [Problem] {
+        guard let d = try? Data(contentsOf: dir.appendingPathComponent("alerts.json")) else { return [] }
+        return (try? JSONDecoder().decode([Problem].self, from: d)) ?? []
+    }
+    func alertsKeep() {
+        guard let d = try? JSONEncoder().encode(alerts.current) else { return }
+        let u = store.dir.appendingPathComponent("alerts.json"), t = store.dir.appendingPathComponent("alerts.json.new")
+        guard FileManager.default.createFile(atPath: t.path, contents: d, attributes: [.posixPermissions: 0o600]) else { return }
+        _ = try? FileManager.default.removeItem(at: u)
+        try? FileManager.default.moveItem(at: t, to: u)
+    }
+
+    /// Puts one piece of news in line for the alert address, if there is one. With no address there is nobody to
+    /// tell, and nothing is kept for later (what is still wrong is told when an address is given).
+    func alertTell(_ p: Problem?, _ what: String, at t: Double, words: String? = nil) {
+        guard !(store.current().alertAddress ?? "").isEmpty else { return }
+        var body: [String: Any] = ["what": what, "time": t, "server": ProcessInfo.processInfo.hostName]
+        if let p {
+            body["kind"] = p.kind.rawValue; body["camera"] = p.camera
+            body["text"] = words ?? (what == "cleared" ? "Right again: " + p.text : p.text)
+        } else { body["kind"] = "test"; body["camera"] = ""; body["text"] = "This is a test from Camdwell." }
+        alertPost.add(body)
+        alertPost.pump(self)
+    }
+
+    /// One call to the alert address: five seconds from when it starts, no redirects, no cookies. `done` hears
+    /// whether the address took it (any 2xx answer).
+    func alertSend(_ body: [String: Any], done: @escaping (Bool) -> Void) {
+        guard let address = store.current().alertAddress, !address.isEmpty, let u = URL(string: address), ["http", "https"].contains(u.scheme?.lowercased() ?? "") else { done(false); return }
         var q = URLRequest(url: u, timeoutInterval: 5)
         q.httpShouldHandleCookies = false
         q.httpMethod = "POST"
         q.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var body: [String: Any] = ["what": what, "time": t, "server": ProcessInfo.processInfo.hostName]
-        if let p {
-            body["kind"] = p.kind.rawValue; body["camera"] = p.camera
-            body["text"] = what == "cleared" ? "Right again: " + p.text : p.text
-        } else { body["kind"] = "test"; body["camera"] = ""; body["text"] = "This is a test from Camdwell." }
         q.httpBody = try? JSONSerialization.data(withJSONObject: body)
         let desk = alerts, host = u.host ?? "the address"
         let task = HookTell.session.dataTask(with: q) { _, resp, err in
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let ok = err == nil && (200..<300).contains(code)
             // only the host is written down: the rest of the address may hold a key
-            desk.said(err != nil ? "could not tell \(host): \(err!.localizedDescription)" : "told \(host) (\(code))", at: Date().timeIntervalSince1970)
+            desk.said(ok ? "told \(host) (\(code))" : "could not tell \(host): \(err?.localizedDescription ?? "it answered \(code)"). It will be tried again.", at: Date().timeIntervalSince1970)
+            done(ok)
         }
         task.resume()
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { [weak task] in task?.cancel() }
@@ -85,7 +156,7 @@ extension Server {
     func alertsJSON() -> [String: Any] {
         let s = store.current()
         return ["address": s.alertAddress ?? "", "healthToken": s.healthToken ?? "", "viewer": !(s.viewerHash ?? "").isEmpty,
-                "problems": alerts.current.map { $0.json }, "history": alerts.recent, "now": Date().timeIntervalSince1970]
+                "problems": alerts.current.map { $0.json }, "history": alerts.recent, "waiting": alertPost.count, "now": Date().timeIntervalSince1970]
     }
 
     /// {"address": "..."} (empty = tell no one), {"test": true}, {"healthToken": true} (a new key; the old one stops working)
@@ -94,11 +165,14 @@ extension Server {
         let b = body(r)
         if let a = b["address"] as? String {
             let t = a.trimmingCharacters(in: .whitespaces)
-            if t.isEmpty { store.updateSettings { $0.alertAddress = nil } }
+            if t.isEmpty { store.updateSettings { $0.alertAddress = nil }; alertPost.clear() }
             else {
                 if let why = Server.alertAddressProblem(t) { fail(r, "400 Bad Request", why); return }
                 if let u = URL(string: t), u.path.lowercased().hasPrefix(Server.hookPath.lowercased()) { fail(r, "400 Bad Request", "That is a detection address, not one to tell of trouble."); return }
+                let was = store.current().alertAddress ?? ""
                 store.updateSettings { $0.alertAddress = t }
+                // a new address hears what is wrong now: it was not there when that was told
+                if was != t { alertPost.clear(); let now = Date().timeIntervalSince1970; for p in alerts.current { alertTell(p, "raised", at: now) } }
             }
         } else if b["test"] as? Bool == true {
             guard !(store.current().alertAddress ?? "").isEmpty else { fail(r, "400 Bad Request", "Give an address first."); return }

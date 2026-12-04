@@ -109,6 +109,14 @@ final class Store {
         return nil
     }
 
+    /// Makes the spare copy of the settings again from what is on disk now.
+    func respare() {
+        let u = dir.appendingPathComponent("settings.json"), spare = dir.appendingPathComponent("settings.json.bak")
+        guard let d = try? Data(contentsOf: u), (try? JSONDecoder().decode(Settings.self, from: d)) != nil else { return }
+        try? FileManager.default.removeItem(at: spare)
+        _ = FileManager.default.createFile(atPath: spare.path, contents: d, attributes: [.posixPermissions: 0o600])
+    }
+
     private func write<T: Encodable>(_ v: T, _ name: String) {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -398,7 +406,8 @@ final class Server {
     /// Detections from outside: their rules' state and what has happened to them.
     let hooks = HookDesk()
     /// What is wrong, and who has been told (see Health.swift).
-    let alerts = AlertDesk()
+    let alerts: AlertDesk
+    let alertPost = AlertPost()
     let startedAt = Date().timeIntervalSince1970
     private var healthTimer: DispatchSourceTimer?
 
@@ -467,6 +476,7 @@ final class Server {
     init(store: Store) {
         self.store = store
         events = EventLog(folder: store.dir.appendingPathComponent("events", isDirectory: true))
+        alerts = AlertDesk(told: Server.alertsKept(store.dir), at: Date().timeIntervalSince1970)
         // sign-ins kept by earlier builds had no date: they begin their thirty days now
         store.updateSettings { s in
             guard !s.sessions.isEmpty else { return }
@@ -474,6 +484,7 @@ final class Server {
             s.logins = (s.logins ?? []) + s.sessions.map { Login(token: $0, made: now) }
             s.sessions = []
         }
+        store.respare()                 // so that the spare copy does not bring the undated ones back
         snaps = SnapshotLibrary(folder: store.dir.appendingPathComponent("snapshots", isDirectory: true), keep: { [store] in
             let s = store.current()
             return SnapshotLibrary.Keep(days: s.snapDays ?? 30, bytes: Int64((s.snapGB ?? 2) * 1e9))
@@ -747,10 +758,14 @@ final class Server {
         case ("POST", "/api/signin"):
             if locked(r) { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
             let p = body(r)["password"] as? String ?? ""
-            if !needsSetup, sameText(passwordHash(p, salt: s.salt), s.passwordHash) {
+            // both are worked out every time, so how long a wrong password takes does not say whether a watching password exists
+            let asOwner = sameText(passwordHash(p, salt: s.salt), s.passwordHash)
+            let vh = s.viewerHash ?? ""
+            let asViewer = sameText(passwordHash(p, salt: s.viewerSalt ?? "none"), vh.isEmpty ? "-" : vh) && !vh.isEmpty
+            if !needsSetup, asOwner {
                 lock.lock(); strikes[r.from] = nil; lock.unlock()
                 json(r, ["ok": true], extra: newSession(r))
-            } else if !needsSetup, let vh = s.viewerHash, !vh.isEmpty, sameText(passwordHash(p, salt: s.viewerSalt ?? ""), vh) {
+            } else if !needsSetup, asViewer {
                 lock.lock(); strikes[r.from] = nil; lock.unlock()
                 json(r, ["ok": true, "viewer": true], extra: newSession(r, viewer: true))
             } else {
@@ -904,7 +919,8 @@ final class Server {
         case ("GET", "/mux"):
             mux(r)
         case ("GET", "/api/recording"):
-            json(r, recordingJSON())
+            // someone who only watches needs the span of the recording for the timeline, not where it is kept or how the disk is
+            json(r, who == .viewer ? recordingJSON().filter { ["on", "start", "now", "days"].contains($0.key) } : recordingJSON())
         case ("POST", "/api/recording"):
             let b = body(r)
             var restart = false, problem = ""

@@ -37,7 +37,7 @@ select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--
 @media(max-width:620px){header{flex-wrap:wrap;gap:8px;padding:8px 10px}header .sp{display:none}header b{margin-right:auto}header button{padding:6px 10px;font-size:14px}header>span{display:none}
   #bar{gap:6px;padding:8px}#bar #b10{display:none}#big .bar{flex-wrap:wrap;gap:6px;padding:8px}#big .bar button{padding:6px 9px}#bigRate{font-size:12px}#bigName{max-width:100%}#bigInfo{display:none}dialog{padding:14px}.field>span:first-child,.field>label:first-child{width:100%}.ev img,.ev .noimg{width:96px;height:54px}}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--dim);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}@keyframes s{to{transform:rotate(360deg)}}
-</style></head><body><div id="app"></div>
+.viewer .menu,.viewer .owner{display:none!important}</style></head><body><div id="app"></div>
 <div id="big"><div class="bar"><button onclick="closeBig()">‹ All Cameras</button><button id="bigPrev" onclick="stepBig(-1)" title="The camera before this one on the wall (left arrow)" aria-label="Previous camera">◀</button><button id="bigNext" onclick="stepBig(1)" title="The next camera on the wall (right arrow)" aria-label="Next camera">▶</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><span id="bigRate" style="color:var(--dim);font-variant-numeric:tabular-nums" title="The stream now playing, the size of its picture, and how much data it is using"></span><span id="bigQ" role="group" aria-label="Picture quality" style="display:none"><button id="qHd" aria-pressed="false">HD</button><button id="qSd" aria-pressed="false">SD</button></span><button onclick="snap()" title="Share or save the picture as it is now">Snapshot</button><button id="bigSound" style="display:none"></button><button id="bigEnh" style="display:none" title="Make this camera's sound clearer: less noise and echo, clearer voices"></button><button id="bigEnhAdj" style="display:none" title="Adjust the sound enhancer" aria-label="Adjust the sound enhancer">🎚</button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigMsg" role="status"></div><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
 <dialog id="dlg"></dialog><div id="toast" role="status"></div>
 <script>
@@ -150,7 +150,7 @@ function wall(){
   if(!walls.includes(curWall))curWall='Home';
   const cams=state.cameras.filter(c=>wallOf(c)===curWall), n=cams.length, total=state.cameras.length;
   app.innerHTML='<header><b>Camdwell</b>'+(walls.length>1?'<select id="wallSel" title="Choose which wall to show">'+walls.map(w=>'<option '+(w===curWall?'selected':'')+'>'+esc(w)+'</option>').join('')+'</select>':'')+'<span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><select id="tilesSel" title="How many tiles sit side by side">'+[0,1,2,3,4,5,6,8].map(t=>'<option value="'+t+'" '+(t==+(localStorage.getItem('tiles')||0)?'selected':'')+'>'+(t?t+' across':'Fit all')+'</option>').join('')+'</select>'+(state.viewer?'<span style="color:var(--dim)" title="This sign-in can watch and look back. It cannot change anything.">Watching only</span>':'<button onclick="addCameras()">+ Add Cameras</button>')+'<button onclick="eventsList()">Events</button>'+(state.viewer?'':'<button onclick="settings()">Settings</button>')+'<button onclick="signOut()">Sign Out</button></header><div id="banner" style="display:none"></div>'+
-    (total?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(Math.max(n,1))+',1fr)"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Camdwell can look for the cameras on your network.</p><button class="primary" onclick="addCameras()">Find My Cameras</button></div>');
+    (total?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(Math.max(n,1))+',1fr)"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Camdwell can look for the cameras on your network.</p><button class="primary owner" onclick="addCameras()">Find My Cameras</button></div>');
   const ts=$('#tilesSel'); if(ts)ts.onchange=()=>{localStorage.setItem('tiles',ts.value);wall()};
   const sel=$('#wallSel'); if(sel)sel.onchange=()=>{curWall=sel.value;localStorage.setItem('wall',curWall);wall()};
   const grid=$('#grid'); if(!grid)return; const shown=[];
@@ -448,6 +448,7 @@ function accessSection(al,note,w){
     '<div class="field"><span>A key for a monitor</span><button id="hkNew">'+(al.healthToken?'New Key':'Make a Key')+'</button>'+(al.healthToken?'<button id="hkOff">Switch Off</button>':'')+'</div>'+
     (al.healthToken?'<p>For Uptime Kuma, an HTTP monitor on this address answers 200 while all is well, and 503 with the reasons when not. <button data-hk-copy="'+esc(kuma)+'">Copy Address</button></p><p>For Prometheus, the figures are at /metrics with the same key (as <b>token</b>, or as a bearer token). <button data-hk-copy="'+esc(prom)+'">Copy Address</button></p>':
       '<p>A key lets Uptime Kuma or Prometheus ask Camdwell how it is, without your password. Without a key those addresses answer no one.</p>')+
+    (al.waiting?'<p style="color:var(--warn)">'+al.waiting+(al.waiting==1?' piece of news is':' pieces of news are')+' waiting for the address to answer. Camdwell tries again every half minute.</p>':'')+
     (hist?'<p style="color:var(--dim)">Lately:</p><div style="color:var(--dim);font-size:13px">'+hist+'</div>':'')+
     '<div class="note">'+esc(w==='alerts'?note:'')+'</div>';
 }
@@ -618,7 +619,7 @@ async function scan(){const my=openDlg();tried=null;dlg.innerHTML='<h2>Looking f
   try{const r=await api('/api/scan',{});if(my!==dlgSeq)return;devices=r.devices.map(d=>({...d,sel:!d.have&&d.kind!=='possible'&&d.maker!=='go2rtc'}));showDevices()}catch(e){if(my!==dlgSeq)return;devices=[];showDevices(e.message)}}
 function addCameras(){scan()}
 
-function watchOnly(st){if(st.viewer)(st.cameras||[]).forEach(c=>{c.ptz=false;c.ptzRecorderCan=false})}
+function watchOnly(st){document.body.classList.toggle('viewer',!!st.viewer);if(st.viewer)(st.cameras||[]).forEach(c=>{c.ptz=false;c.ptzRecorderCan=false})}
 async function refresh(){try{state=await api('/api/state');watchOnly(state)}catch(e){app.innerHTML='<div class="center"><h1>Camdwell is not answering</h1><p>'+esc(e.message)+'</p><button onclick="refresh()">Try Again</button></div>';return}
   if(state.needsSetup)passwordScreen(true);else if(!state.signedIn)passwordScreen(false);else wall()}
 refresh();
