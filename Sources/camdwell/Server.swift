@@ -73,6 +73,7 @@ struct Settings: Codable {
     var viewerHash: String? = nil       // a second password, for someone who may watch and look back and change nothing
     var alertAddress: String? = nil     // an address told (POST, JSON) when something goes wrong, and when it is right again
     var healthToken: String? = nil      // the key to /api/health and /metrics; nil = they answer no one
+    var stillToken: String? = nil       // the key to /still/<camera>.jpg for another system; nil = only the signed in get a picture
 }
 
 /// Cameras and settings, each in a small JSON file written atomically with owner-only permissions.
@@ -363,6 +364,8 @@ final class Server {
     /// was overtaken while it waited is not sent at all.
     private var ptzOrder = [String: Int](), ptzGate = [String: NSLock]()
     private var rec: Recording?
+    /// The picture last made of each camera for `/still/`, and when (guarded by `lock`).
+    private var stills = [String: (at: Double, jpeg: Data)]()
     /// The full-quality recording, when a folder has been chosen for it, and the connections that feed it.
     private var vault: Vault?
     private var fullFeeds = [String: FullFeed]()
@@ -752,6 +755,9 @@ final class Server {
             let salt = randomHex(16)
             store.updateSettings { $0.salt = salt; $0.passwordHash = passwordHash(p, salt: salt); $0.sessions = []; $0.logins = [] }
             json(r, ["ok": true], extra: newSession(r)); return
+        case ("GET", _) where r.path.hasPrefix("/still/") && r.path.hasSuffix(".jpg") && stillKeyFits(r):
+            // another system's door to a picture of the moment: its own key, and nothing else is opened by it
+            still(r, String(r.path.dropFirst(7).dropLast(4))); return
         case (_, Server.hookPath) where r.method == "GET" || r.method == "POST":
             // the tracker's door: no session, the rule's token is the key (as with Surveillance Station)
             hookIntake(r); return
@@ -845,6 +851,8 @@ final class Server {
             playBack(r, String(r.path.dropFirst(6).dropLast(4)))
         case ("GET", _) where r.path.hasPrefix("/export/") && r.path.hasSuffix(".mp4"):
             exportClip(r, String(r.path.dropFirst(8).dropLast(4)))
+        case ("GET", _) where r.path.hasPrefix("/still/") && r.path.hasSuffix(".jpg"):
+            still(r, String(r.path.dropFirst(7).dropLast(4)))
         case ("POST", "/api/import-list"):
             // a camera list saved by the Mac or iPhone app: the cameras in it that need no login (those given by a
             // stream address, such as a relay's) are added with their names, walls and recorders
@@ -1336,6 +1344,31 @@ final class Server {
             // no more than a second ahead of the viewer
             while (f.t - k.t) / rate - (Date().timeIntervalSince1970 - began) > 1.0 { usleep(40_000) }
         }
+    }
+
+    /// A picture of a camera as it is now, as a JPEG: from its full-quality stream when that is being recorded,
+    /// otherwise from the stream the wall shows. A camera that is only connected while someone watches is connected
+    /// for this, and given a few seconds to send its first complete picture.
+    private func still(_ r: Request, _ id: String) {
+        guard store.all().contains(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
+        guard FFmpeg.path != nil else { fail(r, "503 Service Unavailable", "Pictures need FFmpeg, which is not installed on this server."); return }
+        let now = Date().timeIntervalSince1970
+        // a picture made in the last second is given again: a system that asks many times a second starts no crowd of decoders
+        lock.lock(); let kept = stills[id]; lock.unlock()
+        if let kept, now - kept.at < 1, now >= kept.at { send(r, type: "image/jpeg", kept.jpeg); return }
+        var k = keyframe(for: id)
+        if k == nil, demand(id) != nil { for _ in 0..<32 where k == nil { usleep(250_000); k = keyframe(for: id) } }
+        guard let k else { fail(r, "503 Service Unavailable", "This camera has no picture now."); return }
+        // at most two are being made at once, as for a detection's picture; a third waits its turn for a while
+        guard hooks.pictures.wait(timeout: .now() + 10) == .success else { fail(r, "503 Service Unavailable", "Too many pictures are being made. Ask again in a moment."); return }
+        let j = FFmpeg.jpeg(codec: k.codec, sets: k.sets, nals: k.nals)
+        hooks.pictures.signal()
+        guard let j else { fail(r, "503 Service Unavailable", "The picture could not be made."); return }
+        lock.lock()
+        if stills.count > 500 { stills = [:] }
+        stills[id] = (Date().timeIntervalSince1970, j)
+        lock.unlock()
+        send(r, type: "image/jpeg", j)
     }
 
     /// The folder of recordings another recorder keeps (a Synology Surveillance Station's shared folder, read only).

@@ -432,6 +432,10 @@ async function settings(note,where,mine){
   $('#alTest').onclick=()=>alp({test:true},'A test was sent. What came of it is in the list below in a few seconds.');
   $('#hkNew').onclick=()=>{if(!al.healthToken||confirm('Make a new key? The monitor using the old one stops getting answers until it is given the new one.'))alp({healthToken:true},'A new key was made.')};
   if($('#hkOff'))$('#hkOff').onclick=()=>{if(confirm('Switch the key off? A monitor using it stops getting answers.'))alp({healthToken:false},'The key was switched off.')};
+  $('#skNew').onclick=()=>{if(!al.stillToken||confirm('Make a new key? Whatever uses the old one gets no pictures until it is given the new one.'))alp({stillToken:true},'A new key was made.')};
+  if($('#skOff'))$('#skOff').onclick=()=>{if(confirm('Switch the key off? Whatever uses it gets no more pictures.'))alp({stillToken:false},'The key was switched off.')};
+  if($('#skCopy'))$('#skCopy').onclick=async()=>{const a=location.origin+'/still/'+encodeURIComponent($('#skCam').value)+'.jpg?token='+al.stillToken;
+    try{await navigator.clipboard.writeText(a);$('#skCopy').textContent='Copied'}catch(e){prompt('Copy this address:',a)}};
   $('#close').onclick=()=>{dlg.close();refresh()};
 }
 // Who else may come in, and who is told when something is wrong.
@@ -448,6 +452,10 @@ function accessSection(al,note,w){
     '<div class="field"><span>A key for a monitor</span><button id="hkNew">'+(al.healthToken?'New Key':'Make a Key')+'</button>'+(al.healthToken?'<button id="hkOff">Switch Off</button>':'')+'</div>'+
     (al.healthToken?'<p>For Uptime Kuma, an HTTP monitor on this address answers 200 while all is well, and 503 with the reasons when not. <button data-hk-copy="'+esc(kuma)+'">Copy Address</button></p><p>For Prometheus, the figures are at /metrics with the same key (as <b>token</b>, or as a bearer token). <button data-hk-copy="'+esc(prom)+'">Copy Address</button></p>':
       '<p>A key lets Uptime Kuma or Prometheus ask Camdwell how it is, without your password. Without a key those addresses answer no one.</p>')+
+    '<div class="field"><span>A key for pictures</span><button id="skNew">'+(al.stillToken?'New Key':'Make a Key')+'</button>'+(al.stillToken?'<button id="skOff">Switch Off</button>':'')+'</div>'+
+    (al.stillToken?'<p>Each camera has an address that answers with a picture of the camera as it is now (a JPEG), for Home Assistant or any other system. The key goes with it as <b>token</b>, or as a bearer token. It opens these pictures and nothing else.</p>'+
+      (((state&&state.cameras)||[]).length?'<div class="field"><span>The address for</span><select id="skCam">'+state.cameras.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join('')+'</select><button id="skCopy">Copy Address</button></div>':''):
+      '<p>A key lets another system ask for a picture of a camera as it is now, without your password. Without a key only someone signed in gets one.</p>')+
     (al.waiting?'<p style="color:var(--warn)">'+al.waiting+(al.waiting==1?' piece of news is':' pieces of news are')+' waiting for the address to answer. Camdwell tries again every half minute.</p>':'')+
     (hist?'<p style="color:var(--dim)">Lately:</p><div style="color:var(--dim);font-size:13px">'+hist+'</div>':'')+
     '<div class="note">'+esc(w==='alerts'?note:'')+'</div>';

@@ -57,7 +57,7 @@ extension Server {
         guard method == "GET" else { return false }
         // (/api/recording answers a watcher with the span of the recording only: see `handle`)
         if ["/mux", "/api/recording", "/api/footage", "/api/events", "/api/snapshots"].contains(path) { return true }
-        for (pre, suf) in [("/live/", ".mp4"), ("/play/", ".mp4"), ("/export/", ".mp4"), ("/snapshot/", ".jpg"), ("/event/", ".jpg"), ("/audio/", "")]
+        for (pre, suf) in [("/live/", ".mp4"), ("/play/", ".mp4"), ("/export/", ".mp4"), ("/snapshot/", ".jpg"), ("/still/", ".jpg"), ("/event/", ".jpg"), ("/audio/", "")]
         where path.hasPrefix(pre) && path.hasSuffix(suf) { return true }
         return false
     }
@@ -69,8 +69,13 @@ extension Server {
     }
 
     /// The key a monitor shows: `?token=` or `Authorization: Bearer`. An empty key opens nothing.
-    func healthKeyFits(_ r: Request) -> Bool {
-        let want = store.current().healthToken ?? ""
+    func healthKeyFits(_ r: Request) -> Bool { keyFits(r, store.current().healthToken ?? "") }
+
+    /// The key another system shows to get a picture of a camera as it is now (`/still/<camera>.jpg`), given the
+    /// same two ways. It opens that and nothing else, and the health key does not open it.
+    func stillKeyFits(_ r: Request) -> Bool { keyFits(r, store.current().stillToken ?? "") }
+
+    private func keyFits(_ r: Request, _ want: String) -> Bool {
         guard !want.isEmpty else { return false }
         var got = r.query["token"] ?? ""
         if got.isEmpty, let a = r.headers["authorization"], a.lowercased().hasPrefix("bearer ") { got = String(a.dropFirst(7)).trimmingCharacters(in: .whitespaces) }
@@ -155,12 +160,13 @@ extension Server {
 
     func alertsJSON() -> [String: Any] {
         let s = store.current()
-        return ["address": s.alertAddress ?? "", "healthToken": s.healthToken ?? "", "viewer": !(s.viewerHash ?? "").isEmpty,
+        return ["address": s.alertAddress ?? "", "healthToken": s.healthToken ?? "", "stillToken": s.stillToken ?? "", "viewer": !(s.viewerHash ?? "").isEmpty,
                 "problems": alerts.current.map { $0.json }, "history": alerts.recent, "waiting": alertPost.count, "now": Date().timeIntervalSince1970]
     }
 
     /// {"address": "..."} (empty = tell no one), {"test": true}, {"healthToken": true} (a new key; the old one stops working)
-    /// or {"healthToken": false} (no key: the health address answers no one).
+    /// or {"healthToken": false} (no key: the health address answers no one), and {"stillToken": true or false}, the
+    /// same for the key to a camera's picture of the moment.
     func alertsPOST(_ r: Request) {
         let b = body(r)
         if let a = b["address"] as? String {
@@ -180,6 +186,9 @@ extension Server {
         } else if let on = b["healthToken"] as? Bool {
             let t = on ? randomHex(16) : nil
             store.updateSettings { $0.healthToken = t }
+        } else if let on = b["stillToken"] as? Bool {
+            let t = on ? randomHex(16) : nil
+            store.updateSettings { $0.stillToken = t }
         } else { fail(r, "400 Bad Request", "Nothing to do."); return }
         json(r, alertsJSON())
     }

@@ -532,6 +532,81 @@ struct ServerTests {
         if MP4WriterTests.ffprobe != nil { #expect(s.wait(10, "/api/snapshots") { num($0["count"]) == 1 }, "the library was not found again after a restart") }
     }
 
+    @Test("a picture of a camera as it is now: for the signed in, and for another system with its own key", .timeLimit(.minutes(2)))
+    func stillAddress() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let cam = FakeCamera(genericProfile(codec: .h264, audio: .none))
+        defer { cam.stop() }
+        #expect(s.post("/api/setup", ["password": "test-" + randomToken(8)]).status == 200)
+        let c = cam.creds()
+        #expect(s.post("/api/add-address", ["url": cam.url("main"), "user": c.user, "password": c.password, "name": "Fake"]).status == 200)
+        var id = ""
+        #expect(s.wait(30, "/api/state") { st in
+            guard let one = (st["cameras"] as? [[String: Any]])?.first else { return false }
+            id = one["id"] as? String ?? ""
+            return one["live"] as? Bool == true
+        }, "the camera never came live")
+        usleep(1_500_000)                                                    // a complete picture has arrived
+        let decoder = MP4WriterTests.ffprobe != nil                          // FFmpeg makes the picture
+        func isPicture(_ a: Running.Answer) -> Bool { a.status == 200 && a.body.prefix(2) == Data([0xff, 0xd8]) && a.head.contains("Content-Type: image/jpeg") && a.head.contains("no-store") }
+        func bearer(_ path: String, _ key: String) -> Running.Answer { s.ask("GET", path, raw: Data("GET \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(key)\r\n\r\n".utf8)) }
+
+        // signed in: the picture, of a camera that is here
+        let mine = s.cookie
+        if decoder { #expect(isPicture(s.get("/still/\(id).jpg"))) } else { #expect(s.get("/still/\(id).jpg").status == 503) }
+        #expect(s.get("/still/nobody.jpg").status == 404)
+        #expect(s.get("/still/..%2Fsettings.jpg").status == 404)
+        // there is no key until one is made, and nobody else gets a picture: not with no key, an empty one or a made-up one
+        #expect(s.get("/api/alerts").json["stillToken"] as? String == "")
+        s.cookie = ""
+        for path in ["/still/\(id).jpg", "/still/\(id).jpg?token=", "/still/\(id).jpg?token=" + randomToken(16), "/still/nobody.jpg"] {
+            #expect(s.get(path).status == 401, "\(path) answered someone with no key")
+        }
+        #expect(bearer("/still/\(id).jpg", "").status == 401)
+
+        s.cookie = mine
+        let key = try #require(s.post("/api/alerts", ["stillToken": true]).json["stillToken"] as? String)
+        #expect(key.count == 32 && key.allSatisfy { $0.isHexDigit })
+        // the monitor's key is another key: neither opens the other's door
+        let health = try #require(s.post("/api/alerts", ["healthToken": true]).json["healthToken"] as? String)
+        #expect(health != key && s.get("/api/alerts").json["stillToken"] as? String == key)
+        s.cookie = ""
+        #expect(s.get("/still/\(id).jpg?token=" + health).status == 401)
+        #expect([401, 403].contains(s.get("/api/health?token=" + key).status) && [401, 403].contains(s.get("/metrics?token=" + key).status))
+        // with the key, either way of giving it: the picture, and a plain answer for a camera that is not here
+        if decoder {
+            #expect(isPicture(s.get("/still/\(id).jpg?token=" + key)))
+            #expect(isPicture(bearer("/still/\(id).jpg", key)))
+        } else { #expect(s.get("/still/\(id).jpg?token=" + key).status == 503) }
+        #expect(s.get("/still/nobody.jpg?token=" + key).status == 404)
+        // the key opens nothing else: no list of cameras, no video, no sound, no recording, no settings
+        #expect((s.get("/api/state?token=" + key).json["cameras"] as? [Any])?.isEmpty == true)
+        for path in ["/live/\(id).mp4", "/play/\(id).mp4?t=1", "/export/\(id).mp4?from=1&to=2", "/audio/\(id).snd", "/mux?ids=\(id)", "/snapshot/\(id).jpg", "/event/\(id).jpg",
+                     "/api/snapshots", "/api/events", "/api/footage", "/api/recording", "/api/alerts", "/api/hooks", "/still/\(id).mp4", "/still/\(id)"] {
+            let sep = path.contains("?") ? "&" : "?"
+            #expect(s.get(path + sep + "token=" + key).status == 401, "\(path) was opened by the picture key")
+            #expect(bearer(path, key).status == 401, "\(path) was opened by the picture key")
+        }
+        #expect(s.ask("POST", "/still/\(id).jpg?token=" + key, json: [:]).status == 401)
+        #expect(s.cookie.isEmpty)                                            // and it signs nobody in
+
+        // a new key ends the old one; switched off, there is none; and both are kept across a restart
+        s.cookie = mine
+        let second = try #require(s.post("/api/alerts", ["stillToken": true]).json["stillToken"] as? String)
+        #expect(second != key && second.count == 32)
+        s.kill()
+        s.start()
+        s.cookie = ""
+        #expect(s.get("/still/\(id).jpg?token=" + key).status == 401)
+        #expect(s.wait(40, "/still/\(id).jpg?token=" + second) { _ in s.get("/still/\(id).jpg?token=" + second).status == (decoder ? 200 : 503) }, "the key was not kept across a restart")
+        s.cookie = mine
+        #expect(s.post("/api/alerts", ["stillToken": false]).json["stillToken"] as? String == "")
+        s.cookie = ""
+        #expect(s.get("/still/\(id).jpg?token=" + second).status == 401)
+        #expect(s.get("/still/\(id).jpg?token=").status == 401)
+    }
+
     /// Lines of text gathered from another thread.
     final class Box: @unchecked Sendable {
         private let l = NSLock(); private var items = [String]()
