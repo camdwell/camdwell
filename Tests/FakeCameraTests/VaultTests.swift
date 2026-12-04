@@ -122,25 +122,31 @@ struct VaultTests {
         v.params("cam", .h265, other); rig.feed(v, count: 100)
         v.params("cam", .h265, Rig.clip.sets); rig.feed(v, count: 100)
         v.params("cam", .h265, other); rig.feed(v, count: 100)
+        // and once between complete pictures: the picture the sets first go with carries them
+        v.params("cam", .h265, Rig.clip.sets)
+        let between = try #require(Rig.clip.frames.first { !Rig.isKey($0) })
+        v.append("cam", between, key: false, rtp: rig.rtp); rig.rtp &+= 3600; rig.advance(0.04)
         v.close()
         #expect(rig.files("Garden").count == 1, "\(rig.files("Garden"))")
         #expect(v.health().first?.errors == 0)
         // read back: every complete picture of the altered stretches begins with the altered sets, the others with none
-        let c = try #require(VaultCursor(files: v.files("cam"), at: rig.time - 16 + 0.01))
-        var kinds = [Int](), pictures = 0
+        let c = try #require(VaultCursor(files: v.files("cam"), at: rig.time - 16.04 + 0.01))
+        var kinds = [Int](), pictures = 0, last = [Data](), lastKey = true
         repeat {
             let nals = try #require(c.read()); pictures += 1
+            last = nals; lastKey = c.key
             let lead = nals.prefix { (32...34).contains(($0[$0.startIndex] >> 1) & 0x3f) }
             // (the test clip sends its own sets with each complete picture as well: what the recorder adds comes first)
             if c.key { kinds.append(Array(lead.prefix(3)) == other ? (lead.count <= 6 ? 1 : 2) : (lead.count <= 3 ? 0 : 2)) }
         } while c.advance()
-        #expect(pictures == 400)
+        #expect(pictures == 401)
+        #expect(!lastKey && Array(last.prefix(3)) == Rig.clip.sets && last.count == between.count + 3)
         #expect(!kinds.contains(2), "a picture carried settings more than once")
         #expect(kinds.first == 0 && kinds.last == 1 && kinds.contains(1))
         var runs = [Int](); for k in kinds where runs.last != k { runs.append(k) }
         #expect(runs == [0, 1, 0, 1], "\(kinds)")
         // a second start in the altered stretch has what it needs at its first picture
-        let mid = try #require(VaultCursor(files: v.files("cam"), at: rig.time - 2))
+        let mid = try #require(VaultCursor(files: v.files("cam"), at: rig.time - 2.04))
         let lead = Array(try #require(mid.read()).prefix(3))
         #expect(mid.key && lead == other)
         // a different picture altogether still begins a new file
@@ -154,7 +160,7 @@ struct VaultTests {
         #expect(rig.files("Other").count == 2, "\(rig.files("Other"))")
         guard let p = MP4WriterTests.probe(v.files("cam")[0].url) else { return }
         #expect(p.errors == "", "ffprobe complained: \(p.errors)")
-        #expect(p.packets.first == 400)
+        #expect(p.packets.first == 401)
     }
 
     @Test("a new file starts every ten minutes, on a complete picture")

@@ -134,6 +134,8 @@ final class Feed {
     // guarded by `lock`
     private var track: VideoTrack?
     private var initSeg = Data()
+    private var inband = [Data]()                      // the camera's sets now, when they are not the header's own
+    private var fresh = [Data]()                       // sets altered since the last picture: the next picture carries them
     private var gop = [Data]()                         // every fragment since the last complete picture: a new viewer starts from here
     private var viewers = [Int: (Data) -> Void]()
     private var nextViewer = 0
@@ -228,10 +230,19 @@ final class Feed {
             guard let t = FMP4.track(codec, sets) else { self.say("This camera's video could not be understood."); return }
             self.rec?.params(self.cam.id, codec, sets)
             self.lock.lock()
-            if self.sets != sets || self.codec != codec { self.keyNals = [] }     // a picture never goes with settings it was not sent with
+            let altered = self.sets != sets
+            if altered || self.codec != codec { self.keyNals = [] }     // a picture never goes with settings it was not sent with
             self.sets = sets; self.codec = codec               // under the lock: read by whoever asks for a still
-            if self.track != t {
-                // the picture's size or settings changed: viewers must start again from a fresh header
+            if let had = self.track, had.sameShape(as: t) {
+                // only the sets themselves were altered (some cameras alter one every few seconds, and not only at a
+                // complete picture): viewers stay. The very next picture carries the new sets, and so does each
+                // complete picture after it for as long as they are not the header's own.
+                self.inband = had.sets == sets ? [] : sets
+                if altered { self.fresh = sets }
+                self.lock.unlock()
+            } else if self.track != t {
+                // the picture's size or kind changed: viewers must start again from a fresh header
+                self.inband = []; self.fresh = []
                 self.track = t; self.initSeg = FMP4.initSegment(t); self.gop = []; self.lastRTP = nil
                 let gone = self.viewers; self.viewers = [:]
                 self.lock.unlock()
@@ -257,7 +268,8 @@ final class Feed {
             var dur: UInt32 = 3600
             if let last = self.lastRTP { let d = rtp &- last; if d > 0 && d < 90_000 { dur = d } }
             self.lastRTP = rtp
-            let frag = FMP4.fragment(sequence: self.seq, time: self.time, duration: dur, nals: nals, key: key)
+            let frag = FMP4.fragment(sequence: self.seq, time: self.time, duration: dur, nals: !self.fresh.isEmpty ? self.fresh + nals : key && !self.inband.isEmpty ? self.inband + nals : nals, key: key)
+            self.fresh = []
             self.seq &+= 1; self.time += UInt64(dur)
             if key { self.gop = [] }
             if self.gop.count < 600 { self.gop.append(frag) }

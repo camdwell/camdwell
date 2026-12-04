@@ -74,6 +74,7 @@ public final class Vault {
         var wantSound: AudioFormat?
         var video: VideoTrack?                    // what the open file was started with
         var inband = [Data]()                     // the camera's sets now, when they are not the ones the file began with
+        var sent = [Data]()                       // the sets the pictures written last go with
         var sound: AudioFormat?
         var fh: FileHandle?
         var url: URL?
@@ -474,6 +475,7 @@ public final class Vault {
             }
             guard t.fh != nil else { return }
             t.inband = t.video?.sets == v.sets ? [] : v.sets
+            t.sent = v.sets
             // The camera's clock says how far apart pictures are; this machine's says where a piece belongs. The
             // two are kept together a little at a time as each piece is written (see `flush`). When they are a
             // second apart all the same (pictures were lost, the camera stood still), the piece is put where this
@@ -493,7 +495,12 @@ public final class Vault {
             t.group[t.group.count - 1].duration = d > 0 && d <= Vault.longestPicture ? d : 3600
         }
         t.lastRTP = rtp
-        let whole = key && !t.inband.isEmpty ? t.inband + nals : nals
+        var whole = key && !t.inband.isEmpty ? t.inband + nals : nals
+        // a camera may alter its sets between complete pictures too: the picture they first go with carries them
+        if !key, let w = t.want, w.1 != t.sent, let had = t.video, let v = FMP4.track(w.0, w.1), had.sameShape(as: v) {
+            whole = w.1 + nals
+            t.sent = w.1; t.inband = had.sets == w.1 ? [] : w.1
+        }
         t.group.append(FMP4.Picture(nals: whole, key: key, duration: 3600))
         t.groupBytes += whole.reduce(0) { $0 + $1.count + 4 }
         // a camera that sends no complete picture for a long while must not grow a piece without end
