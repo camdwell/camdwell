@@ -115,6 +115,40 @@ struct RecordingTests {
         #expect(r.bytesOnDisk > 20_000)
     }
 
+    @Test("a viewer's reader keeps the piece it is in open: one opening for a piece, not one for every picture")
+    func readerKeepsItsFileOpen() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let r = rig.recorder()
+        let start = rig.time
+        r.params("cam", .h264, Self.sets)
+        Self.feed(r, rig, count: 50)
+        rig.advance(Recording.chunkLen)                                      // on into the next piece
+        Self.feed(r, rig, from: 50, count: 50)
+        r.drain()
+        // frame for frame what the plain way of reading gives, across the join between two pieces
+        var frames = [Recording.Frame]()
+        var f = r.keyframe("cam", atOrBefore: start)
+        while let g = f { frames.append(g); f = r.next("cam", after: g) }
+        #expect(frames.count == 100 && Set(frames.map { $0.chunk }).count == 2)
+        let reader = r.frameReader("cam")
+        for (n, g) in frames.enumerated() { #expect(reader.read(g) == Self.frame(n)) }
+        // going back to an earlier piece opens that one again
+        #expect(reader.read(frames[3]) == Self.frame(3))
+        // The first piece's name is taken off the disk. Reading that opens the file for every picture finds nothing;
+        // the reader, which has it open, goes on to its end.
+        let first = rig.dir.appendingPathComponent("cam/\(frames[0].chunk).bin")
+        try FileManager.default.removeItem(at: first)
+        #expect(r.read("cam", frames[4]) == nil)
+        for n in 4..<50 { #expect(reader.read(frames[n]) == Self.frame(n)) }
+        // a piece that is not there when it is first asked for gives nothing, and the reader carries on with one that is
+        let late = r.frameReader("cam")
+        #expect(late.read(frames[10]) == nil)
+        #expect(late.read(frames[60]) == Self.frame(60))
+        #expect(late.read(frames[10]) == nil)
+        // a camera that was never recorded
+        #expect(r.frameReader("nobody").read(frames[60]) == nil)
+    }
+
     @Test("nothing is kept until a complete picture arrives, and nothing without the camera's settings")
     func startsOnAKey() {
         let rig = Rig(); defer { rig.clean() }

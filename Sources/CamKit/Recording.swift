@@ -909,11 +909,40 @@ public final class Recording {
     public func read(_ id: String, _ f: Frame) -> [Data]? {
         guard let t = known(id), let fh = try? FileHandle(forReadingFrom: t.bin(f.chunk)) else { return nil }
         defer { try? fh.close() }
+        return Recording.frame(fh, f)
+    }
+
+    private static func frame(_ fh: FileHandle, _ f: Frame) -> [Data]? {
         guard (try? fh.seek(toOffset: UInt64(f.off))) != nil, let d = try? fh.read(upToCount: Int(f.size)), d.count == Int(f.size) else { return nil }
         let nals = Recording.split(d)
         guard !nals.isEmpty, nals.reduce(0, { $0 + $1.count + 4 }) == d.count else { return nil }
         return nals
     }
+
+    /// Reads stored frames back for one viewer, who takes them in order. The piece in hand stays open from one frame
+    /// to the next, so playing opens a file once every ten minutes and not once for every picture. One viewer, one
+    /// reader: it is not to be shared between threads.
+    public final class FrameReader {
+        private let rec: Recording, id: String
+        private var chunk: Int32?
+        private var fh: FileHandle?
+
+        fileprivate init(_ rec: Recording, _ id: String) { self.rec = rec; self.id = id }
+        deinit { try? fh?.close() }
+
+        /// The parts of a stored frame, as `Recording.read` gives them. nil when its piece cannot be opened, or when
+        /// what is on disk is not a whole frame.
+        public func read(_ f: Frame) -> [Data]? {
+            if chunk != f.chunk || fh == nil {
+                try? fh?.close()
+                chunk = f.chunk
+                fh = rec.known(id).flatMap { try? FileHandle(forReadingFrom: $0.bin(f.chunk)) }
+            }
+            return fh.flatMap { Recording.frame($0, f) }
+        }
+    }
+
+    public func frameReader(_ id: String) -> FrameReader { FrameReader(self, id) }
 
     /// A stored frame (each part prefixed with its length) back into its parts.
     public static func split(_ d: Data) -> [Data] {

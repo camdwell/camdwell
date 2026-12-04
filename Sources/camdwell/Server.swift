@@ -1332,8 +1332,9 @@ final class Server {
         guard tcpWrite(r.fd, Data(head.utf8) + FMP4.initSegment(track)) else { return }
         var f = k, seq: UInt32 = 0, time: UInt64 = 0
         let began = Date().timeIntervalSince1970
+        let reader = rec.frameReader(id)                                                    // one open file for this viewer, not one for every picture
         while true {
-            guard f.pv == k.pv, let nals = rec.read(id, f) else { return }                  // the picture's settings changed: the page asks again from here
+            guard f.pv == k.pv, let nals = reader.read(f) else { return }                  // the picture's settings changed: the page asks again from here
             var next = rec.next(id, after: f)
             if next == nil { for _ in 0..<20 { usleep(100_000); next = rec.next(id, after: f); if next != nil { break } } }     // caught up with now: wait a moment
             let dur = next.map { UInt32(min(max(($0.t - f.t) * 90_000, 1), 90_000)) } ?? 3600
@@ -1657,8 +1658,9 @@ final class Server {
         guard emit(1, Data(track.mime.utf8)), emit(3, Data("\(k.t)".utf8)), emit(0, FMP4.initSegment(track)) else { return }
         var f = k, seq: UInt32 = 0, time: UInt64 = 0
         let began = Date().timeIntervalSince1970
+        let reader = rec.frameReader(id)
         while true {
-            guard f.pv == k.pv, let nals = rec.read(id, f) else { break }
+            guard f.pv == k.pv, let nals = reader.read(f) else { break }
             var next = rec.next(id, after: f)
             if next == nil { for _ in 0..<20 { usleep(100_000); next = rec.next(id, after: f); if next != nil { break } } }
             let dur = next.map { UInt32(min(max(($0.t - f.t) * 90_000, 1), 90_000)) } ?? 3600
