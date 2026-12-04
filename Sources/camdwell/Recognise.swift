@@ -76,7 +76,7 @@ final class Recogniser {
             switch DetectorFiles.ready(folder: folder) {
             case .failure(let f): outcome = .failure(f)
             case .success(let files):
-                do { outcome = .success(try BuiltInDetector(library: files.library, model: files.model, threads: 2)) }
+                do { outcome = .success(try BuiltInDetector(library: files.library, model: files.model, threads: 1)) }
                 catch { outcome = .failure(.init("The detector could not be started: \(error)")) }
             }
             work.async { [self] in
@@ -109,7 +109,10 @@ final class Recogniser {
             guard state == .ready, !waiting.isEmpty else { busy = false; lock.unlock(); return }
             let job = waiting.removeFirst()
             lock.unlock()
+            let began = DispatchTime.now().uptimeNanoseconds
             look(job)
+            // as long a rest as the look took: recognising never has more than half of one core, however much moves
+            usleep(UInt32(min(max((DispatchTime.now().uptimeNanoseconds - began) / 1000, 5_000), 500_000)))
         }
     }
 
@@ -150,6 +153,7 @@ extension Server {
             if let id = recogniser.cool.recent(camera: camera, label: s.label, at: now),
                let e = events.update(id, { e in if now - e.start < 600 { e.end = max(e.end, now); e.labels[s.label] = max(e.labels[s.label] ?? 0, s.score) } }), now - e.start < 600 {
                 recogniser.cool.made(camera: camera, label: s.label, event: e.id, at: now)
+                if !e.hasPicture, pictured.insert(e.id).inserted { builtInPicture(e.id, job, seen) }      // it went without one when it began: tried again
                 continue
             }
             var e: CamEvent
@@ -159,9 +163,9 @@ extension Server {
             } else {
                 e = CamEvent(id: randomHex(8), camera: camera, start: now, end: now, peak: 0, labels: [s.label: s.score], source: CamEvent.builtIn, box: s.box)
                 events.merge(e)
+                recogniser.made(s.label)                                  // counted when an event begins, not each time one grows
             }
             recogniser.cool.made(camera: camera, label: s.label, event: e.id, at: now)
-            recogniser.made(s.label)
             if !e.hasPicture, pictured.insert(e.id).inserted { builtInPicture(e.id, job, seen) }
         }
     }

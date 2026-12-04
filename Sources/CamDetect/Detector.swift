@@ -107,7 +107,10 @@ public enum DetectorFiles {
 
     /// Fetches one file into `folder` unless it is there already, and checks it. Nothing unchecked is ever left
     /// under the name the detector opens: the download has another name until its sum has been found right.
+    private static let oneAtATime = NSLock()
     public static func fetch(_ pin: Pin, into folder: URL, what: String, timeout: Double = 600) -> Result<String, BuiltInDetector.Failure> {
+        // one fetch at a time: two at once would share the unfinished file's name
+        oneAtATime.lock(); defer { oneAtATime.unlock() }
         let fm = FileManager.default
         let kept = folder.appendingPathComponent(pin.keepAs), mark = folder.appendingPathComponent(pin.keepAs + ".sha256")
         // the mark says which download the kept file came from: a newer build with another sum fetches afresh
@@ -130,7 +133,7 @@ public enum DetectorFiles {
             guard let file, (try? fm.moveItem(at: file, to: part)) != nil else { said.why = "the file could not be kept"; return }
         }
         task.resume()
-        if done.wait(timeout: .now() + timeout + 5) == .timedOut { task.cancel(); return .failure(.init("The \(what) could not be fetched from \(u.host ?? "its address"): it took too long.")) }
+        if done.wait(timeout: .now() + timeout + 5) == .timedOut { session.invalidateAndCancel(); return .failure(.init("The \(what) could not be fetched from \(u.host ?? "its address"): it took too long.")) }
         session.finishTasksAndInvalidate()
         if let problem = said.why { return .failure(.init("The \(what) could not be fetched from \(u.host ?? "its address"): \(problem).")) }
         guard let d = try? Data(contentsOf: part, options: .mappedIfSafe) else { return .failure(.init("The \(what) was fetched and could not be read back.")) }
