@@ -89,6 +89,15 @@ public enum DetectorFiles {
     public static let model = Pin(address: "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx",
                                   sha256: "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7", keepAs: "yolox_tiny.onnx")
 
+    /// YOLOX-S for a wide picture, 640 x 384: the YOLOX project's own yolox_s weights (Apache-2.0) put through its own
+    /// export at that size, and kept among Camdwell's releases because the project publishes the square one only.
+    /// Twice the work of YOLOX-Tiny for each look; finds small and parked things Tiny misses.
+    public static let wideModel = Pin(address: "https://github.com/camdwell/camdwell/releases/download/models-1/yolox_s_640x384.onnx",
+                                      sha256: "5e3fc459ac51a6e97f2dd12bd3eb1d3519f05a05ff0560f39b016deaa6f61a48", keepAs: "yolox_s_640x384.onnx")
+
+    /// The models that can be asked for by name in `CAMDWELL_DETECT_MODEL` in place of a file's path.
+    public static let byName: [String: Pin] = ["yolox-tiny": model, "yolox-s": wideModel]
+
     /// ONNX Runtime (MIT), version 1.31.1 of 28 October 2026, out of Microsoft's own NuGet package
     /// Microsoft.ML.OnnxRuntime: a zip archive at an address that never changes, holding the library for each kind
     /// of machine. The sums are of the library files themselves, taken from that package on 5 December 2026.
@@ -113,6 +122,11 @@ public enum DetectorFiles {
     /// there already. Takes as long as the downloads take; never call it where a camera or a viewer would wait.
     public static func ready(folder: URL, environment: [String: String] = ProcessInfo.processInfo.environment,
                              library: Pin? = DetectorFiles.library, model: Pin = DetectorFiles.model) -> Result<(library: String, model: String), BuiltInDetector.Failure> {
+        // a model asked for by name is fetched and checked like the usual one; anything else there is a file's path
+        var environment = environment, model = model
+        if let asked = environment[modelVariable]?.trimmingCharacters(in: .whitespaces).lowercased(), let pin = byName[asked] {
+            model = pin; environment[modelVariable] = nil
+        }
         func one(_ variable: String, _ pin: Pin?, _ what: String) -> Result<String, BuiltInDetector.Failure> {
             if let named = environment[variable], !named.isEmpty {
                 return FileManager.default.isReadableFile(atPath: named) ? .success(named) : .failure(.init("\(variable) names a file that is not there: \(named)"))

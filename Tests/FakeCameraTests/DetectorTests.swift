@@ -43,6 +43,21 @@ struct DetectorTests {
         }
     }
 
+    @Test("a model asked for by name, with CAMDWELL_FETCH_REAL=1: the wide YOLOX-S arrives from Camdwell's own release, is the file expected, and a name nobody gave a model is taken for a path", .enabled(if: ProcessInfo.processInfo.environment["CAMDWELL_FETCH_REAL"] == "1"), .timeLimit(.minutes(10)))
+    func fetchingAModelByName() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("camdwell-named-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let lib = dir.appendingPathComponent("lib").path
+        fm.createFile(atPath: lib, contents: Data([1]))
+        let got = try DetectorFiles.ready(folder: dir, environment: [DetectorFiles.libraryVariable: lib, DetectorFiles.modelVariable: " YOLOX-S "]).get()
+        #expect(got.model == dir.appendingPathComponent("yolox_s_640x384.onnx").path)
+        #expect(sha256Hex(of: try Data(contentsOf: URL(fileURLWithPath: got.model))) == DetectorFiles.wideModel.sha256)
+        let wrong = DetectorFiles.ready(folder: dir, environment: [DetectorFiles.libraryVariable: lib, DetectorFiles.modelVariable: "yolox-xl"])
+        if case .success = wrong { Issue.record("a name without a model was taken for one") }
+    }
+
     @Test("from the real addresses, when asked for with CAMDWELL_FETCH_REAL=1: the library and the model arrive and are the files expected", .enabled(if: ProcessInfo.processInfo.environment["CAMDWELL_FETCH_REAL"] == "1"), .timeLimit(.minutes(10)))
     func fetchingForReal() throws {
         let fm = FileManager.default
