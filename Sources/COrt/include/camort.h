@@ -16,7 +16,7 @@ typedef struct CamOrt CamOrt;
 /// be done; `why` (of `whyLength` bytes) then says what went wrong, in the library's own words.
 CamOrt *camort_open(const char *library, const char *model, int threads, char *why, int whyLength);
 
-/// The version the library says it is, e.g. "1.32.0".
+/// The version the library says it is, e.g. "1.31.1".
 const char *camort_version(const CamOrt *s);
 
 /// Runs the model once on `input`: 3 * height * width numbers, one colour plane after another (1 x 3 x H x W).

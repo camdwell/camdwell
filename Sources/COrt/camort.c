@@ -2,64 +2,37 @@
 //
 // ONNX Runtime's C interface is one table of functions (`OrtApi`), reached through the one exported name
 // `OrtGetApiBase`. The table only ever grows at its end: a function keeps its place for good, which is what lets a
-// program built against one version run with a later library. This file uses a few functions from the first
-// version of the table (places 2 to 100) and asks the library for version 1 of it, so any ONNX Runtime 1.x serves.
+// program built against one version run with a later library.
 //
-// The places below are those of `struct OrtApi` in the library's own header, onnxruntime_c_api.h. That header is
-// not copied here: when this was written its repository could not be reached, so only these declarations, written
-// by hand, are used. The real test (FakeCameraTests, "the real detector") proves them against a real library.
+// The table is taken from the library's own header, onnxruntime/onnxruntime_c_api.h, copied unchanged from
+// Microsoft's NuGet package Microsoft.ML.OnnxRuntime 1.31.1 (build/native/include), with the package's LICENSE
+// (MIT) and ThirdPartyNotices.txt beside it. Nothing of the library itself is linked: only the header's names
+// and types are used.
+//
+// Every function used here has been in the table since its first version, so that is the version asked for:
+// ONNX Runtime 1.31 and every later one gives it, and nothing newer is needed.
 #include "camort.h"
+#include "onnxruntime/onnxruntime_c_api.h"
 #include <dlfcn.h>
-#include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
-typedef struct OrtStatus OrtStatus;
-typedef struct { const void *const *(*GetApi)(uint32_t version); const char *(*GetVersionString)(void); } OrtApiBase;
-
-// places in the table
-enum {
-    kGetErrorMessage = 2, kCreateEnv = 3, kCreateSession = 7, kRun = 9, kCreateSessionOptions = 10,
-    kSetIntraOpNumThreads = 24, kSetInterOpNumThreads = 25, kSessionGetInputName = 36, kSessionGetOutputName = 37,
-    kCreateTensorWithDataAsOrtValue = 49, kGetTensorMutableData = 51, kGetTensorElementType = 60, kGetDimensionsCount = 61,
-    kGetDimensions = 62, kGetTensorShapeElementCount = 64, kGetTensorTypeAndShape = 65, kCreateCpuMemoryInfo = 69,
-    kAllocatorFree = 76, kGetAllocatorWithDefaultOptions = 78, kReleaseEnv = 92, kReleaseStatus = 93, kReleaseMemoryInfo = 94,
-    kReleaseSession = 95, kReleaseValue = 96, kReleaseTensorTypeAndShapeInfo = 99, kReleaseSessionOptions = 100,
-};
-
-typedef const char *(*FnGetErrorMessage)(const OrtStatus *);
-typedef OrtStatus *(*FnCreateEnv)(int level, const char *name, void **out);
-typedef OrtStatus *(*FnCreateSession)(const void *env, const char *model, const void *options, void **out);
-typedef OrtStatus *(*FnRun)(void *session, const void *runOptions, const char *const *inNames, const void *const *in, size_t inCount,
-                            const char *const *outNames, size_t outCount, void **out);
-typedef OrtStatus *(*FnOut)(void **out);
-typedef OrtStatus *(*FnSetInt)(void *options, int n);
-typedef OrtStatus *(*FnGetName)(const void *session, size_t index, void *allocator, char **out);
-typedef OrtStatus *(*FnCreateTensor)(const void *memory, void *data, size_t bytes, const int64_t *shape, size_t shapeCount, int type, void **out);
-typedef OrtStatus *(*FnGetData)(void *value, void **out);
-typedef OrtStatus *(*FnGetType)(const void *info, int *out);
-typedef OrtStatus *(*FnGetSize)(const void *info, size_t *out);
-typedef OrtStatus *(*FnGetDims)(const void *info, int64_t *dims, size_t count);
-typedef OrtStatus *(*FnGetShape)(const void *value, void **out);
-typedef OrtStatus *(*FnCpuMemory)(int allocator, int memType, void **out);
-typedef OrtStatus *(*FnFree)(void *allocator, void *p);
-typedef void (*FnRelease)(void *);
+#define CAMORT_API_VERSION 1
 
 struct CamOrt {
-    const void *const *api;
-    void *env, *session, *memory, *allocator;
+    const OrtApi *api;
+    OrtEnv *env;
+    OrtSession *session;
+    OrtMemoryInfo *memory;
+    OrtAllocator *allocator;
     char *inName, *outName;
     char version[32];
 };
 
-#define FN(s, type, place) ((type)(s)->api[place])
-
 /// 1 when all is well. Otherwise the reason is copied to `why`, the status is let go, and 0 is returned.
 static int ok(const CamOrt *s, OrtStatus *st, char *why, int whyLength) {
     if (!st) return 1;
-    if (why && whyLength > 0) snprintf(why, (size_t)whyLength, "%s", FN(s, FnGetErrorMessage, kGetErrorMessage)(st));
-    FN(s, FnRelease, kReleaseStatus)(st);
+    if (why && whyLength > 0) snprintf(why, (size_t)whyLength, "%s", s->api->GetErrorMessage(st));
+    s->api->ReleaseStatus(st);
     return 0;
 }
 
@@ -75,19 +48,19 @@ CamOrt *camort_open(const char *library, const char *model, int threads, char *w
     CamOrt *s = calloc(1, sizeof(CamOrt));
     if (!s) { say(why, whyLength, "out of memory", NULL); return NULL; }
     snprintf(s->version, sizeof s->version, "%s", base()->GetVersionString ? base()->GetVersionString() : "");
-    s->api = base()->GetApi(1);
-    if (!s->api) { say(why, whyLength, "the library does not offer its first interface, version ", s->version); free(s); return NULL; }
-    void *options = NULL;
-    int good = ok(s, FN(s, FnCreateEnv, kCreateEnv)(3 /* errors only */, "camdwell", &s->env), why, whyLength)
-        && ok(s, FN(s, FnOut, kCreateSessionOptions)(&options), why, whyLength)
-        && ok(s, FN(s, FnSetInt, kSetIntraOpNumThreads)(options, threads > 0 ? threads : 1), why, whyLength)
-        && ok(s, FN(s, FnSetInt, kSetInterOpNumThreads)(options, 1), why, whyLength)
-        && ok(s, FN(s, FnCreateSession, kCreateSession)(s->env, model, options, &s->session), why, whyLength)
-        && ok(s, FN(s, FnCpuMemory, kCreateCpuMemoryInfo)(1 /* arena */, 0 /* default */, &s->memory), why, whyLength)
-        && ok(s, FN(s, FnOut, kGetAllocatorWithDefaultOptions)(&s->allocator), why, whyLength)
-        && ok(s, FN(s, FnGetName, kSessionGetInputName)(s->session, 0, s->allocator, &s->inName), why, whyLength)
-        && ok(s, FN(s, FnGetName, kSessionGetOutputName)(s->session, 0, s->allocator, &s->outName), why, whyLength);
-    if (options) FN(s, FnRelease, kReleaseSessionOptions)(options);
+    s->api = base()->GetApi(CAMORT_API_VERSION);
+    if (!s->api) { say(why, whyLength, "the library does not offer the interface that is needed, version ", s->version); free(s); return NULL; }
+    OrtSessionOptions *options = NULL;
+    int good = ok(s, s->api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "camdwell", &s->env), why, whyLength)
+        && ok(s, s->api->CreateSessionOptions(&options), why, whyLength)
+        && ok(s, s->api->SetIntraOpNumThreads(options, threads > 0 ? threads : 1), why, whyLength)
+        && ok(s, s->api->SetInterOpNumThreads(options, 1), why, whyLength)
+        && ok(s, s->api->CreateSession(s->env, model, options, &s->session), why, whyLength)
+        && ok(s, s->api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &s->memory), why, whyLength)
+        && ok(s, s->api->GetAllocatorWithDefaultOptions(&s->allocator), why, whyLength)
+        && ok(s, s->api->SessionGetInputName(s->session, 0, s->allocator, &s->inName), why, whyLength)
+        && ok(s, s->api->SessionGetOutputName(s->session, 0, s->allocator, &s->outName), why, whyLength);
+    if (options) s->api->ReleaseSessionOptions(options);
     if (!good) { camort_close(s); return NULL; }
     return s;
 }
@@ -98,24 +71,26 @@ long camort_run(CamOrt *s, const float *input, int height, int width, float *out
                 long long *dims, int *dimCount, char *why, int whyLength) {
     if (!s || !s->session || height <= 0 || width <= 0) { say(why, whyLength, "the model is not open", NULL); return -1; }
     const int64_t shape[4] = {1, 3, height, width};
-    void *in = NULL, *out = NULL, *info = NULL, *data = NULL;
+    OrtValue *in = NULL, *out = NULL;
+    OrtTensorTypeAndShapeInfo *info = NULL;
+    void *data = NULL;
     size_t count = 0, n = 0;
-    int type = 0;
+    ONNXTensorElementDataType type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
     long result = -1;
     const char *const inNames[1] = {s->inName}, *const outNames[1] = {s->outName};
     // the input is only read; the library's interface is not marked so
-    if (ok(s, FN(s, FnCreateTensor, kCreateTensorWithDataAsOrtValue)(s->memory, (void *)input, (size_t)3 * (size_t)height * (size_t)width * sizeof(float),
-                                                                     shape, 4, 1 /* float */, &in), why, whyLength)
-        && ok(s, FN(s, FnRun, kRun)(s->session, NULL, inNames, (const void *const *)&in, 1, outNames, 1, &out), why, whyLength)
-        && ok(s, FN(s, FnGetShape, kGetTensorTypeAndShape)(out, &info), why, whyLength)
-        && ok(s, FN(s, FnGetType, kGetTensorElementType)(info, &type), why, whyLength)
-        && ok(s, FN(s, FnGetSize, kGetTensorShapeElementCount)(info, &count), why, whyLength)
-        && ok(s, FN(s, FnGetSize, kGetDimensionsCount)(info, &n), why, whyLength)) {
+    if (ok(s, s->api->CreateTensorWithDataAsOrtValue(s->memory, (void *)input, (size_t)3 * (size_t)height * (size_t)width * sizeof(float),
+                                                                     shape, 4, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &in), why, whyLength)
+        && ok(s, s->api->Run(s->session, NULL, inNames, (const OrtValue *const *)&in, 1, outNames, 1, &out), why, whyLength)
+        && ok(s, s->api->GetTensorTypeAndShape(out, &info), why, whyLength)
+        && ok(s, s->api->GetTensorElementType(info, &type), why, whyLength)
+        && ok(s, s->api->GetTensorShapeElementCount(info, &count), why, whyLength)
+        && ok(s, s->api->GetDimensionsCount(info, &n), why, whyLength)) {
         int64_t d[8] = {0};
-        if (type != 1) say(why, whyLength, "the model's answer is not plain numbers", NULL);
+        if (type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) say(why, whyLength, "the model's answer is not plain numbers", NULL);
         else if (n > 8) say(why, whyLength, "the model's answer has too many dimensions", NULL);
-        else if (ok(s, FN(s, FnGetDims, kGetDimensions)(info, d, n), why, whyLength)
-                 && ok(s, FN(s, FnGetData, kGetTensorMutableData)(out, &data), why, whyLength)) {
+        else if (ok(s, s->api->GetDimensions(info, d, n), why, whyLength)
+                 && ok(s, s->api->GetTensorMutableData(out, &data), why, whyLength)) {
             if (dims) for (size_t i = 0; i < n; i++) dims[i] = d[i];
             if (dimCount) *dimCount = (int)n;
             size_t copy = count < (size_t)(room > 0 ? room : 0) ? count : (size_t)(room > 0 ? room : 0);
@@ -123,9 +98,9 @@ long camort_run(CamOrt *s, const float *input, int height, int width, float *out
             result = (long)count;
         }
     }
-    if (info) FN(s, FnRelease, kReleaseTensorTypeAndShapeInfo)(info);
-    if (out) FN(s, FnRelease, kReleaseValue)(out);
-    if (in) FN(s, FnRelease, kReleaseValue)(in);
+    if (info) s->api->ReleaseTensorTypeAndShapeInfo(info);
+    if (out) s->api->ReleaseValue(out);
+    if (in) s->api->ReleaseValue(in);
     return result;
 }
 
@@ -133,11 +108,11 @@ void camort_close(CamOrt *s) {
     if (!s) return;
     if (s->api) {
         OrtStatus *st;
-        if (s->inName && s->allocator && (st = FN(s, FnFree, kAllocatorFree)(s->allocator, s->inName))) FN(s, FnRelease, kReleaseStatus)(st);
-        if (s->outName && s->allocator && (st = FN(s, FnFree, kAllocatorFree)(s->allocator, s->outName))) FN(s, FnRelease, kReleaseStatus)(st);
-        if (s->session) FN(s, FnRelease, kReleaseSession)(s->session);
-        if (s->memory) FN(s, FnRelease, kReleaseMemoryInfo)(s->memory);
-        if (s->env) FN(s, FnRelease, kReleaseEnv)(s->env);
+        if (s->inName && s->allocator && (st = s->api->AllocatorFree(s->allocator, s->inName))) s->api->ReleaseStatus(st);
+        if (s->outName && s->allocator && (st = s->api->AllocatorFree(s->allocator, s->outName))) s->api->ReleaseStatus(st);
+        if (s->session) s->api->ReleaseSession(s->session);
+        if (s->memory) s->api->ReleaseMemoryInfo(s->memory);
+        if (s->env) s->api->ReleaseEnv(s->env);
     }
     free(s);
 }
