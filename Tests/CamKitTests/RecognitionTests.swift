@@ -397,6 +397,31 @@ final class RecognitionTests: XCTestCase {
         for n in 0..<500 { XCTAssertEqual(q.look([seen("person", n % 3 == 0 ? 0.7 : 0.45, bush)], at: Double(n)).new, []) }
     }
 
+    func testACarPassingInFrontOfAParkedLorryDoesNotMakeTheLorryNews() {
+        var r = ThingsSeen(), said = [Double]()
+        let lorry = [0.3, 0.3, 0.4, 0.4]
+        for t in 0..<6 { said += r.look([seen("vehicle", 0.7, lorry)], at: Double(t)).new.map { _ in Double(t) } }
+        XCTAssertEqual(said, [1])
+        // a car, surer than the lorry, goes by in front of it: a smaller box inside the lorry's own
+        var news = 0
+        for (n, x) in [0.30, 0.36, 0.42, 0.48].enumerated() {
+            news += r.look([seen("vehicle", 0.9, [x, 0.42, 0.22, 0.26]), seen("vehicle", 0.7, lorry)], at: 10 + Double(n)).new.count
+        }
+        // and when it has gone the lorry is still only the lorry
+        for t in 0..<6 { XCTAssertEqual(r.look([seen("vehicle", 0.7, lorry)], at: 20 + Double(t)).new, []) }
+        XCTAssertLessThanOrEqual(r.count, 2)
+        _ = news
+    }
+
+    func testAStillThingWhoseBoxShakesIsSaidOnce() {
+        // the same bush, drawn now tall and now short, so that two looks share less than half
+        var r = ThingsSeen(), said = 0
+        let tall = [0.70, 0.20, 0.08, 0.36], short = [0.71, 0.29, 0.07, 0.17]
+        for n in 0..<400 { said += r.look([seen("person", 0.8, n % 3 == 1 ? short : tall)], at: Double(n) * 2).new.count }
+        XCTAssertEqual(said, 1)
+        XCTAssertEqual(r.count, 1)
+    }
+
     func testACarThatDrivesAwayAndAnotherThatComesLaterAreNews() {
         let place = [0.5, 0.4, 0.2, 0.2]
         var r = ThingsSeen(), events = [Double]()

@@ -48,7 +48,7 @@ public enum Recognition {
     /// shows them a third smaller. nil means the whole picture is to be looked at: the part that moved is too
     /// large for a square inside the picture, or nothing says where it was.
     public static func region(moved m: [Double], width: Int, height: Int, least: Int = 320, grow: Double = 1.0 / 3) -> Region? {
-        guard m.count == 4, m.allSatisfy({ $0.isFinite }), width > 0, height > 0, m[2] > 0, m[3] > 0 else { return nil }
+        guard m.count == 4, m.allSatisfy({ $0.isFinite && abs($0) <= 4 }), width > 0, width <= 1 << 20, height <= 1 << 20, height > 0, m[2] > 0, m[3] > 0 else { return nil }
         let room = min(width, height)
         let want = Int((max(m[2] * Double(width), m[3] * Double(height)) * (1 + grow)).rounded(.up))
         guard want <= room else { return nil }
@@ -375,27 +375,38 @@ public struct ThingsSeen {
         // A thing already announced is also known by a smaller box that lies inside its own: something standing
         // in front of it hides a part. Things that stand still are settled before anything on the move is followed,
         // so that a car driving past cannot be taken for the parked one.
+        // Whole matches are made first and the smaller-box rule only after them: something passing in front of a
+        // parked thing must not take the parked thing's place in the memory before the parked thing itself has.
         var loose = [Recognition.Seen]()
-        for f in things {
-            let need = f.label == "vehicle" ? rules.sameVehicle : rules.sameOther
-            var best: (i: Int, share: Double)?
-            for (i, e) in entries.enumerated() where e.label == f.label && !taken.contains(i) {
-                var share = ThingsSeen.same(f.box, view: view, e)
-                if share < need, e.told, share >= need / 2, ThingsSeen.area(Recognition.part(of: f.box, in: e.box)) >= 0.8 * ThingsSeen.area(f.box) { share = need }
-                if share >= need, share > (best?.share ?? 0) { best = (i, share) }
+        for inside in [false, true] {
+            let rest = inside ? loose : things
+            loose = []
+            for f in rest {
+                let need = f.label == "vehicle" ? rules.sameVehicle : rules.sameOther
+                var best: (i: Int, share: Double)?
+                for (i, e) in entries.enumerated() where e.label == f.label && !taken.contains(i) {
+                    var share = ThingsSeen.same(f.box, view: view, e)
+                    if inside, share < need, e.told, share >= need / 2, ThingsSeen.area(Recognition.part(of: f.box, in: e.box)) >= 0.8 * ThingsSeen.area(f.box) { share = need }
+                    if share >= need, share > (best?.share ?? 0) { best = (i, share) }
+                }
+                if let b = best { join(b.i, f, moved: false) } else { loose.append(f) }
             }
-            if let b = best { join(b.i, f, moved: false) } else { loose.append(f) }
         }
         // then things on the move: the nearest of the label that is not settled, within reach for the time gone by
         for f in loose {
             let cx = f.box[0] + f.box[2] / 2, cy = (f.box[1] + f.box[3] / 2) / aspect
-            var near: (i: Int, far: Double)?
-            for (i, e) in entries.enumerated() where e.label == f.label && !taken.contains(i) && !(e.told && e.stills >= 2) && now - e.at <= rules.within {
+            // A box whose middle is hardly anywhere else (within a quarter of its width and of its height) has not moved: the detector
+            // draws the same still thing a little differently from look to look. That holds for settled things
+            // too, whenever they were last seen; a settled thing is never followed further than that.
+            var near: (i: Int, far: Double, moved: Bool)?
+            for (i, e) in entries.enumerated() where e.label == f.label && !taken.contains(i) {
                 let dx = e.box[0] + e.box[2] / 2 - cx, dy = (e.box[1] + e.box[3] / 2) / aspect - cy
                 let far = (dx * dx + dy * dy).squareRoot(), size = max(f.box[2], f.box[3] / aspect, e.box[2], e.box[3] / aspect)
-                if far <= rules.reach * size * min(max(now - e.at, 1), 3), far < (near?.far ?? .infinity) { near = (i, far) }
+                let shook = abs(dx) <= 0.25 * max(f.box[2], e.box[2]) && abs(dy) <= 0.25 * max(f.box[3], e.box[3]) / aspect
+                if e.told && e.stills >= 2 || now - e.at > rules.within { guard shook else { continue } }
+                if shook || far <= rules.reach * size * min(max(now - e.at, 1), 3), far < (near?.far ?? .infinity) { near = (i, far, !shook) }
             }
-            if let n = near { join(n.i, f, moved: true); continue }
+            if let n = near { join(n.i, f, moved: n.moved); continue }
             // nothing remembered: a new thing, not yet said. When there is no room the one longest unseen goes,
             // of those never announced if there is one.
             if entries.count >= max(rules.room, 1), let old = entries.indices.filter({ !taken.contains($0) }).min(by: { (entries[$0].told ? 1 : 0, entries[$0].at) < (entries[$1].told ? 1 : 0, entries[$1].at) }) {

@@ -52,10 +52,10 @@ public enum Zip {
             let p = i - 20
             guard p >= 0, u32(tail, p) == 0x0706_4b50, let where64 = u64(tail, p + 8) else { return nil }
             let r = where64 - base
-            guard r >= 0, r + 56 <= tail.count, u32(tail, r) == 0x0606_4b50, let s = u64(tail, r + 40), let a = u64(tail, r + 48) else { return nil }
+            guard r >= 0, r <= tail.count - 56, u32(tail, r) == 0x0606_4b50, let s = u64(tail, r + 40), let a = u64(tail, r + 48) else { return nil }
             size = s; at = a
         }
-        guard at >= 0, size >= 0, at + size <= total else { return nil }
+        guard at >= 0, size >= 0, size <= total, at <= total - size else { return nil }       // never added: the figures can be as large as a number can be
         return (at, size)
     }
 
@@ -118,7 +118,7 @@ public enum Zip {
         guard let d = directory(tail: tail, total: total) else { return .failure(.init("this is not a zip archive")) }
         let base = total - tail.count
         func part(_ from: Int, _ count: Int) -> [UInt8]? {
-            guard from >= 0, count >= 0, from + count <= total else { return nil }
+            guard from >= 0, count >= 0, count <= total, from <= total - count else { return nil }
             if from >= base { return Array(tail[(from - base)..<(from - base + count)]) }        // already in hand
             guard let b = read(from, count), b.count == count else { return nil }
             return b
@@ -127,7 +127,7 @@ public enum Zip {
         guard let e = entries(list).first(where: { $0.name == name }) else { return .failure(.init("the file wanted is not in the archive: \(name)")) }
         guard e.size <= most, e.packed <= most else { return .failure(.init("the file in the archive is larger than it can be")) }
         guard let h = part(e.at, 30), let skip = heading(h) else { return .failure(.init("the file's place in the archive could not be read")) }
-        guard let packed = part(e.at + skip, e.packed) else { return .failure(.init("the file could not be read out of the archive")) }
+        guard skip <= total - e.at, let packed = part(e.at + skip, e.packed) else { return .failure(.init("the file could not be read out of the archive")) }
         return unpack(e, packed)
     }
 

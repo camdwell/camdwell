@@ -150,13 +150,13 @@ public enum DetectorFiles {
         if let inside = pin.inside {
             // only the end of the archive, its list, and the one file's bytes are asked for
             var said: String?
-            switch part(session, u, "bytes=-\(Zip.tailLength)", until) {
+            switch part(session, u, "bytes=-\(Zip.tailLength)", most: Zip.tailLength, until) {
             case .failure(let why): return .failure(.init("The \(what) could not be fetched from \(host): \(why)."))
             case .success(let tail):
                 guard let total = tail.total else { return .failure(.init("The \(what) could not be fetched from \(host): the address does not give out parts of a file.")) }
-                let file = Zip.file(named: inside, tail: [UInt8](tail.data), total: total) { from, count in
-                    guard count > 0 else { return [] }
-                    switch part(session, u, "bytes=\(from)-\(from + count - 1)", until) {
+                let file = Zip.file(named: inside, tail: [UInt8](tail.data), total: total, most: mostUnpacked) { from, count in
+                    guard count > 0, count <= max(mostUnpacked, 64 << 20) else { return count == 0 ? [] : nil }
+                    switch part(session, u, "bytes=\(from)-\(from + count - 1)", most: count, until) {
                     case .failure(let why): said = why.description; return nil
                     case .success(let p): return p.data.count == count ? [UInt8](p.data) : nil
                     }
@@ -167,7 +167,7 @@ public enum DetectorFiles {
                 }
             }
         } else {
-            switch part(session, u, nil, until) {
+            switch part(session, u, nil, most: mostWhole, until) {
             case .failure(let why): return .failure(.init("The \(what) could not be fetched from \(host): \(why)."))
             case .success(let whole): got = whole.data
             }
@@ -184,38 +184,79 @@ public enum DetectorFiles {
 
     /// One connection to the web for all the fetching, kept for as long as the server runs: on Linux, closing one
     /// down just as its last answer arrives can stop the whole program.
+    private static let fetching = Fetching()
     private static let web: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 60; c.timeoutIntervalForResource = 3600
-        return URLSession(configuration: c)
+        return URLSession(configuration: c, delegate: fetching, delegateQueue: nil)
     }()
 
+    /// The largest whole file that is taken (the model is 20 MB) and the largest file unpacked out of an archive.
+    static let mostWhole = 128 << 20, mostUnpacked = 64 << 20
+
+    /// Takes the answers in as they come, so that one that is not what was asked for is stopped at its first
+    /// line, and one that is longer than it may be is stopped there: nothing an address sends is held in memory
+    /// beyond `most` bytes.
+    private final class Fetching: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        final class Job: @unchecked Sendable {
+            let most: Int, part: Bool
+            var data = Data(), total: Int?, why: String?        // touched by the answers' own queue until `finish`
+            private let done = DispatchSemaphore(value: 0), lock = NSLock()
+            private var over = false
+            init(most: Int, part: Bool) { self.most = most; self.part = part }
+            func finish() { lock.lock(); let first = !over; over = true; lock.unlock(); if first { done.signal() } }
+            func wait(_ seconds: Double) -> Bool { done.wait(timeout: .now() + seconds) == .success }
+        }
+        private let lock = NSLock()
+        private var jobs = [Int: Job]()
+        func add(_ id: Int, _ j: Job) { lock.lock(); jobs[id] = j; lock.unlock() }
+        func drop(_ id: Int) { lock.lock(); jobs[id] = nil; lock.unlock() }
+        private func job(_ id: Int) -> Job? { lock.lock(); defer { lock.unlock() }; return jobs[id] }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            guard let j = job(dataTask.taskIdentifier), j.why == nil else { completionHandler(.cancel); return }
+            func no(_ why: String) { j.why = why; completionHandler(.cancel); j.finish() }
+            guard let h = response as? HTTPURLResponse else { return no("there was no answer") }
+            if j.part {
+                // 206 is "here is the part you asked for"; 200 would be the whole file, which was not asked for
+                guard h.statusCode == 206 else { return no(h.statusCode == 200 ? "the address does not give out parts of a file" : "the answer was \(h.statusCode)") }
+                // "bytes 100-199/5000": the figure after the stroke is the length of the whole file
+                j.total = (h.value(forHTTPHeaderField: "Content-Range")?.split(separator: "/").last).flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            } else {
+                guard h.statusCode == 200 else { return no("the answer was \(h.statusCode)") }
+            }
+            guard response.expectedContentLength <= Int64(j.most) else { return no("the answer is longer than it can be") }
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            guard let j = job(dataTask.taskIdentifier), j.why == nil else { return }
+            guard data.count <= j.most - j.data.count else { j.why = "the answer is longer than it can be"; dataTask.cancel(); j.finish(); return }
+            j.data.append(data)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            guard let j = job(task.taskIdentifier) else { return }
+            drop(task.taskIdentifier)
+            if j.why == nil, let error { j.why = error.localizedDescription }
+            j.finish()
+        }
+    }
+
     /// One answer from an address: the whole file (`range` nil), or the part of it asked for, with the length of
-    /// the whole file when the answer says it. Waits for it; the reason is given in a few plain words otherwise.
-    private static func part(_ session: URLSession, _ u: URL, _ range: String?, _ until: Date) -> Result<(data: Data, total: Int?), BuiltInDetector.Failure> {
+    /// the whole file when the answer says it, and never more than `most` bytes. Waits for it; the reason is given
+    /// in a few plain words otherwise.
+    private static func part(_ session: URLSession, _ u: URL, _ range: String?, most: Int, _ until: Date) -> Result<(data: Data, total: Int?), BuiltInDetector.Failure> {
         let left = until.timeIntervalSinceNow
         guard left > 0 else { return .failure(.init("it took too long")) }
         var r = URLRequest(url: u)
         if let range { r.setValue(range, forHTTPHeaderField: "Range") }
-        final class Said: @unchecked Sendable { var out: Result<(data: Data, total: Int?), BuiltInDetector.Failure> = .failure(.init("no answer")) }      // written once by the download, read after it is over
-        let said = Said(), done = DispatchSemaphore(value: 0)
-        let task = session.dataTask(with: r) { data, answer, error in
-            defer { done.signal() }
-            if let error { said.out = .failure(.init(error.localizedDescription)); return }
-            guard let h = answer as? HTTPURLResponse, let data else { said.out = .failure(.init("there was no answer")); return }
-            if range == nil {
-                guard h.statusCode == 200 else { said.out = .failure(.init("the answer was \(h.statusCode)")); return }
-                said.out = .success((data, data.count))
-            } else {
-                // 206 is "here is the part you asked for"; 200 would be the whole file, which was not asked for
-                guard h.statusCode == 206 else { said.out = .failure(.init(h.statusCode == 200 ? "the address does not give out parts of a file" : "the answer was \(h.statusCode)")); return }
-                // "bytes 100-199/5000": the figure after the stroke is the length of the whole file
-                let total = (h.value(forHTTPHeaderField: "Content-Range")?.split(separator: "/").last).flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-                said.out = .success((data, total))
-            }
-        }
+        let job = Fetching.Job(most: most, part: range != nil)
+        let task = session.dataTask(with: r)
+        fetching.add(task.taskIdentifier, job)
         task.resume()
-        if done.wait(timeout: .now() + left + 5) == .timedOut { task.cancel(); return .failure(.init("it took too long")) }
-        return said.out
+        guard job.wait(left + 5) else { fetching.drop(task.taskIdentifier); task.cancel(); return .failure(.init("it took too long")) }
+        if let why = job.why { return .failure(.init(why)) }
+        return .success((job.data, range == nil ? job.data.count : job.total))
     }
 }

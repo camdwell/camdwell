@@ -43,6 +43,16 @@ struct DetectorTests {
         }
     }
 
+    @Test("from the real addresses, when asked for with CAMDWELL_FETCH_REAL=1: the library and the model arrive and are the files expected", .enabled(if: ProcessInfo.processInfo.environment["CAMDWELL_FETCH_REAL"] == "1"), .timeLimit(.minutes(10)))
+    func fetchingForReal() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("camdwell-real-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        if let pin = DetectorFiles.library { _ = try DetectorFiles.fetch(pin, into: dir, what: "detection library").get() }
+        _ = try DetectorFiles.fetch(DetectorFiles.model, into: dir, what: "detection model").get()
+    }
+
     @Test("the library is fetched as one file out of a zip archive, by parts; each file is checked by its own sum, kept or new; a wrong file is never kept", .timeLimit(.minutes(2)))
     func fetching() throws {
         let fm = FileManager.default

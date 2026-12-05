@@ -100,6 +100,28 @@ final class ZipTests: XCTestCase {
         }
     }
 
+    func testFiguresAsLargeAsANumberCanBeAreRefusedAndStopNothing() {
+        // a zip64 ending inside the tail whose list is said to begin at the largest number there is
+        let most = 0x7fff_ffff_ffff_ffff
+        var z64 = le(0x0606_4b50, 4) + le(44, 8) + le(45, 2) + le(45, 2) + le(0, 4) + le(0, 4) + le(1, 8) + le(1, 8) + le(1, 8) + le(most, 8)
+        z64 += le(0x0706_4b50, 4) + le(0, 4) + le(0, 8) + le(1, 4)
+        z64 += le(0x0605_4b50, 4) + le(0, 2) + le(0, 2) + le(0xffff, 2) + le(0xffff, 2) + le(0xffff_ffff, 4) + le(0xffff_ffff, 4) + le(0, 2)
+        XCTAssertNil(Zip.directory(tail: z64, total: z64.count))
+        // the pointer to the zip64 ending is itself the largest number
+        var far = le(0x0706_4b50, 4) + le(0, 4) + le(most, 8) + le(1, 4)
+        far += le(0x0605_4b50, 4) + le(0, 2) + le(0, 2) + le(0xffff, 2) + le(0xffff, 2) + le(0xffff_ffff, 4) + le(0xffff_ffff, 4) + le(0, 2)
+        XCTAssertNil(Zip.directory(tail: far, total: far.count))
+        // a file in the list said to begin there
+        var a = archive([("lib.so", 0, Self.text, Self.text)], big: true)
+        let name = Array("lib.so".utf8)
+        for i in 0..<(a.count - 46) where a[i] == 0x50 && a[i + 1] == 0x4b && a[i + 2] == 1 && a[i + 3] == 2 {
+            // the zip64 extra piece after the name: its last eight bytes are where the file begins
+            let extra = i + 46 + name.count, n = Int(a[i + 30]) | Int(a[i + 31]) << 8
+            if n >= 12 { a.replaceSubrange((extra + n - 8)..<(extra + n), with: le(most, 8)) }
+        }
+        if case .success = Zip.file(named: "lib.so", tail: Array(a.suffix(300)), total: a.count, read: { f, c in f >= 0 && c >= 0 && c <= a.count && f <= a.count - c ? Array(a[f..<(f + c)]) : nil }) { XCTFail("taken") }
+    }
+
     func testADamagedArchiveIsRefused() throws {
         let a = archive([("lib.so", 8, Self.deflated, Self.text), ("s.txt", 0, Self.hello, Self.hello)])
         func take(_ b: [UInt8], _ name: String = "lib.so") -> Result<[UInt8], Zip.Problem> { Zip.file(named: name, tail: Array(b.suffix(300)), total: b.count) { f, c in f + c <= b.count ? Array(b[f..<(f + c)]) : nil } }
