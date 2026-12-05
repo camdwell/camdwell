@@ -5,7 +5,7 @@ import FoundationNetworking
 import CamKit
 import COrt
 
-/// The server's own detector: YOLOX-Tiny run by ONNX Runtime. The arithmetic around it is in CamKit
+/// The server's own detector: a YOLOX model (YOLOX-Tiny unless another is named) run by ONNX Runtime. The arithmetic around it is in CamKit
 /// (Recognition.swift); this is the part that needs the library and the model file.
 ///
 /// Not safe to use from two threads at once: the server gives it one queue of its own.
@@ -19,6 +19,8 @@ public final class BuiltInDetector {
     private var answer: [Float]
     /// The version the library says it is.
     public let version: String
+    /// The size of the picture the model takes: what the model itself says, or a square of 416 when it does not.
+    public let shape: Recognition.Shape
 
     /// Opens the library and the model. `threads` is how many processor threads one look may use.
     public init(library: String, model: String, threads: Int = 2) throws {
@@ -28,7 +30,14 @@ public final class BuiltInDetector {
         }
         session = s
         version = String(cString: camort_version(s))
-        answer = [Float](repeating: 0, count: Recognition.rows() * 85)
+        var h: Int32 = 0, w: Int32 = 0
+        var said = Recognition.Shape(Recognition.side)
+        if camort_input_size(s, &h, &w) == 1 {
+            said = Recognition.Shape(width: Int(w), height: Int(h))
+            guard said.usable else { camort_close(s); throw Failure("The model takes pictures of \(w) x \(h), which is not a size a YOLOX model has.") }
+        }
+        shape = said
+        answer = [Float](repeating: 0, count: Recognition.rows(shape: said) * 85)
     }
 
     deinit { camort_close(session) }
@@ -39,22 +48,22 @@ public final class BuiltInDetector {
     public func look(rgb: Data, width: Int, height: Int, region: Recognition.Region? = nil, minScore: Double = 0.35) throws -> [Recognition.Thing] {
         guard width > 0, height > 0, rgb.count >= width * height * 3 else { throw Failure("The picture is not whole.") }
         if let r = region { guard r.side > 0, r.x >= 0, r.y >= 0, r.x + r.side <= width, r.y + r.side <= height else { throw Failure("The part of the picture to look at is not inside it.") } }
-        let side = Recognition.side
-        let input = rgb.withUnsafeBytes { Recognition.input(rgb: $0, width: width, height: height, region: region, side: side) }
+        let shape = shape
+        let input = rgb.withUnsafeBytes { Recognition.input(rgb: $0, width: width, height: height, region: region, shape: shape) }
         var why = [CChar](repeating: 0, count: 600)
         var dims = [Int64](repeating: 0, count: 8), dimCount: Int32 = 0
         let room = answer.count
         let n = input.withUnsafeBufferPointer { i in
             answer.withUnsafeMutableBufferPointer { o in
-                camort_run(session, i.baseAddress, Int32(side), Int32(side), o.baseAddress, room, &dims, &dimCount, &why, Int32(why.count))
+                camort_run(session, i.baseAddress, Int32(shape.height), Int32(shape.width), o.baseAddress, room, &dims, &dimCount, &why, Int32(why.count))
             }
         }
         guard n >= 0 else { throw Failure(String(cString: why).split(whereSeparator: \.isNewline).joined(separator: " ")) }
         // one picture in, rows of 85 out: anything else is not the model this was written for
-        guard n == room, dimCount == 3, dims[1] == Int64(Recognition.rows()), dims[2] == 85 else { throw Failure("The model's answer is not the shape of YOLOX-Tiny at 416.") }
-        guard let r = region else { return Recognition.surest(Recognition.decode(answer, fit: Recognition.fit(width: width, height: height, side: side), minScore: minScore, side: side)) }
-        // the square filled the detector's whole view: its boxes are shares of the square, and are put back in the picture
-        return Recognition.surest(Recognition.decode(answer, fit: Recognition.fit(width: r.side, height: r.side, side: side), minScore: minScore, side: side)).map { Recognition.whole($0, from: r, width: width, height: height) }
+        guard n == room, dimCount == 3, dims[1] == Int64(Recognition.rows(shape: shape)), dims[2] == 85 else { throw Failure("The model's answer is not the shape of a YOLOX model at \(shape.width) x \(shape.height).") }
+        guard let r = region else { return Recognition.surest(Recognition.decode(answer, fit: Recognition.fit(width: width, height: height, shape: shape), minScore: minScore, shape: shape)) }
+        // the square was fitted into the detector's view like any picture: its boxes are shares of the square, and are put back in the picture
+        return Recognition.surest(Recognition.decode(answer, fit: Recognition.fit(width: r.side, height: r.side, shape: shape), minScore: minScore, shape: shape)).map { Recognition.whole($0, from: r, width: width, height: height) }
     }
 }
 

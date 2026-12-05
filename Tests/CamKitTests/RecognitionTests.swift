@@ -93,6 +93,80 @@ final class RecognitionTests: XCTestCase {
         XCTAssertEqual(Recognition.decode(out, fit: fit, minScore: 0.4).filter { $0.kind == 0 }.count, 2)
     }
 
+    func testAPictureThatIsNotSquareHasGridsThatAreNotSquare() {
+        let wide = Recognition.Shape(width: 640, height: 384)
+        // cells of 8: 80 x 48; of 16: 40 x 24; of 32: 20 x 12
+        XCTAssertEqual(Recognition.rows(shape: wide), 3840 + 960 + 240)
+        XCTAssertEqual(Recognition.rows(shape: .init(416)), Recognition.rows())
+        XCTAssertEqual(Recognition.rows(shape: .init(width: 0, height: 384)), 0)
+        // a camera's wide picture goes in at its own size, with a strip of grey below; a tall one is made smaller
+        XCTAssertEqual(Recognition.fit(width: 640, height: 360, shape: wide), Recognition.Fit(scale: 1, width: 640, height: 360))
+        XCTAssertEqual(Recognition.fit(width: 1280, height: 720, shape: wide), Recognition.Fit(scale: 0.5, width: 640, height: 360))
+        XCTAssertEqual(Recognition.fit(width: 360, height: 640, shape: wide), Recognition.Fit(scale: 0.6, width: 216, height: 384))
+        XCTAssertEqual(Recognition.fit(width: 320, height: 320, shape: wide), Recognition.Fit(scale: 1.2, width: 384, height: 384))      // a square part fills the height
+        XCTAssertEqual(Recognition.fit(width: 640, height: 360, shape: .init(416)), Recognition.fit(width: 640, height: 360))
+        XCTAssertTrue(wide.usable); XCTAssertTrue(Recognition.Shape(416).usable)
+        XCTAssertFalse(Recognition.Shape(width: 640, height: 360).usable)          // 360 is not a whole number of cells of 32
+        XCTAssertFalse(Recognition.Shape(width: 0, height: 384).usable); XCTAssertFalse(Recognition.Shape(width: 4096, height: 384).usable)
+    }
+
+    func testTheRawAnswerOfAWideModelBecomesBoxes() {
+        let wide = Recognition.Shape(width: 640, height: 384)
+        let fit = Recognition.fit(width: 640, height: 360, shape: wide)            // the picture at its own size, 24 rows of grey below
+        var out = [Float](repeating: 0, count: Recognition.rows(shape: wide) * 85)
+        func set(_ row: Int, _ x: Float, _ y: Float, _ w: Float, _ h: Float, _ kind: Int) {
+            let i = row * 85
+            out[i] = x; out[i + 1] = y; out[i + 2] = w; out[i + 3] = h; out[i + 4] = 1; out[i + 5 + kind] = 0.9
+        }
+        // cells of 8, 80 across: column 70, row 40 (a column a square grid of 48 does not have); 64 x 64; a person
+        set(40 * 80 + 70, 0.5, 0.5, Float(log(8.0)), Float(log(8.0)), 0)
+        // cells of 16 (after 3840), 40 across: column 30, row 20; 32 wide, 64 tall; a car
+        set(3840 + 20 * 40 + 30, 0, 0, Float(log(2.0)), Float(log(4.0)), 2)
+        // cells of 32 (after 3840 + 960), 20 across: column 19, row 5; 64 x 32; a dog that runs off the right edge
+        set(4800 + 5 * 20 + 19, 0.75, 0.5, Float(log(2.0)), Float(log(1.0)), 16)
+        // the last row of all, in the grey below the picture: column 19, row 11, centre y 368 of 360, 16 tall
+        set(4800 + 11 * 20 + 19, 0.5, 0.5, 0, Float(log(0.5)), 0)
+        let t = Recognition.decode(out, fit: fit, minScore: 0.5, shape: wide).sorted { $0.kind < $1.kind }
+        XCTAssertEqual(t.map { $0.kind }, [0, 2, 16])
+        // the person: centre (564, 324), so 532...596 across and 292...356 down, of 640 x 360
+        XCTAssertEqual(t[0].x, 532.0 / 640, accuracy: 1e-6); XCTAssertEqual(t[0].w, 64.0 / 640, accuracy: 1e-6)
+        XCTAssertEqual(t[0].y, 292.0 / 360, accuracy: 1e-6); XCTAssertEqual(t[0].h, 64.0 / 360, accuracy: 1e-6)
+        // the car: centre (480, 320), 32 x 64: 464...496 across, 288...352 down
+        XCTAssertEqual(t[1].x, 464.0 / 640, accuracy: 1e-6); XCTAssertEqual(t[1].w, 32.0 / 640, accuracy: 1e-6)
+        XCTAssertEqual(t[1].y, 288.0 / 360, accuracy: 1e-6); XCTAssertEqual(t[1].h, 64.0 / 360, accuracy: 1e-6)
+        // the dog: centre (632, 176), 64 x 32, cut at the right edge
+        XCTAssertEqual(t[2].x, 600.0 / 640, accuracy: 1e-6); XCTAssertEqual(t[2].x + t[2].w, 1, accuracy: 1e-6)
+        XCTAssertEqual(t[2].y, 160.0 / 360, accuracy: 1e-6); XCTAssertEqual(t[2].h, 32.0 / 360, accuracy: 1e-6)
+        // an answer of the size a square of 416 gives is too short for the wide shape, and gives nothing
+        XCTAssertTrue(Recognition.decode(answer([]), fit: fit, minScore: 0.5, shape: wide).isEmpty)
+        // the square way of asking gives what it always gave
+        let old = answer([(row: 5 * 52 + 10, x: 0.5, y: 0.5, w: Float(log(8.0)), h: Float(log(8.0)), there: 0.9, kind: 0, sure: 0.8)])
+        let f416 = Recognition.fit(width: 640, height: 360)
+        XCTAssertEqual(Recognition.decode(old, fit: f416, minScore: 0.5), Recognition.decode(old, fit: f416, minScore: 0.5, shape: .init(416)))
+    }
+
+    func testTheInputOfAWideModelIsLaidOutRowByRowAtItsOwnWidth() {
+        // a picture 8 x 4 into a shape 8 wide and 6 high: at its own size, two rows of grey below
+        var rgb = [UInt8]()
+        for y in 0..<4 { for x in 0..<8 { rgb += [UInt8(x * 10 + y), 100, 200] } }
+        let shape = Recognition.Shape(width: 8, height: 6)
+        let i = rgb.withUnsafeBytes { Recognition.input(rgb: $0, width: 8, height: 4, shape: shape) }
+        XCTAssertEqual(i.count, 3 * 48)
+        for y in 0..<4 { for x in 0..<8 {
+            XCTAssertEqual(i[y * 8 + x], 200); XCTAssertEqual(i[48 + y * 8 + x], 100)          // blue first, then green
+            XCTAssertEqual(i[96 + y * 8 + x], Float(x * 10 + y))                                // red last, each dot where it was
+        } }
+        XCTAssertEqual(Array(i[32..<48]), [Float](repeating: 114, count: 16))
+        XCTAssertEqual(Array(i[128..<144]), [Float](repeating: 114, count: 16))
+        // a square part of it (4 x 4 at the right) fills the height and the left of the view, grey beside it
+        let part = rgb.withUnsafeBytes { Recognition.input(rgb: $0, width: 8, height: 4, region: .init(x: 4, y: 0, side: 4), shape: shape) }
+        XCTAssertEqual(part[96 + 0], 40); XCTAssertEqual(part[96 + 5 * 8 + 5], 73); XCTAssertEqual(part[96 + 6], 114); XCTAssertEqual(part[96 + 5 * 8 + 7], 114)
+        // the square way of asking is the same as a square shape
+        let a = rgb.withUnsafeBytes { Recognition.input(rgb: $0, width: 8, height: 4, side: 4) }
+        let b = rgb.withUnsafeBytes { Recognition.input(rgb: $0, width: 8, height: 4, shape: .init(4)) }
+        XCTAssertEqual(a, b)
+    }
+
     func testABoxBelowThePictureIsLeftOut() {
         // 640 x 360 fills only the top 234 rows of the square: a box wholly in the grey below is of nothing
         let fit = Recognition.fit(width: 640, height: 360)

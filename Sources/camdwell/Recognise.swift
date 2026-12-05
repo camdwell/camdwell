@@ -83,13 +83,19 @@ final class Recogniser {
             work.async { [self] in
                 lock.lock()
                 guard g == gen else { lock.unlock(); return }           // switched off, or on again, meanwhile
+                var model = "YOLOX-Tiny"
                 switch outcome {
-                case .success(let d): detector = d; version = d.version; state = .ready; problem = ""
+                case .success(let d):
+                    detector = d; version = d.version; state = .ready; problem = ""
+                    // a model the person named is said by its file's name and the size of picture it takes
+                    if let named = ProcessInfo.processInfo.environment[DetectorFiles.modelVariable], !named.isEmpty {
+                        model = "\(URL(fileURLWithPath: named).lastPathComponent), \(d.shape.width) x \(d.shape.height)"
+                    }
                 case .failure(let f): detector = nil; state = .failed(f.description)
                 }
                 let now = state
                 lock.unlock()
-                if case .failed(let why) = now { log("Recognition is off: " + why) } else { log("Recognition is ready (ONNX Runtime \(version), YOLOX-Tiny)") }
+                if case .failed(let why) = now { log("Recognition is off: " + why) } else { log("Recognition is ready (ONNX Runtime \(version), \(model))") }
             }
         }
     }

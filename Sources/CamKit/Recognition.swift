@@ -24,10 +24,24 @@ public enum Recognition {
         public let height: Int
     }
 
-    public static func fit(width: Int, height: Int, side: Int = side) -> Fit {
-        guard width > 0, height > 0, side > 0 else { return Fit(scale: 1, width: 0, height: 0) }
-        let r = min(Double(side) / Double(height), Double(side) / Double(width))
-        return Fit(scale: r, width: Int(Double(width) * r), height: Int(Double(height) * r))
+    public static func fit(width: Int, height: Int, side: Int = side) -> Fit { fit(width: width, height: height, shape: Shape(side)) }
+
+    /// The size of the picture a detection model takes, in dots. YOLOX-Tiny as the YOLOX project gives it out takes
+    /// a square of 416; a model made for another size (640 wide and 384 high suits a camera's wide picture) says
+    /// so itself, and everything here is worked out from what it says.
+    public struct Shape: Equatable, Sendable {
+        public let width: Int, height: Int
+        public init(width: Int, height: Int) { self.width = width; self.height = height }
+        public init(_ side: Int) { width = side; height = side }
+        /// Whether a YOLOX model can have this size: each side a whole number of its largest cells, and not huge.
+        public var usable: Bool { width >= 32 && height >= 32 && width <= 2048 && height <= 2048 && width % 32 == 0 && height % 32 == 0 }
+    }
+
+    /// How a picture is fitted into the detector's `shape`: as large as goes in whole, placed top left.
+    public static func fit(width: Int, height: Int, shape: Shape) -> Fit {
+        guard width > 0, height > 0, shape.width > 0, shape.height > 0 else { return Fit(scale: 1, width: 0, height: 0) }
+        let r = min(Double(shape.height) / Double(height), Double(shape.width) / Double(width))
+        return Fit(scale: r, width: min(Int(Double(width) * r), shape.width), height: min(Int(Double(height) * r), shape.height))
     }
 
     /// A square part of a picture, in the picture's own dots.
@@ -69,7 +83,13 @@ public enum Recognition {
     /// first, then the green, then the red, each row by row. What the picture does not cover is grey (114).
     /// With a `region`, only that square of the picture is used, and it fills the whole input.
     public static func input(rgb: UnsafeRawBufferPointer, width: Int, height: Int, region: Region? = nil, side: Int = side) -> [Float] {
-        let plane = side * side
+        input(rgb: rgb, width: width, height: height, region: region, shape: Shape(side))
+    }
+
+    /// The same for a detector whose picture is not square: `3 * shape.width * shape.height` numbers.
+    public static func input(rgb: UnsafeRawBufferPointer, width: Int, height: Int, region: Region? = nil, shape: Shape) -> [Float] {
+        guard shape.width > 0, shape.height > 0 else { return [] }
+        let plane = shape.width * shape.height
         var out = [Float](repeating: 114, count: 3 * plane)
         // the part of the picture that is used: all of it, or the region where that lies inside it
         var ox = 0, oy = 0, cw = width, ch = height
@@ -77,7 +97,7 @@ public enum Recognition {
             guard r.side > 0, r.x >= 0, r.y >= 0, r.x + r.side <= width, r.y + r.side <= height else { return out }
             ox = r.x; oy = r.y; cw = r.side; ch = r.side
         }
-        let f = fit(width: cw, height: ch, side: side)
+        let f = fit(width: cw, height: ch, shape: shape)
         guard f.width > 0, f.height > 0, width > 0, height > 0, rgb.count >= width * height * 3 else { return out }
         let sx = Double(cw) / Double(f.width), sy = Double(ch) / Double(f.height)
         // where each column falls in the picture, worked out once: the two columns it lies between and how far along
@@ -90,7 +110,7 @@ public enum Recognition {
             for y in 0..<f.height {
                 let p = min(max((Double(y) + 0.5) * sy - 0.5, 0), Double(ch - 1))
                 let r0 = (oy + Int(p)) * width * 3, r1 = (oy + min(Int(p) + 1, ch - 1)) * width * 3, wy = Float(p - Double(Int(p)))
-                let row = y * side
+                let row = y * shape.width
                 for x in 0..<f.width {
                     let a = r0 + x0[x] * 3, b = r0 + x1[x] * 3, c = r1 + x0[x] * 3, d = r1 + x1[x] * 3, u = wx[x]
                     for ch in 0..<3 {
@@ -128,21 +148,31 @@ public enum Recognition {
     }
 
     /// How many rows the detector's answer has for a square of this side: one for each cell of the three grids.
-    public static func rows(side: Int = side) -> Int { [8, 16, 32].reduce(0) { $0 + (side / $1) * (side / $1) } }
+    public static func rows(side: Int = side) -> Int { rows(shape: Shape(side)) }
+
+    /// The same for a picture that is not square: each grid has as many cells across as the width holds and as
+    /// many down as the height holds.
+    public static func rows(shape: Shape) -> Int { [8, 16, 32].reduce(0) { $0 + (max(shape.width, 0) / $1) * (max(shape.height, 0) / $1) } }
 
     /// Turns the detector's raw answer into boxes. Each row is: centre x and y within its cell, width and height as
     /// logarithms (all four in cells of 8, 16 or 32 pixels), how sure it is that anything is there, then how sure of
     /// each kind. A box's score is the one times the other. Only the kinds with a label are looked at.
     public static func decode(_ out: [Float], fit f: Fit, minScore: Double, side: Int = side, kinds: Int = 80) -> [Thing] {
+        decode(out, fit: f, minScore: minScore, shape: Shape(side), kinds: kinds)
+    }
+
+    /// The same for a detector whose picture is not square. The rows come grid by grid (cells of 8, then 16, then
+    /// 32), each grid row by row from the top, as the YOLOX project's own export lays them out.
+    public static func decode(_ out: [Float], fit f: Fit, minScore: Double, shape: Shape, kinds: Int = 80) -> [Thing] {
         let width = 5 + kinds
-        guard f.width > 0, f.height > 0, kinds > 0, out.count >= rows(side: side) * width else { return [] }
+        guard f.width > 0, f.height > 0, kinds > 0, shape.width > 0, shape.height > 0, out.count >= rows(shape: shape) * width else { return [] }
         let wanted = (0..<kinds).filter { label($0) != nil }
         var found = [Thing]()
         var row = 0
         for stride in [8, 16, 32] {
-            let n = side / stride
-            for gy in 0..<n {
-                for gx in 0..<n {
+            let across = shape.width / stride, down = shape.height / stride
+            for gy in 0..<down {
+                for gx in 0..<across {
                     defer { row += 1 }
                     let i = row * width
                     let there = Double(out[i + 4])

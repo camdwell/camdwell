@@ -67,6 +67,24 @@ CamOrt *camort_open(const char *library, const char *model, int threads, char *w
 
 const char *camort_version(const CamOrt *s) { return s ? s->version : ""; }
 
+int camort_input_size(const CamOrt *s, int *height, int *width) {
+    if (!s || !s->session || !height || !width) return 0;
+    OrtTypeInfo *type = NULL;
+    const OrtTensorTypeAndShapeInfo *info = NULL;     // belongs to `type`: not let go on its own
+    size_t n = 0;
+    int64_t d[4] = {0};
+    int found = 0;
+    if (ok(s, s->api->SessionGetInputTypeInfo(s->session, 0, &type), NULL, 0)
+        && ok(s, s->api->CastTypeInfoToTensorInfo(type, &info), NULL, 0) && info
+        && ok(s, s->api->GetDimensionsCount(info, &n), NULL, 0) && n == 4
+        && ok(s, s->api->GetDimensions(info, d, 4), NULL, 0)
+        && d[1] == 3 && d[2] > 0 && d[3] > 0 && d[2] <= 1 << 20 && d[3] <= 1 << 20) {
+        *height = (int)d[2]; *width = (int)d[3]; found = 1;
+    }
+    if (type) s->api->ReleaseTypeInfo(type);
+    return found;
+}
+
 long camort_run(CamOrt *s, const float *input, int height, int width, float *output, long room,
                 long long *dims, int *dimCount, char *why, int whyLength) {
     if (!s || !s->session || height <= 0 || width <= 0) { say(why, whyLength, "the model is not open", NULL); return -1; }

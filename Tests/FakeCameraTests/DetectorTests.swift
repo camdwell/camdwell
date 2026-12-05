@@ -218,4 +218,49 @@ struct DetectorTests {
         // looking again gives the same answer: nothing is left over from the picture before
         #expect(try d.look(rgb: raw, width: w, height: h) == things)
     }
+
+    /// A YOLOX model made for a wide picture (640 x 384), named in CAMDWELL_DETECT_MODEL_WIDE: the detector takes
+    /// its size from the model itself, and finds the same things in the same places as YOLOX-Tiny at 416 does.
+    @Test("the real detector with a model for a wide picture: the size is the model's own, and the person and the car are where YOLOX-Tiny finds them",
+          .enabled(if: env["CAMDWELL_ORT_LIB"] != nil && env["CAMDWELL_DETECT_MODEL"] != nil && env["CAMDWELL_DETECT_MODEL_WIDE"] != nil, "set CAMDWELL_ORT_LIB, CAMDWELL_DETECT_MODEL and CAMDWELL_DETECT_MODEL_WIDE to run it"), .timeLimit(.minutes(3)))
+    func realWideDetector() throws {
+        let ffmpeg = try #require(Self.ffmpeg, "FFmpeg is needed to open the test picture")
+        let library = try #require(Self.env["CAMDWELL_ORT_LIB"]), tinyFile = try #require(Self.env["CAMDWELL_DETECT_MODEL"]), wideFile = try #require(Self.env["CAMDWELL_DETECT_MODEL_WIDE"])
+        let tiny = try BuiltInDetector(library: library, model: tinyFile, threads: 1)
+        #expect(tiny.shape == Recognition.Shape(416))
+        // named the way the server is told of it, and opened: the size comes out of the file
+        let files = try DetectorFiles.ready(folder: FileManager.default.temporaryDirectory, environment: [DetectorFiles.libraryVariable: library, DetectorFiles.modelVariable: wideFile]).get()
+        let wide = try BuiltInDetector(library: files.library, model: files.model, threads: 1)
+        #expect(wide.shape == Recognition.Shape(width: 640, height: 384))
+        // a camera's own shape of picture: 640 x 360, the top of the test picture
+        let (w, h) = (640, 360)
+        let raw = Self.run(ffmpeg, ["-loglevel", "error", "-i", Self.fixtures.appendingPathComponent("person-and-car.jpg").path, "-vf", "scale=640:426,crop=640:360:0:66", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]).out
+        try #require(raw.count == w * h * 3)
+        let a = try tiny.look(rgb: raw, width: w, height: h), b = try wide.look(rgb: raw, width: w, height: h)
+        for kind in [0, 2] {
+            let one = try #require(a.filter { $0.kind == kind }.max { $0.score < $1.score }, "YOLOX-Tiny found no \(kind): \(a)")
+            let other = try #require(b.filter { $0.kind == kind }.max { Recognition.overlap($0, one) < Recognition.overlap($1, one) }, "the wide model found no \(kind): \(b)")
+            #expect(Recognition.overlap(one, other) > 0.7, "kind \(kind): \(one) \(other)")
+            #expect(other.score > 0.5, "\(other)")
+        }
+        #expect(b.allSatisfy { $0.x >= 0 && $0.y >= 0 && $0.x + $0.w <= 1 + 1e-9 && $0.y + $0.h <= 1 + 1e-9 })
+        // the square around the car: the same car in the same place in the whole picture
+        let car = try #require(b.filter { $0.kind == 2 }.max { $0.score < $1.score })
+        let square = try #require(Recognition.region(moved: [car.x, car.y, car.w, car.h], width: w, height: h))
+        let near = try wide.look(rgb: raw, width: w, height: h, region: square)
+        let carNear = try #require(near.filter { $0.kind == 2 }.max { Recognition.overlap($0, car) < Recognition.overlap($1, car) }, "no car in the square: \(near)")
+        #expect(Recognition.overlap(car, carNear) > 0.6, "\(car) \(carNear)")
+        let v = square.shares(width: w, height: h)
+        #expect(near.allSatisfy { $0.x >= v[0] - 1e-9 && $0.y >= v[1] - 1e-9 && $0.x + $0.w <= v[0] + v[2] + 1e-9 && $0.y + $0.h <= v[1] + v[3] + 1e-9 })
+        // grey has nothing in it, and looking again gives the same answer
+        #expect(try wide.look(rgb: Data(repeating: 128, count: w * h * 3), width: w, height: h).isEmpty)
+        #expect(try wide.look(rgb: raw, width: w, height: h) == b)
+        // how long one look takes on one thread, said for whoever runs this: the middle of 30
+        func time(_ d: BuiltInDetector) throws -> Double {
+            var ms = [Double]()
+            for _ in 0..<30 { let t = Date(); _ = try d.look(rgb: raw, width: w, height: h); ms.append(Date().timeIntervalSince(t) * 1000) }
+            return ms.sorted()[15]
+        }
+        print(String(format: "one look, one thread: YOLOX-Tiny 416 %.1f ms, the wide model %.1f ms", try time(tiny), try time(wide)))
+    }
 }

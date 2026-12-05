@@ -19,6 +19,10 @@ CamOrt *camort_open(const char *library, const char *model, int threads, char *w
 /// The version the library says it is, e.g. "1.31.1".
 const char *camort_version(const CamOrt *s);
 
+/// The size of the picture the model says it takes: 1 with `height` and `width` filled in when it names both as
+/// fixed numbers (1 x 3 x H x W), 0 when it does not say (a model that takes any size) or cannot be asked.
+int camort_input_size(const CamOrt *s, int *height, int *width);
+
 /// Runs the model once on `input`: 3 * height * width numbers, one colour plane after another (1 x 3 x H x W).
 /// The model's first answer is copied to `output`, at most `room` numbers. Returns how many numbers the answer
 /// has (it may be more than `room`), or -1 with a reason in `why`. `dims` (room for 8) gets the answer's shape
