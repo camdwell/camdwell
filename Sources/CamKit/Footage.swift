@@ -43,4 +43,14 @@ public enum FootageBand {
         }
         return out
     }
+
+    /// Of those parts, what lies before `upTo` (a share of the whole): the recorded stretches already behind the
+    /// place being watched. A part that `upTo` falls inside is cut there; nothing is left of a part after it.
+    public static func before(_ parts: [(start: Double, length: Double)], upTo: Double) -> [(start: Double, length: Double)] {
+        guard upTo.isFinite else { return [] }
+        return parts.compactMap { p in
+            let end = min(p.start + p.length, upTo)
+            return end > p.start ? (p.start, end - p.start) : nil
+        }
+    }
 }

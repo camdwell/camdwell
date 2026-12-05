@@ -50,5 +50,16 @@ final class FootageBandTests: XCTestCase {
         let many = (0..<500).map { Double($0) * 100 ... Double($0) * 100 + 99 }
         XCTAssertEqual(FootageBand.parts(many, from: 0, to: 50_000).count, 1)
     }
+
+    func testTheColourBehindTheHandleCoversRecordedStretchesOnly() {
+        let parts: [(start: Double, length: Double)] = [(0.1, 0.2), (0.5, 0.2), (0.9, 0.1)]
+        let b = FootageBand.before(parts, upTo: 0.6)
+        XCTAssertEqual(b.count, 2)
+        XCTAssertEqual(b[0].start, 0.1, accuracy: 1e-9); XCTAssertEqual(b[0].length, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(b[1].start, 0.5, accuracy: 1e-9); XCTAssertEqual(b[1].length, 0.1, accuracy: 1e-9)
+        XCTAssertTrue(FootageBand.before(parts, upTo: 0.1).isEmpty)
+        XCTAssertTrue(FootageBand.before(parts, upTo: .nan).isEmpty)
+        XCTAssertEqual(FootageBand.before(parts, upTo: 1).count, 3)
+    }
 }
 #endif

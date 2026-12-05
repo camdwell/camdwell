@@ -518,7 +518,8 @@ struct EnlargedScreen: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.14)).frame(height: 8)
                         // where the server has recordings of this camera: brighter stretches, and the breaks left dim
-                        ForEach(Array(FootageBand.parts(footage, from: begin.timeIntervalSince1970, to: now.timeIntervalSince1970).enumerated()), id: \.offset) { _, p in
+                        let parts = FootageBand.parts(footage, from: begin.timeIntervalSince1970, to: now.timeIntervalSince1970)
+                        ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
                             Rectangle().fill(.white.opacity(0.3)).frame(width: max(w * CGFloat(p.length), 1), height: 8).offset(x: w * CGFloat(p.start))
                         }
                         // an hour mark for a short span, three-hourly for a long one
@@ -526,7 +527,15 @@ struct EnlargedScreen: View {
                             Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: 14)
                                 .offset(x: w * CGFloat(m.timeIntervalSince(begin) / span))
                         }
-                        Capsule().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(fraction), 0), height: 8)
+                        // the colour up to the handle: over the recorded stretches only when the server says where they
+                        // are, so a stretch with nothing recorded stays dim on both sides of the handle
+                        if parts.isEmpty {
+                            Capsule().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(fraction), 0), height: 8)
+                        } else {
+                            ForEach(Array(FootageBand.before(parts, upTo: fraction).enumerated()), id: \.offset) { _, p in
+                                Rectangle().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(p.length), 1), height: 8).offset(x: w * CGFloat(p.start))
+                            }
+                        }
                         Circle().fill(isLive ? Color.green : Color.white).frame(width: 26, height: 26)
                             .shadow(radius: 2).offset(x: min(max(w * CGFloat(fraction) - 13, 0), w - 26))
                     }
