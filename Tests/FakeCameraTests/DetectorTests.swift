@@ -20,41 +20,59 @@ struct DetectorTests {
         return (p.terminationStatus, d)
     }
 
-    /// A web server on 127.0.0.1 that hands out `files` by path and counts how often it was asked.
-    static func serve(_ files: [String: Data], asked: ServerTests.Box) -> FakeListener? {
+    /// A web server on 127.0.0.1 that hands out `files` by path, whole or the part asked for ("Range: bytes=a-b" or
+    /// "bytes=-n" for the last n), and notes what it was asked: the path, and the range after a space.
+    /// A path in `whole` is always given whole, as a server that knows nothing of parts would.
+    static func serve(_ files: [String: Data], whole: Set<String> = [], asked: ServerTests.Box) -> FakeListener? {
         FakeListener { c in
             guard let m = c.readMessage(timeout: 5) else { return }
             let path = m.head.split(separator: " ").dropFirst().first.map(String.init) ?? ""
-            asked.add(path)
-            if let d = files[path] { c.write(Data("HTTP/1.1 200 OK\r\nContent-Length: \(d.count)\r\nConnection: close\r\n\r\n".utf8) + d) }
-            else { c.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") }
+            let range = m.head.split(whereSeparator: \.isNewline).first { $0.lowercased().hasPrefix("range:") }.map { $0.dropFirst(6).trimmingCharacters(in: .whitespaces) }
+            asked.add(path + (range.map { " " + $0 } ?? ""))
+            guard let d = files[path] else { c.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); c.close(); return }
+            if let range, !whole.contains(path), range.hasPrefix("bytes=") {
+                let r = range.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
+                var from = 0, to = d.count - 1
+                if r.count == 2, r[0].isEmpty, let n = Int(r[1]) { from = max(d.count - n, 0) }
+                else if r.count == 2, let a = Int(r[0]) { from = a; to = min(Int(r[1]) ?? to, to) }
+                if from <= to, from < d.count {
+                    c.write(Data("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes \(from)-\(to)/\(d.count)\r\nContent-Length: \(to - from + 1)\r\nConnection: close\r\n\r\n".utf8) + d.subdata(in: from..<(to + 1)))
+                } else { c.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") }
+            } else { c.write(Data("HTTP/1.1 200 OK\r\nContent-Length: \(d.count)\r\nConnection: close\r\n\r\n".utf8) + d) }
             c.close()
         }
     }
 
-    @Test("a file is fetched once, checked against its sum, and unpacked; a wrong file is never kept", .timeLimit(.minutes(2)))
+    @Test("the library is fetched as one file out of a zip archive, by parts; each file is checked by its own sum, kept or new; a wrong file is never kept", .timeLimit(.minutes(2)))
     func fetching() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("camdwell-fetch-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: dir) }
-        // an archive laid out as a library's release is: the library once, under a long name, and a short name pointing at it
-        let pack = dir.appendingPathComponent("pack/onnxruntime-test/lib", isDirectory: true)
-        try fm.createDirectory(at: pack, withIntermediateDirectories: true)
-        let library = Data((0..<5000).map { UInt8($0 % 251) })
-        try library.write(to: pack.appendingPathComponent("libonnxruntime.so.1.2.3"))
-        try fm.createSymbolicLink(atPath: pack.appendingPathComponent("libonnxruntime.so").path, withDestinationPath: "libonnxruntime.so.1.2.3")
-        try Data("small".utf8).write(to: pack.appendingPathComponent("libonnxruntime_providers_shared.so"))
-        try Data("not it".utf8).write(to: pack.appendingPathComponent("other.so"))
-        let tar = try #require(["/usr/bin/tar", "/bin/tar"].first { fm.isExecutableFile(atPath: $0) })
-        let tgz = dir.appendingPathComponent("lib.tgz")
-        #expect(Self.run(tar, ["-czf", tgz.path, "-C", dir.appendingPathComponent("pack").path, "onnxruntime-test"]).status == 0)
-        let archive = try Data(contentsOf: tgz), model = Data("a model, as far as this test goes".utf8)
+        // an archive laid out as the library's package is, made by a zip program that is not Camdwell's own: the
+        // library deep inside, among much else that is larger
+        let pack = dir.appendingPathComponent("pack", isDirectory: true), native = pack.appendingPathComponent("runtimes/linux-x64/native", isDirectory: true)
+        try fm.createDirectory(at: native, withIntermediateDirectories: true)
+        let library = Data((0..<300_000).map { UInt8(truncatingIfNeeded: ($0 % 251) ^ ($0 / 1000)) })
+        try library.write(to: native.appendingPathComponent("libonnxruntime.so"))
+        try Data("small".utf8).write(to: native.appendingPathComponent("libonnxruntime_providers_shared.so"))
+        var noise = [UInt8](repeating: 0, count: 2_000_000), x: UInt32 = 1
+        for i in noise.indices { x = x &* 1_664_525 &+ 1_013_904_223; noise[i] = UInt8(x >> 24) }
+        try fm.createDirectory(at: pack.appendingPathComponent("zz"), withIntermediateDirectories: true)
+        try Data(noise).write(to: pack.appendingPathComponent("zz/much-else.bin"))             // after the library in the archive: the end read first holds none of it
+        let python = try #require(["/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3", "/bin/python3"].first { fm.isExecutableFile(atPath: $0) }, "python3 is needed to make the test's zip archive")
+        let zip = dir.appendingPathComponent("pack.nupkg")
+        let made = "import sys,zipfile,os\nz=zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED)\nfor d,_,fs in sorted(os.walk(sys.argv[2])):\n  for f in sorted(fs): z.write(os.path.join(d,f),os.path.relpath(os.path.join(d,f),sys.argv[2]))\nz.close()\n"
+        #expect(Self.run(python, ["-I", "-c", made, zip.path, pack.path]).status == 0)
+        let archive = try Data(contentsOf: zip), model = Data("a model, as far as this test goes".utf8)
+        try #require(archive.count > 2_000_000)
         let asked = ServerTests.Box()
-        let web = try #require(Self.serve(["/lib.tgz": archive, "/model.onnx": model], asked: asked))
+        let web = try #require(Self.serve(["/pack.nupkg": archive, "/whole.nupkg": archive, "/model.onnx": model], whole: ["/whole.nupkg"], asked: asked))
         defer { web.stop() }
         let base = "http://127.0.0.1:\(web.port)"
         let into = dir.appendingPathComponent("detector", isDirectory: true)
-        let libPin = DetectorFiles.Pin(address: base + "/lib.tgz", sha256: sha256Hex(of: archive), inside: "libonnxruntime", keepAs: "libonnxruntime.so")
+        let inside = "runtimes/linux-x64/native/libonnxruntime.so"
+        // the sum written down is of the library itself, not of the archive
+        let libPin = DetectorFiles.Pin(address: base + "/pack.nupkg", sha256: sha256Hex(of: library), inside: inside, keepAs: "libonnxruntime.so")
         let modelPin = DetectorFiles.Pin(address: base + "/model.onnx", sha256: sha256Hex(of: model), keepAs: "model.onnx")
 
         // both are fetched, the library is the one out of the archive, and nothing else is left lying about
@@ -62,11 +80,33 @@ struct DetectorTests {
         #expect(got.library == into.appendingPathComponent("libonnxruntime.so").path && got.model == into.appendingPathComponent("model.onnx").path)
         #expect(try Data(contentsOf: URL(fileURLWithPath: got.library)) == library)
         #expect(try Data(contentsOf: URL(fileURLWithPath: got.model)) == model)
-        #expect(Set(try fm.contentsOfDirectory(atPath: into.path)) == ["libonnxruntime.so", "libonnxruntime.so.sha256", "model.onnx", "model.onnx.sha256"])
+        #expect(Set(try fm.contentsOfDirectory(atPath: into.path)) == ["libonnxruntime.so", "model.onnx"])
+        // the archive was never asked for whole: its end, then the library's heading and bytes (the list was in the
+        // end already), a small part of the 2 MB in all
+        let parts = asked.all.filter { $0.hasPrefix("/pack.nupkg") }
+        #expect(parts.count == 3 && parts.allSatisfy { $0.contains(" bytes=") } && parts.first == "/pack.nupkg bytes=-\(Zip.tailLength)", "\(parts)")
+        let lengths = parts.dropFirst().compactMap { p -> Int? in
+            let r = p.split(separator: "=").last?.split(separator: "-").compactMap { Int($0) } ?? []
+            return r.count == 2 ? r[1] - r[0] + 1 : nil
+        }
+        #expect(lengths.count == 2 && lengths.reduce(0, +) < 200_000, "\(parts)")
         // a second time nothing is fetched
         let before = asked.all.count
         _ = try DetectorFiles.ready(folder: into, environment: [:], library: libPin, model: modelPin).get()
-        #expect(asked.all.count == before && before == 2)
+        #expect(asked.all.count == before && before == 4)
+
+        // a kept file that has been changed is found out at the next start, by its own sum, and fetched afresh;
+        // a mark file from an earlier version of Camdwell saying all is well changes nothing, and is cleared away
+        var spoiled = library; spoiled[1000] ^= 1
+        try spoiled.write(to: URL(fileURLWithPath: got.library))
+        try libPin.sha256.write(to: into.appendingPathComponent("libonnxruntime.so.sha256"), atomically: true, encoding: .utf8)
+        _ = try DetectorFiles.ready(folder: into, environment: [:], library: libPin, model: modelPin).get()
+        #expect(asked.all.count == before)                                   // within one run it is not worked out again
+        DetectorFiles.forgetChecks()                                         // as a new start does
+        _ = try DetectorFiles.ready(folder: into, environment: [:], library: libPin, model: modelPin).get()
+        #expect(try Data(contentsOf: URL(fileURLWithPath: got.library)) == library)
+        #expect(asked.all.count == before + 3)                               // the library again; the model was sound and was left alone
+        #expect(Set(try fm.contentsOfDirectory(atPath: into.path)) == ["libonnxruntime.so", "model.onnx"])
 
         // a file that is not the one written down is refused, and is not left where the detector would open it
         let wrong = dir.appendingPathComponent("wrong", isDirectory: true)
@@ -76,16 +116,25 @@ struct DetectorTests {
         case .failure(let f): #expect(f.description.contains("SHA-256"))
         }
         #expect(!fm.fileExists(atPath: wrong.appendingPathComponent("model.onnx").path) && !fm.fileExists(atPath: wrong.appendingPathComponent("model.onnx.part").path))
+        // the same for a file out of an archive: the right name, but not the bytes that were written down
+        let badLib = DetectorFiles.Pin(address: base + "/pack.nupkg", sha256: sha256Hex(of: spoiled), inside: inside, keepAs: "other.so")
+        if case .failure(let f) = DetectorFiles.fetch(badLib, into: wrong, what: "detection library") { #expect(f.description.contains("SHA-256")) } else { Issue.record("a library with the wrong sum was taken") }
         // an address that answers "not found", and one where nothing answers, are said plainly
         let gone = DetectorFiles.Pin(address: base + "/nothing", sha256: sha256Hex(of: model), keepAs: "m2.onnx")
         if case .failure(let f) = DetectorFiles.fetch(gone, into: wrong, what: "detection model") { #expect(f.description.contains("404")) } else { Issue.record("a missing file was taken") }
+        let goneZip = DetectorFiles.Pin(address: base + "/nothing", sha256: sha256Hex(of: library), inside: inside, keepAs: "m4.so")
+        if case .failure(let f) = DetectorFiles.fetch(goneZip, into: wrong, what: "detection library") { #expect(f.description.contains("404")) } else { Issue.record("a missing archive was taken") }
         let dead = DetectorFiles.Pin(address: "http://127.0.0.1:\(deadLoopbackPort())/x", sha256: sha256Hex(of: model), keepAs: "m3.onnx")
         if case .failure(let f) = DetectorFiles.fetch(dead, into: wrong, what: "detection model", timeout: 10) { #expect(f.description.contains("could not be fetched")) } else { Issue.record("nothing was taken for a file") }
-        // an archive without the file wanted in it
-        let empty = DetectorFiles.Pin(address: base + "/lib.tgz", sha256: sha256Hex(of: archive), inside: "libsomethingelse", keepAs: "x.so")
-        if case .failure(let f) = DetectorFiles.fetch(empty, into: wrong, what: "detection library") { #expect(f.description.contains("was not in it")) } else { Issue.record("a file that is not there was found") }
+        // an archive without the file wanted in it; a server that will not give parts; a file that is not an archive
+        let empty = DetectorFiles.Pin(address: base + "/pack.nupkg", sha256: sha256Hex(of: library), inside: "runtimes/linux-x64/native/libsomethingelse.so", keepAs: "x.so")
+        if case .failure(let f) = DetectorFiles.fetch(empty, into: wrong, what: "detection library") { #expect(f.description.contains("not in the archive")) } else { Issue.record("a file that is not there was found") }
+        let noParts = DetectorFiles.Pin(address: base + "/whole.nupkg", sha256: sha256Hex(of: library), inside: inside, keepAs: "y.so")
+        if case .failure(let f) = DetectorFiles.fetch(noParts, into: wrong, what: "detection library") { #expect(f.description.contains("parts of a file")) } else { Issue.record("an archive was taken whole") }
+        let notZip = DetectorFiles.Pin(address: base + "/model.onnx", sha256: sha256Hex(of: library), inside: inside, keepAs: "z.so")
+        if case .failure(let f) = DetectorFiles.fetch(notZip, into: wrong, what: "detection library") { #expect(f.description.contains("not a zip archive")) } else { Issue.record("a file that is no archive was unpacked") }
         // all that is in that folder is the library, which was the right file; nothing of the refused ones
-        #expect(Set((try? fm.contentsOfDirectory(atPath: wrong.path)) ?? []) == ["libonnxruntime.so", "libonnxruntime.so.sha256"])
+        #expect(Set((try? fm.contentsOfDirectory(atPath: wrong.path)) ?? []) == ["libonnxruntime.so"])
 
         // files named by the person are used as they are and nothing is fetched; a name with no file behind it is said
         let asks = asked.all.count
@@ -96,6 +145,11 @@ struct DetectorTests {
         // with no library written down for this kind of machine, the person is told to name one
         if case .failure(let f) = DetectorFiles.ready(folder: wrong, environment: [:], library: nil, model: modelPin) { #expect(f.description.contains("CAMDWELL_ORT_LIB")) }
         else { Issue.record("a library was found from nowhere") }
+        // the library written down for this machine is Microsoft's own package at its lasting address, a sum for each kind
+        if let pin = DetectorFiles.library {
+            #expect(pin.address == "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.31.1/microsoft.ml.onnxruntime.1.31.1.nupkg")
+            #expect(pin.sha256.count == 64 && pin.inside?.hasPrefix("runtimes/") == true && pin.inside?.hasSuffix("/native/" + pin.keepAs) == true)
+        }
     }
 
     @Test("a library that is not one, or is not there, is a plain failure and never a crash")

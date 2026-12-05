@@ -57,8 +57,9 @@ public final class BuiltInDetector {
 /// The two files the detector needs, and how they are had: named by the person (for a machine that is not on the
 /// internet, and for tests), or fetched once into a folder and checked against a SHA-256 written down here.
 public enum DetectorFiles {
-    /// One file to fetch. `inside` set means the address is a .tgz archive and the file wanted is the one in it
-    /// whose name begins so (the largest, if several do).
+    /// One file to fetch, known by the SHA-256 of the file itself as it is kept. `inside` set means the address is
+    /// a zip archive and the file wanted is the one in it with exactly that name: only that file's bytes are
+    /// fetched, not the archive (see `Zip` in CamKit).
     public struct Pin {
         public let address: String
         public let sha256: String
@@ -73,14 +74,23 @@ public enum DetectorFiles {
     public static let model = Pin(address: "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx",
                                   sha256: "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7", keepAs: "yolox_tiny.onnx")
 
-    /// ONNX Runtime for this machine, from the project's own releases. nil while no archive is written down for this
-    /// kind of machine: the library must then be named by the person.
-    ///
-    /// None is written down yet. When this was built the project's release pages (github.com/microsoft/onnxruntime)
-    /// answered "not found", so no archive could be fetched and no sum taken from a real download; a sum that was
-    /// not taken from the real file is worse than none. To add one: Pin(address: the archive for the machine,
-    /// sha256: of the archive, inside: "libonnxruntime", keepAs: "libonnxruntime.so" or ".dylib").
-    public static let library: Pin? = nil
+    /// ONNX Runtime (MIT), version 1.31.1 of 28 October 2026, out of Microsoft's own NuGet package
+    /// Microsoft.ML.OnnxRuntime: a zip archive at an address that never changes, holding the library for each kind
+    /// of machine. The sums are of the library files themselves, taken from that package on 5 December 2026.
+    /// nil for a kind of machine the package has no library for: the library must then be named by the person.
+    public static let libraryVersion = "1.31.1"
+    public static let libraryPackage = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/\(libraryVersion)/microsoft.ml.onnxruntime.\(libraryVersion).nupkg"
+    public static let library: Pin? = {
+        #if os(Linux) && arch(x86_64)
+        return Pin(address: libraryPackage, sha256: "a96f132e5eb5ca04e23a7d2fc1078fb95aa591e8d71d0f237702ece3a1e0f4ea", inside: "runtimes/linux-x64/native/libonnxruntime.so", keepAs: "libonnxruntime.so")
+        #elseif os(Linux) && arch(arm64)
+        return Pin(address: libraryPackage, sha256: "7e17c55d675be73f67a218dbecb55522395f61dafb3da03ebc7ade56a4c2f813", inside: "runtimes/linux-arm64/native/libonnxruntime.so", keepAs: "libonnxruntime.so")
+        #elseif os(macOS) && arch(arm64)
+        return Pin(address: libraryPackage, sha256: "2685dc296147c47b0dbd8e0615547b12fc0c445d158d1f374cbd0705d9626fdc", inside: "runtimes/osx-arm64/native/libonnxruntime.dylib", keepAs: "libonnxruntime.dylib")
+        #else
+        return nil
+        #endif
+    }()
 
     public static let libraryVariable = "CAMDWELL_ORT_LIB", modelVariable = "CAMDWELL_DETECT_MODEL"
 
@@ -92,7 +102,7 @@ public enum DetectorFiles {
             if let named = environment[variable], !named.isEmpty {
                 return FileManager.default.isReadableFile(atPath: named) ? .success(named) : .failure(.init("\(variable) names a file that is not there: \(named)"))
             }
-            guard let pin else { return .failure(.init("The \(what) cannot be fetched for this kind of machine yet. Put it on this machine and name it in \(variable).")) }
+            guard let pin else { return .failure(.init("The \(what) cannot be fetched for this kind of machine. Put it on this machine and name it in \(variable).")) }
             return fetch(pin, into: folder, what: what)
         }
         switch one(libraryVariable, library, "detection library (ONNX Runtime)") {
@@ -105,75 +115,103 @@ public enum DetectorFiles {
         }
     }
 
-    /// Fetches one file into `folder` unless it is there already, and checks it. Nothing unchecked is ever left
-    /// under the name the detector opens: the download has another name until its sum has been found right.
     private static let oneAtATime = NSLock()
+    /// The kept files whose sums have been worked out and found right since this program started.
+    private static var checked = Set<String>()
+
+    /// For tests: makes the next `fetch` work out a kept file's sum again, as a new start of the server does.
+    public static func forgetChecks() { oneAtATime.lock(); checked = []; oneAtATime.unlock() }
+
+    /// Fetches one file into `folder` unless it is there already, and checks it. Nothing unchecked is ever left
+    /// under the name the detector opens: what is fetched is held in memory until its sum has been found right.
+    /// A file kept from before is believed only once its own sum has been worked out again, the first time it is
+    /// asked for after each start; one that has changed is fetched afresh.
     public static func fetch(_ pin: Pin, into folder: URL, what: String, timeout: Double = 600) -> Result<String, BuiltInDetector.Failure> {
-        // one fetch at a time: two at once would share the unfinished file's name
+        // one fetch at a time: two at once would write the same file
         oneAtATime.lock(); defer { oneAtATime.unlock() }
         let fm = FileManager.default
-        let kept = folder.appendingPathComponent(pin.keepAs), mark = folder.appendingPathComponent(pin.keepAs + ".sha256")
-        // the mark says which download the kept file came from: a newer build with another sum fetches afresh
-        if fm.isReadableFile(atPath: kept.path), (try? String(contentsOf: mark, encoding: .utf8)) == pin.sha256 { return .success(kept.path) }
+        let kept = folder.appendingPathComponent(pin.keepAs), key = kept.path + "\n" + pin.sha256
+        try? fm.removeItem(at: folder.appendingPathComponent(pin.keepAs + ".sha256"))        // a mark earlier versions left; the file's own sum is what counts
+        if fm.isReadableFile(atPath: kept.path) {
+            if checked.contains(key) { return .success(kept.path) }
+            if let d = try? Data(contentsOf: kept, options: .mappedIfSafe), sha256Hex(of: d) == pin.sha256 { checked.insert(key); return .success(kept.path) }
+            try? fm.removeItem(at: kept)                 // not the file that is meant (an older version, or damaged)
+        }
         guard (try? fm.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return .failure(.init("The folder for the \(what) could not be made: \(folder.path)")) }
         guard let u = URL(string: pin.address) else { return .failure(.init("The address of the \(what) is not an address.")) }
-        let part = folder.appendingPathComponent(pin.keepAs + ".part")
-        try? fm.removeItem(at: part)
-        defer { try? fm.removeItem(at: part) }
-        let done = DispatchSemaphore(value: 0)
-        final class Said: @unchecked Sendable { var why: String? }       // written once by the download, read after it is over
-        let said = Said()
-        let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 60; c.timeoutIntervalForResource = timeout
-        let session = URLSession(configuration: c)
-        let task = session.downloadTask(with: u) { file, answer, error in
-            defer { done.signal() }
-            if let error { said.why = error.localizedDescription; return }
-            if let h = answer as? HTTPURLResponse, h.statusCode != 200 { said.why = "the answer was \(h.statusCode)"; return }
-            guard let file, (try? fm.moveItem(at: file, to: part)) != nil else { said.why = "the file could not be kept"; return }
-        }
-        task.resume()
-        if done.wait(timeout: .now() + timeout + 5) == .timedOut { session.invalidateAndCancel(); return .failure(.init("The \(what) could not be fetched from \(u.host ?? "its address"): it took too long.")) }
-        session.finishTasksAndInvalidate()
-        if let problem = said.why { return .failure(.init("The \(what) could not be fetched from \(u.host ?? "its address"): \(problem).")) }
-        guard let d = try? Data(contentsOf: part, options: .mappedIfSafe) else { return .failure(.init("The \(what) was fetched and could not be read back.")) }
-        guard sha256Hex(of: d) == pin.sha256 else { return .failure(.init("The \(what) that was fetched is not the file that was expected (its SHA-256 is different), so it was not used.")) }
-        var from = part
-        let room = folder.appendingPathComponent(pin.keepAs + ".unpack")
-        try? fm.removeItem(at: room)
-        defer { try? fm.removeItem(at: room) }
+        let host = u.host ?? "its address"
+        let session = web
+        let until = Date().addingTimeInterval(timeout)
+        let got: Data
         if let inside = pin.inside {
-            guard (try? fm.createDirectory(at: room, withIntermediateDirectories: true)) != nil, unpack(part, to: room) else { return .failure(.init("The \(what) was fetched and could not be unpacked (tar is needed for that).")) }
-            guard let found = largest(named: inside, under: room) else { return .failure(.init("The \(what) was unpacked and the file wanted was not in it.")) }
-            from = found
+            // only the end of the archive, its list, and the one file's bytes are asked for
+            var said: String?
+            switch part(session, u, "bytes=-\(Zip.tailLength)", until) {
+            case .failure(let why): return .failure(.init("The \(what) could not be fetched from \(host): \(why)."))
+            case .success(let tail):
+                guard let total = tail.total else { return .failure(.init("The \(what) could not be fetched from \(host): the address does not give out parts of a file.")) }
+                let file = Zip.file(named: inside, tail: [UInt8](tail.data), total: total) { from, count in
+                    guard count > 0 else { return [] }
+                    switch part(session, u, "bytes=\(from)-\(from + count - 1)", until) {
+                    case .failure(let why): said = why.description; return nil
+                    case .success(let p): return p.data.count == count ? [UInt8](p.data) : nil
+                    }
+                }
+                switch file {
+                case .failure(let p): return .failure(.init("The \(what) could not be fetched from \(host): \(said ?? p.description)."))
+                case .success(let bytes): got = Data(bytes)
+                }
+            }
+        } else {
+            switch part(session, u, nil, until) {
+            case .failure(let why): return .failure(.init("The \(what) could not be fetched from \(host): \(why)."))
+            case .success(let whole): got = whole.data
+            }
         }
-        try? fm.removeItem(at: kept); try? fm.removeItem(at: mark)
-        guard (try? fm.moveItem(at: from, to: kept)) != nil, (try? pin.sha256.write(to: mark, atomically: true, encoding: .utf8)) != nil else { return .failure(.init("The \(what) could not be put in \(folder.path).")) }
+        guard sha256Hex(of: got) == pin.sha256 else { return .failure(.init("The \(what) that was fetched is not the file that was expected (its SHA-256 is different), so it was not used.")) }
+        // written whole under another name first, so that the name the detector opens never holds half a file
+        let unfinished = folder.appendingPathComponent(pin.keepAs + ".part")
+        try? fm.removeItem(at: unfinished)
+        defer { try? fm.removeItem(at: unfinished) }
+        guard (try? got.write(to: unfinished)) != nil, (try? fm.moveItem(at: unfinished, to: kept)) != nil else { return .failure(.init("The \(what) could not be put in \(folder.path).")) }
+        checked.insert(key)
         return .success(kept.path)
     }
 
-    private static func unpack(_ archive: URL, to folder: URL) -> Bool {
-        guard let tar = ["/usr/bin/tar", "/bin/tar"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return false }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: tar)
-        p.arguments = ["-xzf", archive.path, "-C", folder.path]
-        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return false }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 120) { if p.isRunning { p.terminate() } }
-        p.waitUntilExit()
-        return p.terminationStatus == 0
-    }
+    /// One connection to the web for all the fetching, kept for as long as the server runs: on Linux, closing one
+    /// down just as its last answer arrives can stop the whole program.
+    private static let web: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 60; c.timeoutIntervalForResource = 3600
+        return URLSession(configuration: c)
+    }()
 
-    /// The largest plain file whose name begins with `prefix`: an archive holds the library once and short names
-    /// that point at it.
-    private static func largest(named prefix: String, under folder: URL) -> URL? {
-        var best: (URL, Int)?
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
-        guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys)) else { return nil }
-        for case let u as URL in walk where u.lastPathComponent.hasPrefix(prefix) {
-            guard let v = try? u.resourceValues(forKeys: keys), v.isRegularFile == true, v.isSymbolicLink != true, let n = v.fileSize else { continue }
-            if n > (best?.1 ?? -1) { best = (u, n) }
+    /// One answer from an address: the whole file (`range` nil), or the part of it asked for, with the length of
+    /// the whole file when the answer says it. Waits for it; the reason is given in a few plain words otherwise.
+    private static func part(_ session: URLSession, _ u: URL, _ range: String?, _ until: Date) -> Result<(data: Data, total: Int?), BuiltInDetector.Failure> {
+        let left = until.timeIntervalSinceNow
+        guard left > 0 else { return .failure(.init("it took too long")) }
+        var r = URLRequest(url: u)
+        if let range { r.setValue(range, forHTTPHeaderField: "Range") }
+        final class Said: @unchecked Sendable { var out: Result<(data: Data, total: Int?), BuiltInDetector.Failure> = .failure(.init("no answer")) }      // written once by the download, read after it is over
+        let said = Said(), done = DispatchSemaphore(value: 0)
+        let task = session.dataTask(with: r) { data, answer, error in
+            defer { done.signal() }
+            if let error { said.out = .failure(.init(error.localizedDescription)); return }
+            guard let h = answer as? HTTPURLResponse, let data else { said.out = .failure(.init("there was no answer")); return }
+            if range == nil {
+                guard h.statusCode == 200 else { said.out = .failure(.init("the answer was \(h.statusCode)")); return }
+                said.out = .success((data, data.count))
+            } else {
+                // 206 is "here is the part you asked for"; 200 would be the whole file, which was not asked for
+                guard h.statusCode == 206 else { said.out = .failure(.init(h.statusCode == 200 ? "the address does not give out parts of a file" : "the answer was \(h.statusCode)")); return }
+                // "bytes 100-199/5000": the figure after the stroke is the length of the whole file
+                let total = (h.value(forHTTPHeaderField: "Content-Range")?.split(separator: "/").last).flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+                said.out = .success((data, total))
+            }
         }
-        return best?.0
+        task.resume()
+        if done.wait(timeout: .now() + left + 5) == .timedOut { task.cancel(); return .failure(.init("it took too long")) }
+        return said.out
     }
 }
