@@ -32,7 +32,9 @@ public final class BuiltInDetector {
         version = String(cString: camort_version(s))
         var h: Int32 = 0, w: Int32 = 0
         var said = Recognition.Shape(Recognition.side)
-        if camort_input_size(s, &h, &w) == 1 {
+        let says = camort_input_size(s, &h, &w)
+        guard says >= 0 else { camort_close(s); throw Failure("The model does not take a colour picture the way a YOLOX model does.") }
+        if says == 1 {
             said = Recognition.Shape(width: Int(w), height: Int(h))
             guard said.usable else { camort_close(s); throw Failure("The model takes pictures of \(w) x \(h), which is not a size a YOLOX model has.") }
         }

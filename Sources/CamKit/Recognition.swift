@@ -58,7 +58,7 @@ public enum Recognition {
     /// The square part of the picture the detector should look at when `moved` (x, y, width, height as shares of
     /// the picture) is where the picture changed: around the middle of that part, a third again as large as its
     /// longer side (`grow`), never smaller than `least` dots, and wholly inside the picture. Made to the detector's
-    /// 416 this shows things at their own size or larger, where the whole of a 640 x 360 picture fitted into 416
+    /// 416 (or to the shorter side of a model that takes a wider picture) this shows things at their own size or larger, where the whole of a 640 x 360 picture fitted into 416
     /// shows them a third smaller. nil means the whole picture is to be looked at: the part that moved is too
     /// large for a square inside the picture, or nothing says where it was.
     public static func region(moved m: [Double], width: Int, height: Int, least: Int = 320, grow: Double = 1.0 / 3) -> Region? {
@@ -81,7 +81,8 @@ public enum Recognition {
 
     /// The detector's input from a picture stored as red, green, blue bytes: `3 * side * side` numbers, all the blue
     /// first, then the green, then the red, each row by row. What the picture does not cover is grey (114).
-    /// With a `region`, only that square of the picture is used, and it fills the whole input.
+    /// With a `region`, only that square of the picture is used; it fills the input of a square model, and
+    /// the square at the left of a wider one.
     public static func input(rgb: UnsafeRawBufferPointer, width: Int, height: Int, region: Region? = nil, side: Int = side) -> [Float] {
         input(rgb: rgb, width: width, height: height, region: region, shape: Shape(side))
     }

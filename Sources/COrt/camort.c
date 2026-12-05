@@ -76,10 +76,12 @@ int camort_input_size(const CamOrt *s, int *height, int *width) {
     int found = 0;
     if (ok(s, s->api->SessionGetInputTypeInfo(s->session, 0, &type), NULL, 0)
         && ok(s, s->api->CastTypeInfoToTensorInfo(type, &info), NULL, 0) && info
-        && ok(s, s->api->GetDimensionsCount(info, &n), NULL, 0) && n == 4
-        && ok(s, s->api->GetDimensions(info, d, 4), NULL, 0)
-        && d[1] == 3 && d[2] > 0 && d[3] > 0 && d[2] <= 1 << 20 && d[3] <= 1 << 20) {
-        *height = (int)d[2]; *width = (int)d[3]; found = 1;
+        && ok(s, s->api->GetDimensionsCount(info, &n), NULL, 0)) {
+        // a size left open (0 or less) is "does not say"; anything fixed that is not 3 colours by a height and a
+        // width is a model this detector cannot feed, and is said so here and not at every look
+        if (n != 4 || !ok(s, s->api->GetDimensions(info, d, 4), NULL, 0)) found = -1;
+        else if ((d[1] > 0 && d[1] != 3) || d[2] > 1 << 20 || d[3] > 1 << 20) found = -1;
+        else if (d[2] > 0 && d[3] > 0) { *height = (int)d[2]; *width = (int)d[3]; found = 1; }
     }
     if (type) s->api->ReleaseTypeInfo(type);
     return found;
