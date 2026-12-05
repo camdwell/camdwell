@@ -159,6 +159,7 @@ public enum HealthJudge {
             family("camdwell_recognition_dropped_total", "counter", "Pictures the built-in detector passed over because it was busy.", [("", Double(g.dropped))])
             family("camdwell_recognition_events_total", "counter", "Events the built-in detector has made, by label.",
                    g.events.sorted { $0.key < $1.key }.map { ("label=\"\(label($0.key))\"", Double($0.value)) })
+            family("camdwell_recognition_still_total", "counter", "Things the built-in detector found and held back because they were still where they were.", [("", Double(g.still))])
             family("camdwell_recognition_milliseconds_average", "gauge", "Average time the built-in detector takes over one picture.", [("", (g.average * 10).rounded() / 10)])
         }
         return out

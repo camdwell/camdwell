@@ -131,96 +131,341 @@ final class RecognitionTests: XCTestCase {
             Recognition.Thing(kind: 0, score: 0.95, x: 0.5, y: 0.1, w: 0.01, h: 0.04),        // a person, very sure, but a speck
             Recognition.Thing(kind: 2, score: 0.6, x: 0.3, y: 0.3, w: 0.2, h: 0.10),          // a car
             Recognition.Thing(kind: 7, score: 0.8, x: 0.3, y: 0.3, w: 0.2, h: 0.12),          // the same thing taken for a truck
-            Recognition.Thing(kind: 15, score: 0.45, x: 0.3, y: 0.3, w: 0.2, h: 0.2),         // a cat, not sure enough
+            Recognition.Thing(kind: 15, score: 0.45, x: 0.3, y: 0.3, w: 0.2, h: 0.2),         // a cat
+            Recognition.Thing(kind: 16, score: 0.3, x: 0.6, y: 0.3, w: 0.2, h: 0.2),          // a dog, not sure enough even for one look
             Recognition.Thing(kind: 14, score: 0.99, x: 0.3, y: 0.3, w: 0.2, h: 0.2),         // a bird
+            Recognition.Thing(kind: 0, score: 0.5, x: 0.7, y: 0.1, w: 0.1, h: 0.30),          // a second person, elsewhere
         ]
-        let s = Recognition.seen(things)
-        XCTAssertEqual(s.map { $0.label }, ["person", "vehicle"])
+        let s = Recognition.found(things, width: 640, height: 360)
+        XCTAssertEqual(s.map { $0.label }, ["person", "vehicle", "person", "cat"])          // surest first; both people
         XCTAssertEqual(s[0].score, 0.9); XCTAssertEqual(s[0].box, [0.1, 0.1, 0.1, 0.30])
         XCTAssertEqual(s[1].score, 0.8); XCTAssertEqual(s[1].box, [0.3, 0.3, 0.2, 0.12])      // one vehicle, the surer of the two
-        // a smaller least size lets the speck in, and it is then the surer person; a larger one shuts the car out
-        XCTAssertEqual(Recognition.seen(things, minHeight: 0.03).first?.score, 0.95)
-        XCTAssertEqual(Recognition.seen(things, minHeight: 0.2).map { $0.label }, ["person"])
-        XCTAssertEqual(Recognition.seen(things, minScore: 0.4).map { $0.label }, ["person", "vehicle", "cat"])
-        XCTAssertEqual(Recognition.seen(things, minScore: 0.92), [])
+        // a smaller least size lets the speck in; a larger one shuts the car and the cat out
+        XCTAssertEqual(Recognition.found(things, minHeight: 0.03, width: 640, height: 360).first?.score, 0.95)
+        XCTAssertEqual(Recognition.found(things, minHeight: 0.25, width: 640, height: 360).map { $0.label }, ["person", "person"])
+        XCTAssertEqual(Recognition.found(things, minScore: 0.3, width: 640, height: 360).map { $0.label }, ["person", "vehicle", "person", "cat", "dog"])
+        XCTAssertEqual(Recognition.found(things, minScore: 0.92, width: 640, height: 360), [])
         // exactly at the bar counts
-        XCTAssertEqual(Recognition.seen([Recognition.Thing(kind: 16, score: 0.5, x: 0, y: 0, w: 0.1, h: 0.05)]).map { $0.label }, ["dog"])
+        XCTAssertEqual(Recognition.found([Recognition.Thing(kind: 16, score: 0.35, x: 0.2, y: 0.2, w: 0.1, h: 0.05)], width: 640, height: 360).map { $0.label }, ["dog"])
     }
 
-    func testOnlyWhatIsWhereThePictureMovedCounts() {
-        // a car passes top left (the movement); something bottom right that never moves is taken for a person
-        let still = Recognition.Thing(kind: 0, score: 0.7, x: 0.72, y: 0.78, w: 0.10, h: 0.22)
-        let car = Recognition.Thing(kind: 2, score: 0.6, x: 0.20, y: 0.30, w: 0.15, h: 0.10)
-        let walker = Recognition.Thing(kind: 0, score: 0.55, x: 0.30, y: 0.25, w: 0.05, h: 0.20)
-        let moved = [0.18, 0.28, 0.20, 0.14]
-        XCTAssertEqual(Recognition.seen([still, car], moved: moved).map { $0.label }, ["vehicle"])
-        // the person who is where the movement is counts, though the one who stands still is the surer
-        let s = Recognition.seen([still, car, walker], moved: moved)
-        XCTAssertEqual(s.map { $0.label }, ["vehicle", "person"])
-        XCTAssertEqual(s[1].score, 0.55)
-        // with nothing said about where it moved, everything counts
-        XCTAssertEqual(Recognition.seen([still, car]).map { $0.label }, ["person", "vehicle"])
-        // the edges: touching counts, a little short of touching counts (the movement's cells are coarse), far off does not
-        func at(_ x: Double, _ y: Double) -> Recognition.Thing { Recognition.Thing(kind: 0, score: 0.9, x: x, y: y, w: 0.1, h: 0.1) }
-        let m = [0.4, 0.4, 0.2, 0.2]
-        XCTAssertTrue(Recognition.touches(at(0.45, 0.45), moved: m))            // inside
-        XCTAssertTrue(Recognition.touches(at(0.3, 0.3), moved: m))              // corner to corner
-        XCTAssertTrue(Recognition.touches(at(0.26, 0.45), moved: m))            // 0.04 to the left
-        XCTAssertFalse(Recognition.touches(at(0.24, 0.45), moved: m))           // 0.06 to the left
-        XCTAssertTrue(Recognition.touches(at(0.64, 0.45), moved: m)); XCTAssertFalse(Recognition.touches(at(0.66, 0.45), moved: m))
-        XCTAssertTrue(Recognition.touches(at(0.45, 0.26), moved: m)); XCTAssertFalse(Recognition.touches(at(0.45, 0.24), moved: m))
-        XCTAssertTrue(Recognition.touches(at(0.45, 0.64), moved: m)); XCTAssertFalse(Recognition.touches(at(0.45, 0.66), moved: m))
-        XCTAssertFalse(Recognition.touches(at(0.45, 0.45), moved: m, slack: -0.2))
-        XCTAssertTrue(Recognition.touches(at(0, 0), moved: []))                 // not a box: nothing is ruled out
+    func testAThingMustHaveAShapeItsLabelCanHave() {
+        func ok(_ l: String, _ b: [Double], view: [Double] = [0, 0, 1, 1]) -> Bool { Recognition.plausible(l, box: b, width: 640, height: 360, view: view) }
+        // a person: upright, sitting (as wide as tall), lying (wider, within limits); not a flat strip, not a pole
+        XCTAssertTrue(ok("person", [0.4, 0.3, 0.08, 0.4]))                    // 51 x 144
+        XCTAssertTrue(ok("person", [0.4, 0.3, 0.15, 0.25]))                   // 96 x 90
+        XCTAssertTrue(ok("person", [0.4, 0.3, 0.2, 0.25]))                    // 128 x 90: 1.42 times as wide
+        XCTAssertFalse(ok("person", [0.3, 0.3, 0.4, 0.2]))                    // 256 x 72: no person
+        XCTAssertFalse(ok("person", [0.5, 0.2, 0.02, 0.5]))                   // 13 x 180: a pole
+        // cut off by the picture's edge only a part shows (head and shoulders at the bottom), so the shape is not judged
+        XCTAssertTrue(ok("person", [0.3, 0.8, 0.4, 0.2]))
+        // the same for the edge of the part that was looked at
+        XCTAssertTrue(ok("person", [0.3, 0.3, 0.4, 0.2], view: [0.3, 0.1, 0.5, 0.8]))
+        XCTAssertFalse(ok("person", [0.3, 0.3, 0.4, 0.2], view: [0.2, 0.1, 0.6, 0.8]))
+        // a vehicle: side on, head on, a bicycle head on (twice as tall as wide); not a tall thin thing, not a line
+        XCTAssertTrue(ok("vehicle", [0.3, 0.4, 0.3, 0.2])); XCTAssertTrue(ok("vehicle", [0.3, 0.4, 0.1, 0.2])); XCTAssertTrue(ok("vehicle", [0.3, 0.4, 0.05, 0.18]))
+        XCTAssertFalse(ok("vehicle", [0.5, 0.2, 0.05, 0.5]))                  // 32 x 180
+        XCTAssertFalse(ok("vehicle", [0.1, 0.5, 0.7, 0.1]))                   // 448 x 36
+        XCTAssertTrue(ok("dog", [0.3, 0.4, 0.1, 0.1])); XCTAssertTrue(ok("cat", [0.3, 0.4, 0.05, 0.15])); XCTAssertFalse(ok("cat", [0.3, 0.2, 0.02, 0.6]))
+        // nothing fills almost the whole picture, whatever it is called
+        for l in ["person", "vehicle", "dog"] { XCTAssertFalse(ok(l, [0.02, 0.02, 0.96, 0.96])); XCTAssertFalse(ok(l, [0, 0, 1, 1])) }
+        XCTAssertTrue(ok("vehicle", [0, 0.2, 1, 0.7]))                        // a lorry close by, across the picture
+        XCTAssertFalse(ok("person", [0.1, 0.1, 0, 0.3])); XCTAssertFalse(ok("person", [0.1, 0.1]))
+        // and `found` uses it
+        XCTAssertEqual(Recognition.found([Recognition.Thing(kind: 0, score: 0.9, x: 0.3, y: 0.3, w: 0.4, h: 0.2)], width: 640, height: 360), [])
     }
 
-    func testALabelCountsOnceSeenInTwoOfTheLastThreePictures() {
-        var c = Confirmer()
-        XCTAssertEqual(c.feed(["person"], at: 100), [])                          // once is not enough
-        XCTAssertEqual(c.feed(["person", "dog"], at: 101), ["person"])           // twice running
-        XCTAssertEqual(c.feed(["dog"], at: 102), ["dog"])                        // the dog's second; the person is not in this one
-        XCTAssertEqual(c.feed([], at: 103), [])
-        XCTAssertEqual(c.feed(["dog"], at: 104), ["dog"])                        // dog, nothing, dog: two of three
-        XCTAssertEqual(c.feed([], at: 105), [])
-        XCTAssertEqual(c.feed([], at: 106), [])
-        XCTAssertEqual(c.feed(["dog"], at: 107), [])                             // nothing, nothing, dog: one of three
-        // pictures far apart are not the same visit
-        var d = Confirmer()
-        XCTAssertEqual(d.feed(["person"], at: 100), [])
-        XCTAssertEqual(d.feed(["person"], at: 111), [])
-        XCTAssertEqual(d.feed(["person"], at: 112), ["person"])
-        // a clock set back does not make old pictures count
-        var e = Confirmer()
-        XCTAssertEqual(e.feed(["person"], at: 500), [])
-        XCTAssertEqual(e.feed(["person"], at: 100), [])
-        // other rules can be asked for: three of five
-        var f = Confirmer(need: 3, of: 5)
-        XCTAssertEqual(f.feed(["cat"], at: 1), []); XCTAssertEqual(f.feed([], at: 2), []); XCTAssertEqual(f.feed(["cat"], at: 3), [])
-        XCTAssertEqual(f.feed([], at: 4), []); XCTAssertEqual(f.feed(["cat"], at: 5), ["cat"])
-        f.reset()
-        XCTAssertEqual(f.feed(["cat"], at: 6), [])
+    func testTheSquareAroundWhatMoved() {
+        typealias R = Recognition.Region
+        // something small in the middle of 640 x 360: the least square, 320, around its middle
+        XCTAssertEqual(Recognition.region(moved: [0.45, 0.4, 0.1, 0.2], width: 640, height: 360), R(x: 160, y: 20, side: 320))
+        // at the picture's edges and corners the square is pushed inside
+        XCTAssertEqual(Recognition.region(moved: [0, 0, 0.05, 0.1], width: 640, height: 360), R(x: 0, y: 0, side: 320))
+        XCTAssertEqual(Recognition.region(moved: [0.95, 0.9, 0.05, 0.1], width: 640, height: 360), R(x: 320, y: 40, side: 320))
+        XCTAssertEqual(Recognition.region(moved: [0.95, 0, 0.05, 0.1], width: 640, height: 360), R(x: 320, y: 0, side: 320))
+        XCTAssertEqual(Recognition.region(moved: [0, 0.45, 0.05, 0.1], width: 640, height: 360), R(x: 0, y: 20, side: 320))
+        // a larger part: a third again as large as its longer side (256 dots -> 342), which holds all of it
+        XCTAssertEqual(Recognition.region(moved: [0.3, 0.1, 0.4, 0.6], width: 640, height: 360), R(x: 149, y: 0, side: 342))
+        // the largest that fits: 270 dots grows to the picture's whole height; one dot more and the whole picture is looked at
+        XCTAssertEqual(Recognition.region(moved: [0.2, 0.2, 270.0 / 640, 0.3], width: 640, height: 360), R(x: 83, y: 0, side: 360))
+        XCTAssertNil(Recognition.region(moved: [0.2, 0.2, 271.0 / 640, 0.3], width: 640, height: 360))
+        XCTAssertNil(Recognition.region(moved: [0.4, 0.1, 0.1, 0.8], width: 640, height: 360))          // tall: 288 dots
+        XCTAssertNil(Recognition.region(moved: [0, 0, 1, 1], width: 640, height: 360))
+        // nothing to go by, or nothing gained: the whole picture
+        XCTAssertNil(Recognition.region(moved: [], width: 640, height: 360))
+        XCTAssertNil(Recognition.region(moved: [0.1, 0.1, .nan, 0.1], width: 640, height: 360))
+        XCTAssertNil(Recognition.region(moved: [0.1, 0.1, 0, 0.1], width: 640, height: 360))
+        XCTAssertNil(Recognition.region(moved: [0.1, 0.1, 0.1, 0.1], width: 0, height: 360))
+        XCTAssertNil(Recognition.region(moved: [0.4, 0.4, 0.1, 0.1], width: 320, height: 320))          // the square would be the picture
+        // a picture lower than the least square: the square is as high as the picture
+        XCTAssertEqual(Recognition.region(moved: [0.8, 0.4, 0.1, 0.1], width: 352, height: 288), R(x: 64, y: 0, side: 288))
+        // a larger picture: still 320 of its dots, so things come out larger still
+        XCTAssertEqual(Recognition.region(moved: [0.5, 0.5, 0.05, 0.05], width: 1280, height: 720), R(x: 512, y: 218, side: 320))
+        // wherever the movement is, the square is inside the picture and holds all that moved
+        var x: UInt32 = 7
+        func next() -> Double { x = x &* 1_664_525 &+ 1_013_904_223; return Double(x >> 8) / Double(1 << 24) }
+        for _ in 0..<2000 {
+            let w = next() * 0.5, h = next() * 0.8, m = [next() * (1 - w), next() * (1 - h), w, h]
+            guard let r = Recognition.region(moved: m, width: 640, height: 360) else { XCTAssertGreaterThan(max(w * 640, h * 360) * 4 / 3, 359); continue }
+            XCTAssertTrue(r.x >= 0 && r.y >= 0 && r.x + r.side <= 640 && r.y + r.side <= 360 && r.side >= 320, "\(m) \(r)")
+            XCTAssertTrue(Double(r.x) <= m[0] * 640 + 1 && Double(r.x + r.side) >= (m[0] + m[2]) * 640 - 1 && Double(r.y) <= m[1] * 360 + 1 && Double(r.y + r.side) >= (m[1] + m[3]) * 360 - 1, "\(m) \(r)")
+        }
+        XCTAssertEqual(R(x: 160, y: 18, side: 320).shares(width: 640, height: 360), [0.25, 0.05, 0.5, 320.0 / 360])
     }
 
-    func testSeenAgainWithinTheCoolDownIsTheSameEvent() {
-        var c = LabelCoolDown()
-        XCTAssertEqual(c.seconds, 8)                                            // as a rule for detections from outside has it
-        XCTAssertNil(c.recent(camera: "a", label: "person", at: 100))
-        c.made(camera: "a", label: "person", event: "e1", at: 100)
-        XCTAssertEqual(c.recent(camera: "a", label: "person", at: 107.9), "e1")
-        XCTAssertNil(c.recent(camera: "a", label: "person", at: 108))           // the cool-down is over
-        XCTAssertNil(c.recent(camera: "a", label: "vehicle", at: 101))          // another label
-        XCTAssertNil(c.recent(camera: "b", label: "person", at: 101))           // another camera
-        XCTAssertNil(c.recent(camera: "a", label: "person", at: 99))            // the clock set back
-        // each sighting pushes the end of the cool-down out
-        c.made(camera: "a", label: "person", event: "e1", at: 107)
-        XCTAssertEqual(c.recent(camera: "a", label: "person", at: 114), "e1")
-        c.made(camera: "ab", label: "person", event: "e2", at: 107)
-        c.forget(camera: "a")
-        XCTAssertNil(c.recent(camera: "a", label: "person", at: 108))
-        XCTAssertEqual(c.recent(camera: "ab", label: "person", at: 108), "e2")  // a camera whose name begins the same is not forgotten
-        var long = LabelCoolDown(seconds: 30)
-        long.made(camera: "a", label: "cat", event: "e3", at: 0)
-        XCTAssertEqual(long.recent(camera: "a", label: "cat", at: 29), "e3")
+    func testABoxFoundInASquareIsPutBackInThePicture() {
+        let r = Recognition.Region(x: 160, y: 20, side: 320)
+        // the middle quarter of the square: 80 dots from (320, 180)
+        let t = Recognition.whole(Recognition.Thing(kind: 2, score: 0.7, x: 0.5, y: 0.5, w: 0.25, h: 0.25), from: r, width: 640, height: 360)
+        XCTAssertEqual(t.kind, 2); XCTAssertEqual(t.score, 0.7)
+        XCTAssertEqual(t.x, 0.5, accuracy: 1e-12); XCTAssertEqual(t.y, 0.5, accuracy: 1e-12); XCTAssertEqual(t.w, 0.125, accuracy: 1e-12); XCTAssertEqual(t.h, 80.0 / 360, accuracy: 1e-12)
+        // the square's own corners are the picture's dots (160, 20) and (480, 340)
+        let all = Recognition.whole(Recognition.Thing(kind: 0, score: 1, x: 0, y: 0, w: 1, h: 1), from: r, width: 640, height: 360)
+        XCTAssertEqual([all.x, all.y, all.w, all.h], r.shares(width: 640, height: 360))
+        // the whole way: the detector's answer for a square of 320 dots made to 416 (1.3 times). A box 130 wide
+        // and 260 high around (208, 208) of the 416 is 100 x 200 dots around (160, 160) of the square, which is
+        // (320, 180) of the picture.
+        let raw = answer([(row: 52 * 26 + 26, x: 0, y: 0, w: Float(log(130.0 / 8)), h: Float(log(260.0 / 8)), there: 1, kind: 0, sure: 0.9)])
+        let inSquare = Recognition.decode(raw, fit: Recognition.fit(width: 320, height: 320), minScore: 0.3)
+        XCTAssertEqual(inSquare.count, 1)
+        let p = Recognition.whole(inSquare[0], from: r, width: 640, height: 360)
+        XCTAssertEqual(p.x * 640, 270, accuracy: 0.01); XCTAssertEqual(p.w * 640, 100, accuracy: 0.01)
+        XCTAssertEqual(p.y * 360, 80, accuracy: 0.01); XCTAssertEqual(p.h * 360, 200, accuracy: 0.01)
+        // the same answer taken for the whole picture would put it elsewhere: the square matters
+        let asWhole = Recognition.decode(raw, fit: Recognition.fit(width: 640, height: 360), minScore: 0.3)[0]
+        XCTAssertNotEqual(asWhole.x * 640, p.x * 640, accuracy: 20)
+    }
+
+    func testTheInputFromASquareIsOnlyThatSquare() {
+        // 8 x 4: the left half red, the right half (10, 20, 30). The right half as a square of 4 into 4: unchanged, no grey, no red.
+        var rgb = [UInt8]()
+        for _ in 0..<4 { for x in 0..<8 { rgb += x < 4 ? [255, 0, 0] : [10, 20, 30] } }
+        let right = rgb.withUnsafeBytes { Recognition.input(rgb: $0, width: 8, height: 4, region: .init(x: 4, y: 0, side: 4), side: 4) }
+        XCTAssertEqual(Array(right[0..<16]), [Float](repeating: 30, count: 16)); XCTAssertEqual(Array(right[16..<32]), [Float](repeating: 20, count: 16)); XCTAssertEqual(Array(right[32..<48]), [Float](repeating: 10, count: 16))
+        // made larger (2 dots to 4) it is still only the square: the red beside it does not seep in
+        let large = rgb.withUnsafeBytes { Recognition.input(rgb: $0, width: 8, height: 4, region: .init(x: 4, y: 1, side: 2), side: 4) }
+        XCTAssertEqual(Array(large[32..<48]), [Float](repeating: 10, count: 16))
+        // a square across the join shows both, each in its place
+        let across = rgb.withUnsafeBytes { Recognition.input(rgb: $0, width: 8, height: 4, region: .init(x: 2, y: 0, side: 4), side: 4) }
+        XCTAssertEqual(Array(across[32..<36]), [255, 255, 10, 10])
+        // with no square it is the whole picture as before, grey below
+        let whole = rgb.withUnsafeBytes { Recognition.input(rgb: $0, width: 8, height: 4, side: 4) }
+        XCTAssertEqual(Array(whole[8..<16]), [Float](repeating: 114, count: 8))
+        // a square that is not inside the picture gives plain grey, not a crash
+        for bad in [Recognition.Region(x: 6, y: 0, side: 4), .init(x: 0, y: 1, side: 4), .init(x: -1, y: 0, side: 2), .init(x: 0, y: 0, side: 0)] {
+            XCTAssertEqual(rgb.withUnsafeBytes { Recognition.input(rgb: $0, width: 8, height: 4, region: bad, side: 4) }, [Float](repeating: 114, count: 48))
+        }
+    }
+
+    private func seen(_ label: String, _ score: Double, _ box: [Double]) -> Recognition.Seen { Recognition.Seen(label: label, score: score, box: box) }
+    private let spot = [0.4, 0.3, 0.06, 0.3]
+
+    func testAThingIsSaidOnTheMiddleOfItsLastThreeScores() {
+        XCTAssertEqual(ThingsSeen.middle([]), 0); XCTAssertEqual(ThingsSeen.middle([0.9]), 0); XCTAssertEqual(ThingsSeen.middle([0.9, 0.7]), 0.7)
+        XCTAssertEqual(ThingsSeen.middle([0.9, 0, 0.7]), 0.7); XCTAssertEqual(ThingsSeen.middle([0.2, 0.9, 0.5, 0.8]), 0.8)       // the last three only
+        // one look, however sure, says nothing; the second good look does, with the middle score
+        var a = ThingsSeen()
+        XCTAssertEqual(a.look([seen("person", 0.95, spot)], at: 0).new, [])
+        XCTAssertEqual(a.look([seen("person", 0.7, spot)], at: 1).new, [seen("person", 0.7, spot)])
+        // two looks, or three, that only just count are not enough (they were, when a label in two of three pictures was)
+        var b = ThingsSeen()
+        for t in 0..<6 { XCTAssertEqual(b.look([seen("person", 0.55, spot)], at: Double(t)).new, [], "look \(t)") }
+        // exactly at the bar is enough
+        XCTAssertEqual(b.look([seen("person", 0.6, spot)], at: 6).new, [])                     // 0.55, 0.55, 0.6
+        XCTAssertEqual(b.look([seen("person", 0.6, spot)], at: 7).new.count, 1)                // 0.55, 0.6, 0.6
+        // a look in between that did not find it counts as nought, and two good ones out of three still do
+        var c = ThingsSeen()
+        XCTAssertEqual(c.look([seen("person", 0.9, spot)], at: 0).new, [])
+        XCTAssertEqual(c.look([], at: 1).new, [])
+        XCTAssertEqual(c.look([seen("person", 0.8, spot)], at: 2).new.map { $0.score }, [0.8])
+        // one good look among poor ones does not: 0.9, 0.4, then 0.45
+        var d = ThingsSeen()
+        _ = d.look([seen("person", 0.9, spot)], at: 0)
+        XCTAssertEqual(d.look([seen("person", 0.4, spot)], at: 1).new, [])
+        XCTAssertEqual(d.look([seen("person", 0.45, spot)], at: 2).new, [])
+        XCTAssertEqual(d.look([seen("person", 0.7, spot)], at: 3).new, [])                                // 0.4, 0.45, 0.7
+        XCTAssertEqual(d.look([seen("person", 0.7, spot)], at: 4).new.map { $0.score }, [0.7])            // 0.45, 0.7, 0.7
+        // below the least score for one look it is as if it was not found
+        var e = ThingsSeen()
+        _ = e.look([seen("person", 0.9, spot)], at: 0)
+        XCTAssertEqual(e.look([seen("person", 0.34, spot)], at: 1).new, [])
+        XCTAssertEqual(e.look([seen("person", 0.34, spot)], at: 2).new, [])
+        XCTAssertEqual(e.look([seen("person", 0.34, spot)], at: 3).new, [])
+        XCTAssertEqual(e.count, 0)                                                              // three misses: no longer remembered
+        // looks far apart in time are not counted together
+        var f = ThingsSeen()
+        _ = f.look([seen("person", 0.9, spot)], at: 0)
+        XCTAssertEqual(f.look([seen("person", 0.9, spot)], at: 20).new, [])
+        XCTAssertEqual(f.look([seen("person", 0.9, spot)], at: 21).new.count, 1)
+        // a look at another part of the picture is not a miss: the thing was simply not looked at
+        var g = ThingsSeen()
+        _ = g.look([seen("person", 0.9, spot)], at: 0)
+        for t in 1...4 { _ = g.look([], view: [0.6, 0, 0.4, 1], at: Double(t)) }
+        XCTAssertEqual(g.look([seen("person", 0.9, spot)], at: 5).new.count, 1)
+        // labels are apart: a dog where the person was is not the person
+        var h = ThingsSeen()
+        _ = h.look([seen("person", 0.9, spot)], at: 0)
+        XCTAssertEqual(h.look([seen("dog", 0.9, spot)], at: 1).new, [])
+    }
+
+    func testAThingOnTheMoveIsFollowedAndSaidAsItGoes() {
+        // a person walking across: a tenth of the picture each look, so no two boxes share anything
+        var a = ThingsSeen(), said = 0
+        for t in 0..<8 {
+            let o = a.look([seen("person", 0.8, [0.05 + 0.1 * Double(t), 0.3, 0.06, 0.3])], at: Double(t))
+            said += o.new.count
+            XCTAssertEqual(o.new.count, t == 0 ? 0 : 1, "look \(t)")           // from the second look on, each look says where it is now
+            XCTAssertEqual(o.still, 0)
+            if let x = o.new.first?.box.first { XCTAssertEqual(x, 0.05 + 0.1 * Double(t), accuracy: 1e-9) }
+        }
+        XCTAssertEqual(said, 7)
+        XCTAssertEqual(a.count, 1)                                              // one thing, not eight
+        // two single sightings far apart are not one thing, and do not make each other sure
+        var b = ThingsSeen()
+        _ = b.look([seen("person", 0.9, [0.02, 0.3, 0.05, 0.3])], at: 0)
+        XCTAssertEqual(b.look([seen("person", 0.9, [0.9, 0.3, 0.05, 0.3])], at: 1).new, [])
+        XCTAssertEqual(b.count, 2)
+        // when it stops, it is still there and is said no more; when it walks on, it is said again
+        var c = ThingsSeen(), news = [Int]()
+        let path: [Double] = [0.1, 0.2, 0.3, 0.3, 0.3, 0.3, 0.3, 0.4, 0.5, 0.6]
+        for (t, x) in path.enumerated() { news.append(c.look([seen("person", 0.8, [x, 0.3, 0.06, 0.3])], at: Double(t)).new.count) }
+        XCTAssertEqual(news, [0, 1, 1, 0, 0, 0, 0, 0, 1, 1])                    // a new thing on the move needs its two looks again
+    }
+
+    func testAParkedCarBesideWhichSomeoneWalksIsOneVehicleEvent() {
+        var r = ThingsSeen(), vehicles = 0, people = 0, still = 0
+        var x: UInt32 = 3
+        func jitter() -> Double { x = x &* 1_664_525 &+ 1_013_904_223; return (Double(x >> 8) / Double(1 << 24) - 0.5) * 0.012 }
+        func car(_ score: Double = 0.8) -> Recognition.Seen { seen("vehicle", score, [0.5 + jitter(), 0.4 + jitter(), 0.2 + jitter(), 0.2 + jitter()]) }
+        // ten looks: the car where it is (its box never quite the same twice), a person walking past in front of it
+        for t in 0..<10 {
+            let o = r.look([car(), seen("person", 0.75, [0.1 + 0.08 * Double(t), 0.35, 0.05, 0.3])], at: Double(t))
+            vehicles += o.new.filter { $0.label == "vehicle" }.count; people += o.new.filter { $0.label == "person" }.count; still += o.still
+        }
+        XCTAssertEqual(vehicles, 1)
+        XCTAssertEqual(people, 9)
+        XCTAssertEqual(still, 8)                                                // looks 2 to 9: found, and held back
+        // an hour of people and dogs passing, the car seen surer and less sure, missed now and then: nothing more
+        for n in 0..<300 {
+            let t = 100 + Double(n) * 12
+            var f = [seen(n % 2 == 0 ? "person" : "dog", 0.8, [0.05 + Double(n % 9) * 0.1, 0.5, 0.05, 0.2])]
+            if n % 7 != 3 { f.append(car(n % 5 == 0 ? 0.4 : 0.9)) }
+            vehicles += r.look(f, at: t).new.filter { $0.label == "vehicle" }.count
+        }
+        XCTAssertEqual(vehicles, 1)
+        // looks at one part of the picture only: the half of the car a look shows is the car, not a new thing;
+        // and a look that does not reach the car at all neither finds nor misses it
+        for n in 0..<20 {
+            let t = 4000 + Double(n)
+            vehicles += r.look([seen("vehicle", 0.8, [0.5, 0.4, 0.1, 0.2])], view: [0.1, 0.1, 0.5, 0.8], at: t).new.count      // its left half, at the look's right edge
+            vehicles += r.look([], view: [0, 0, 0.45, 0.8], at: t + 0.5).new.count
+        }
+        XCTAssertEqual(vehicles, 1)
+        XCTAssertEqual(r.look([car()], at: 4100).still, 1)                      // the whole car again: still the same one, and its whole box was kept
+        // someone standing in front hides part of it: the smaller box inside the car's is still the car
+        XCTAssertEqual(r.look([seen("vehicle", 0.8, [0.5, 0.42, 0.11, 0.18])], at: 4101).new, [])
+        XCTAssertEqual(r.look([seen("vehicle", 0.8, [0.5, 0.42, 0.11, 0.18])], at: 4102).new, [])
+        // a car driving past the parked one is another thing: it is said, and the parked one is not said again
+        var passing = 0
+        for n in 0..<5 {
+            let o = r.look([seen("vehicle", 0.95, [0.1 + 0.12 * Double(n), 0.55, 0.22, 0.22]), car()], at: 4200 + Double(n))
+            passing += o.new.count
+            XCTAssertEqual(o.still, 1, "look \(n)")
+            XCTAssertTrue(o.new.allSatisfy { $0.box[1] > 0.5 })
+        }
+        XCTAssertEqual(passing, 4)
+    }
+
+    func testAThingWronglySeenThatNeverMovesIsSaidAtMostOnce() {
+        // a bush taken for a person: found in most looks, surely in some, through a night of looks
+        var r = ThingsSeen(), said = 0
+        let bush = [0.7, 0.2, 0.08, 0.35]
+        var x: UInt32 = 11
+        for n in 0..<2000 {
+            x = x &* 1_664_525 &+ 1_013_904_223
+            let roll = Int(x >> 16) % 10, t = Double(n) * 9
+            let f: [Recognition.Seen] = roll < 3 ? [] : [seen("person", roll < 6 ? 0.5 : 0.75, [bush[0] + Double(roll) * 0.001, bush[1], bush[2], bush[3] - Double(roll) * 0.002])]
+            said += r.look(f, at: t).new.count
+        }
+        XCTAssertEqual(said, 1)
+        // five looks in a row without it, and long gaps with no look at all, do not make it new
+        for t in 0..<5 { _ = r.look([], at: 20000 + Double(t)) }
+        XCTAssertEqual(r.look([seen("person", 0.9, bush)], at: 30000).new, [])
+        XCTAssertEqual(r.look([seen("person", 0.9, bush)], at: 30001).new, [])
+        // a thing never sure enough is never said at all
+        var q = ThingsSeen()
+        for n in 0..<500 { XCTAssertEqual(q.look([seen("person", n % 3 == 0 ? 0.7 : 0.45, bush)], at: Double(n)).new, []) }
+    }
+
+    func testACarThatDrivesAwayAndAnotherThatComesLaterAreNews() {
+        let place = [0.5, 0.4, 0.2, 0.2]
+        var r = ThingsSeen(), events = [Double]()
+        func look(_ f: [Recognition.Seen], _ t: Double) { if !r.look(f, at: t).new.isEmpty { events.append(t) } }
+        for t in 0..<5 { look([seen("vehicle", 0.8, place)], Double(t)) }
+        XCTAssertEqual(events, [1])                                             // parked: said once
+        // it drives off: its box leaves the place, further each look. It has clearly moved, so it is news.
+        for n in 1...3 { look([seen("vehicle", 0.8, [0.5 - 0.12 * Double(n), 0.4, 0.2, 0.2])], 100 + Double(n)) }
+        XCTAssertEqual(events, [1, 102, 103])                                   // said from its second look on the move, as one event that goes on
+        // the place stands empty. A few looks later another car there is not yet believed to be another...
+        var soon = r
+        XCTAssertEqual(soon.look([seen("vehicle", 0.8, place)], at: 110).new, [])
+        XCTAssertEqual(soon.look([seen("vehicle", 0.8, place)], at: 111).new, [])
+        // ...but once the place has been looked at and found empty ten times in a row, and two minutes have gone
+        // by since the car was last seen there, it is forgotten, and a car standing there later is a new one
+        for n in 0..<6 { look([], 120 + Double(n)) }
+        XCTAssertEqual(r.count, 2)                                              // nine misses: the parked car, and the one that drove off
+        look([], 126)
+        XCTAssertEqual(r.count, 1)                                              // the parked one is forgotten; the other was seen at 103, too short a while ago
+        for n in 0..<3 { look([], 127 + Double(n)) }
+        XCTAssertEqual(r.count, 1)
+        look([], 230)
+        XCTAssertEqual(r.count, 0)
+        look([seen("vehicle", 0.8, place)], 5000); look([seen("vehicle", 0.8, place)], 5001); look([seen("vehicle", 0.8, place)], 5002)
+        XCTAssertEqual(events, [1, 102, 103, 5001])
+        // misses alone are not enough while it was seen a moment ago; time alone is not enough without looks
+        var m = ThingsSeen()
+        _ = m.look([seen("vehicle", 0.8, place)], at: 0); _ = m.look([seen("vehicle", 0.8, place)], at: 1)
+        for n in 0..<20 { _ = m.look([], at: 2 + Double(n)) }
+        XCTAssertEqual(m.count, 1)
+        var w = ThingsSeen()
+        _ = w.look([seen("vehicle", 0.8, place)], at: 0); _ = w.look([seen("vehicle", 0.8, place)], at: 1)
+        XCTAssertEqual(w.look([seen("vehicle", 0.8, place)], at: 90000).new, [])
+        for n in 0..<5 { _ = w.look([], at: 90010 + Double(n)) }
+        XCTAssertEqual(w.count, 1)                                              // five misses: too few
+        XCTAssertEqual(w.look([seen("vehicle", 0.8, place)], at: 90020).still, 1)
+        // a vehicle must share more with the remembered box than a person need: half a box aside is another car, or it has moved
+        var v = ThingsSeen(), p = ThingsSeen()
+        for t in 0..<4 { _ = v.look([seen("vehicle", 0.8, place)], at: Double(t)); _ = p.look([seen("person", 0.8, spot)], at: Double(t)) }
+        XCTAssertEqual(v.look([seen("vehicle", 0.8, [0.5 + 0.2 * 0.3, 0.4, 0.2, 0.2])], at: 4).still, 0)        // shares 0.54
+        XCTAssertEqual(p.look([seen("person", 0.8, [0.4 + 0.06 * 0.3, 0.3, 0.06, 0.3])], at: 4).still, 1)
+        XCTAssertEqual(p.look([seen("person", 0.8, [0.4 + 0.06 * 0.7, 0.3, 0.06, 0.3])], at: 5).still, 0)       // shares 0.43 with where it was last
+    }
+
+    func testWhatIsRememberedIsBounded() {
+        var r = ThingsSeen()
+        // a hundred different things at once, twice over: all are counted, no more than there is room for are kept
+        let many = (0..<100).map { seen("person", 0.9 - Double($0) * 0.001, [Double($0 % 10) * 0.1, Double($0 / 10) * 0.1, 0.03, 0.08]) }
+        _ = r.look(many, at: 0)
+        XCTAssertEqual(r.count, r.rules.room)
+        XCTAssertLessThanOrEqual(r.look(many, at: 1).new.count, r.rules.room)
+        XCTAssertEqual(r.count, r.rules.room)
+        for t in 2..<200 { _ = r.look([seen("dog", 0.9, [Double(t % 17) * 0.05, Double(t % 13) * 0.07, 0.04, 0.04])], at: Double(t) * 30); XCTAssertLessThanOrEqual(r.count, r.rules.room) }
+        // a clock put back, a box that is not one, a view that is not one: no crash, and nothing believed from before
+        _ = r.look([seen("person", 0.9, [0.1, 0.1]), seen("person", 0.9, [0.1, 0.1, 0, 0.2])], view: [1], at: 1e6, aspect: 0)
+        _ = r.look([], at: 5)
+        XCTAssertEqual(r.count, 0)
+        r.reset()
+        XCTAssertEqual(r.look([seen("person", 0.9, spot)], at: 0), ThingsSeen.Outcome(new: [], still: 0))
+    }
+
+    func testTheSharedPartOfTwoBoxes() {
+        XCTAssertEqual(Recognition.overlap([0, 0, 0.2, 0.2], [0.1, 0, 0.2, 0.2]), 1.0 / 3, accuracy: 1e-12)
+        XCTAssertEqual(Recognition.overlap([0, 0, 0.2, 0.2], [0.2, 0, 0.2, 0.2]), 0)
+        XCTAssertEqual(Recognition.overlap([0, 0, 0.2, 0.2], [0, 0, 0.2]), 0)
+        let half = Recognition.part(of: [0.5, 0.4, 0.2, 0.2], in: [0.1, 0.1, 0.5, 0.8])                   // the left half
+        XCTAssertEqual(half[0], 0.5); XCTAssertEqual(half[1], 0.4); XCTAssertEqual(half[2], 0.1, accuracy: 1e-12); XCTAssertEqual(half[3], 0.2, accuracy: 1e-12)
+        XCTAssertEqual(Recognition.part(of: [0.5, 0.4, 0.2, 0.2], in: [0, 0, 0.3, 1])[2], 0)
+        XCTAssertEqual(Recognition.overlap(Recognition.part(of: [0.5, 0.4, 0.2, 0.2], in: [0, 0, 1, 1]), [0.5, 0.4, 0.2, 0.2]), 1, accuracy: 1e-9)
     }
 
     func testTheEdgeOfABoxIsDrawnAndNothingElse() {
@@ -265,7 +510,7 @@ final class RecognitionTests: XCTestCase {
         var f = HealthFacts(now: 1000, started: 0)
         XCTAssertFalse(HealthJudge.metrics(f, problems: [], version: "1").contains("camdwell_recognition"))      // switched off: no figures
         var g = RecognitionFigures()
-        g.looked = 40; g.dropped = 3; g.ms = 2500; g.events = ["person": 2, "vehicle": 5]
+        g.looked = 40; g.dropped = 3; g.ms = 2500; g.events = ["person": 2, "vehicle": 5]; g.still = 17
         XCTAssertEqual(g.average, 62.5)
         XCTAssertEqual(RecognitionFigures().average, 0)
         f.recognition = g
@@ -273,6 +518,7 @@ final class RecognitionTests: XCTestCase {
         XCTAssertTrue(m.contains("# TYPE camdwell_recognition_pictures_total counter\ncamdwell_recognition_pictures_total 40\n"))
         XCTAssertTrue(m.contains("camdwell_recognition_dropped_total 3\n"))
         XCTAssertTrue(m.contains("camdwell_recognition_events_total{label=\"person\"} 2\ncamdwell_recognition_events_total{label=\"vehicle\"} 5\n"))
+        XCTAssertTrue(m.contains("# TYPE camdwell_recognition_still_total counter\ncamdwell_recognition_still_total 17\n"))
         XCTAssertTrue(m.contains("# TYPE camdwell_recognition_milliseconds_average gauge\ncamdwell_recognition_milliseconds_average 62.5\n"))
         // on, and nothing looked at yet: the counts are there and say nought
         f.recognition = RecognitionFigures()

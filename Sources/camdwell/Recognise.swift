@@ -5,8 +5,10 @@ import CamDetect
 /// Recognising people, vehicles, cats and dogs with the server's own detector (YOLOX-Tiny, run by ONNX Runtime).
 ///
 /// It is off unless switched on. It adds no decoder: it is handed the pictures the movement detector already has
-/// (about one a second per camera), and only those in which something moved; and of what it finds in one, only
-/// what is where the movement was counts. There is ONE worker, which looks at
+/// (about one a second per camera), and only those in which something moved. It looks at a square part of the
+/// picture around what moved, at its own size or larger, or at the whole picture when most of it moved; and it
+/// remembers what it has seen where (`ThingsSeen`), so that a thing is said once it is sure over several looks,
+/// and a thing that stands still is said once. There is ONE worker, which looks at
 /// one picture at a time. If pictures arrive faster than it can look, the oldest waiting is passed over, so it can
 /// never fall behind or pile pictures up in memory. Nothing here is ever waited for by recording or live viewing.
 ///
@@ -16,7 +18,7 @@ struct RecogniseSettings {
     var on = false
     var not = Set<String>()                 // cameras left out
     var sizes = [String: Double]()          // camera -> how tall a thing must be, as a share of the picture's height
-    static let usualSize = 0.05, minScore = 0.5
+    static let usualSize = 0.05
     func wants(_ camera: String) -> Bool { on && !not.contains(camera) }
 }
 
@@ -37,15 +39,14 @@ final class Recogniser {
     /// The one worker. The detector, and what is remembered between pictures, are touched only here.
     private let work = DispatchQueue(label: "recognise", qos: .utility)
     private var detector: BuiltInDetector?
-    private var confirm = [String: Confirmer]()
-    var cool = LabelCoolDown()
+    private var things = [String: ThingsSeen]()         // camera -> what it has seen where
     /// At most two event pictures are being made at once.
     let pictures = DispatchSemaphore(value: 2)
     /// How many pictures may wait for the worker.
     static let room = 4
 
     var settings: () -> RecogniseSettings = { RecogniseSettings() }
-    /// Called on the worker with what has been confirmed in a picture.
+    /// Called on the worker with what is to be announced from a picture.
     var seen: (Job, [Recognition.Seen]) -> Void = { _, _ in }
 
     init(folder: URL) { self.folder = folder }
@@ -64,7 +65,7 @@ final class Recogniser {
             let was = state
             state = .off; gen += 1; waiting = []
             lock.unlock()
-            if was != .off { work.async { [self] in detector = nil; confirm = [:] } }
+            if was != .off { work.async { [self] in detector = nil; things = [:] } }
             return
         }
         if state == .ready || state == .fetching { lock.unlock(); return }
@@ -120,17 +121,21 @@ final class Recogniser {
         let s = settings()
         guard s.wants(job.camera), let detector else { return }
         let began = DispatchTime.now().uptimeNanoseconds
-        let things: [Recognition.Thing]
-        do { things = try detector.look(rgb: job.rgb, width: job.width, height: job.height, minScore: RecogniseSettings.minScore) }
+        // a square around what moved, at its own size or larger; the whole picture when too much of it moved
+        let region = Recognition.region(moved: job.moved, width: job.width, height: job.height)
+        let view = region?.shares(width: job.width, height: job.height) ?? [0, 0, 1, 1]
+        var seenHere = things[job.camera] ?? ThingsSeen()
+        let boxes: [Recognition.Thing]
+        do { boxes = try detector.look(rgb: job.rgb, width: job.width, height: job.height, region: region, minScore: seenHere.rules.floor) }
         catch { lock.lock(); problem = "\(error)"; lock.unlock(); return }
         let ms = Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6
-        lock.lock(); figures.looked += 1; figures.ms += ms; problem = ""; lock.unlock()
-        // only what reaches into the part that moved: a thing that stands still is not news each time something else passes
-        let found = Recognition.seen(things, minScore: RecogniseSettings.minScore, minHeight: s.sizes[job.camera] ?? RecogniseSettings.usualSize, moved: job.moved)
-        let sure = confirm[job.camera, default: Confirmer()].feed(Set(found.map { $0.label }), at: job.at)
-        if confirm.count > 2000 { confirm = [:] }                       // cameras long gone are not remembered for ever
-        let confirmed = found.filter { sure.contains($0.label) }
-        if !confirmed.isEmpty { seen(job, confirmed) }
+        let found = Recognition.found(boxes, minScore: seenHere.rules.floor, minHeight: s.sizes[job.camera] ?? RecogniseSettings.usualSize, width: job.width, height: job.height, view: view)
+        // what is news, and what is the same thing still standing where it stood
+        let outcome = seenHere.look(found, view: view, at: job.at, aspect: Double(job.width) / Double(job.height))
+        if things.count > 2000 { things = [:] }                         // cameras long gone are not remembered for ever
+        things[job.camera] = seenHere
+        lock.lock(); figures.looked += 1; figures.ms += ms; figures.still += outcome.still; problem = ""; lock.unlock()
+        if !outcome.new.isEmpty { seen(job, outcome.new) }
     }
 }
 
@@ -140,9 +145,11 @@ extension Server {
         return RecogniseSettings(on: s.recognise ?? false, not: Set(s.recogniseNot ?? []), sizes: s.recogniseSize ?? [:])
     }
 
-    /// What the detector confirmed in one picture becomes events, the way a rule for detections from outside makes
-    /// them: seen again within the cool-down it joins the event it made; an event of the detector's own already going
-    /// on that camera gains the label; otherwise one begins. Events from outside and plain movement are never joined.
+    /// What the detector announces from one picture becomes events: an event of the detector's own already going on
+    /// that camera (it ended within the last 15 seconds, and began less than ten minutes ago) gains the label and
+    /// goes on; otherwise one begins. Whether a thing is news at all was decided before this (`ThingsSeen`): a
+    /// thing that stands still is announced once, a thing on the move again at each look, which is what keeps its
+    /// event going. Events from outside and plain movement are never joined.
     /// Runs on the detector's worker. No other address is told and nothing else is set off.
     func builtInSeen(_ job: Recogniser.Job, _ seen: [Recognition.Seen]) {
         let now = job.at, camera = job.camera
@@ -150,12 +157,6 @@ extension Server {
         guard store.all().contains(where: { $0.id == camera && !($0.liveOnly ?? false) }) else { return }
         var pictured = Set<String>()
         for s in seen {
-            if let id = recogniser.cool.recent(camera: camera, label: s.label, at: now),
-               let e = events.update(id, { e in if now - e.start < 600 { e.end = max(e.end, now); e.labels[s.label] = max(e.labels[s.label] ?? 0, s.score) } }), now - e.start < 600 {
-                recogniser.cool.made(camera: camera, label: s.label, event: e.id, at: now)
-                if !e.hasPicture, pictured.insert(e.id).inserted { builtInPicture(e.id, job, seen) }      // it went without one when it began: tried again
-                continue
-            }
             var e: CamEvent
             if let going = events.list(from: now - 15, to: now + 1, camera: camera).last(where: { $0.source == CamEvent.builtIn && $0.end >= now - 15 && now - $0.start < 600 }),
                let joined = events.update(going.id, { e in e.end = max(e.end, now); e.labels[s.label] = max(e.labels[s.label] ?? 0, s.score) }) {
@@ -165,8 +166,7 @@ extension Server {
                 events.merge(e)
                 recogniser.made(s.label)                                  // counted when an event begins, not each time one grows
             }
-            recogniser.cool.made(camera: camera, label: s.label, event: e.id, at: now)
-            if !e.hasPicture, pictured.insert(e.id).inserted { builtInPicture(e.id, job, seen) }
+            if !e.hasPicture, pictured.insert(e.id).inserted { builtInPicture(e.id, job, seen) }      // also an event that went without one when it began
         }
     }
 
@@ -195,7 +195,7 @@ extension Server {
         case .failed(let why): state = "failed"; reason = why
         }
         return ["on": s.on, "state": state, "reason": reason, "problem": r.problem, "library": r.version,
-                "looked": r.figures.looked, "dropped": r.figures.dropped, "ms": (r.figures.average * 10).rounded() / 10, "events": r.figures.events,
+                "looked": r.figures.looked, "dropped": r.figures.dropped, "still": r.figures.still, "ms": (r.figures.average * 10).rounded() / 10, "events": r.figures.events,
                 "cameras": store.all().filter { !($0.liveOnly ?? false) }.map { c in
                     ["id": c.id, "name": c.name, "on": !s.not.contains(c.id), "size": s.sizes[c.id] ?? RecogniseSettings.usualSize] as [String: Any] }]
     }

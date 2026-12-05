@@ -33,12 +33,14 @@ public final class BuiltInDetector {
 
     deinit { camort_close(session) }
 
-    /// Looks at one picture of red, green, blue bytes. Returns every box of a kind Camdwell has a label for that
-    /// scores `minScore` or more, the surest first; what counts as seen is decided by `Recognition.seen`.
-    public func look(rgb: Data, width: Int, height: Int, minScore: Double = 0.5) throws -> [Recognition.Thing] {
+    /// Looks at one picture of red, green, blue bytes, or at one square part of it (`region`). Returns every box of
+    /// a kind Camdwell has a label for that scores `minScore` or more, the surest first, placed as shares of the
+    /// whole picture; what counts is decided by `Recognition.found` and `ThingsSeen`.
+    public func look(rgb: Data, width: Int, height: Int, region: Recognition.Region? = nil, minScore: Double = 0.35) throws -> [Recognition.Thing] {
         guard width > 0, height > 0, rgb.count >= width * height * 3 else { throw Failure("The picture is not whole.") }
+        if let r = region { guard r.side > 0, r.x >= 0, r.y >= 0, r.x + r.side <= width, r.y + r.side <= height else { throw Failure("The part of the picture to look at is not inside it.") } }
         let side = Recognition.side
-        let input = rgb.withUnsafeBytes { Recognition.input(rgb: $0, width: width, height: height, side: side) }
+        let input = rgb.withUnsafeBytes { Recognition.input(rgb: $0, width: width, height: height, region: region, side: side) }
         var why = [CChar](repeating: 0, count: 600)
         var dims = [Int64](repeating: 0, count: 8), dimCount: Int32 = 0
         let room = answer.count
@@ -50,7 +52,9 @@ public final class BuiltInDetector {
         guard n >= 0 else { throw Failure(String(cString: why).split(whereSeparator: \.isNewline).joined(separator: " ")) }
         // one picture in, rows of 85 out: anything else is not the model this was written for
         guard n == room, dimCount == 3, dims[1] == Int64(Recognition.rows()), dims[2] == 85 else { throw Failure("The model's answer is not the shape of YOLOX-Tiny at 416.") }
-        return Recognition.surest(Recognition.decode(answer, fit: Recognition.fit(width: width, height: height, side: side), minScore: minScore, side: side))
+        guard let r = region else { return Recognition.surest(Recognition.decode(answer, fit: Recognition.fit(width: width, height: height, side: side), minScore: minScore, side: side)) }
+        // the square filled the detector's whole view: its boxes are shares of the square, and are put back in the picture
+        return Recognition.surest(Recognition.decode(answer, fit: Recognition.fit(width: r.side, height: r.side, side: side), minScore: minScore, side: side)).map { Recognition.whole($0, from: r, width: width, height: height) }
     }
 }
 

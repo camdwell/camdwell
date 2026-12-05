@@ -182,7 +182,7 @@ struct DetectorTests {
         let raw = Self.run(ffmpeg, ["-loglevel", "error", "-i", Self.fixtures.appendingPathComponent("person-and-car.jpg").path, "-vf", "scale=\(w):\(h)", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]).out
         try #require(raw.count == w * h * 3)
         let things = try d.look(rgb: raw, width: w, height: h)
-        let seen = Recognition.seen(things)
+        let seen = Recognition.found(things, width: w, height: h)
         let person = try #require(seen.first { $0.label == "person" }, "no person found: \(things)")
         // the man fills the left of the picture from his head down: x about 0.1...0.5, y about 0.17...1
         #expect(person.score > 0.7)
@@ -191,6 +191,17 @@ struct DetectorTests {
         // the car is across the road on the right: x about 0.78...0.98, y about 0.67...0.78
         let cars = things.filter { $0.kind == 2 }
         #expect(cars.contains { $0.x > 0.7 && $0.y > 0.6 && $0.y + $0.h < 0.85 }, "no car found where the car is: \(things)")
+        // looking only at the square around the car, at its own size and not made smaller: the same car, in the same
+        // place in the whole picture
+        let square = try #require(Recognition.region(moved: [0.78, 0.67, 0.2, 0.11], width: w, height: h))
+        #expect(square.side == 320 && square.x + square.side <= w && square.y + square.side <= h)
+        let near = try d.look(rgb: raw, width: w, height: h, region: square)
+        let car = try #require(cars.first { $0.x > 0.7 && $0.y > 0.6 }), carNear = try #require(near.filter { $0.kind == 2 }.max { Recognition.overlap($0, car) < Recognition.overlap($1, car) }, "no car in the square: \(near)")
+        #expect(Recognition.overlap(car, carNear) > 0.6, "\(car) \(carNear)")
+        // nothing found in the square lies outside it
+        let v = square.shares(width: w, height: h)
+        #expect(near.allSatisfy { $0.x >= v[0] - 1e-9 && $0.y >= v[1] - 1e-9 && $0.x + $0.w <= v[0] + v[2] + 1e-9 && $0.y + $0.h <= v[1] + v[3] + 1e-9 })
+        #expect(throws: BuiltInDetector.Failure.self) { _ = try d.look(rgb: raw, width: w, height: h, region: .init(x: 400, y: 200, side: 320)) }
         // a plain grey picture has nothing in it, and a picture that is not whole is refused
         #expect(try d.look(rgb: Data(repeating: 128, count: w * h * 3), width: w, height: h).isEmpty)
         #expect(throws: BuiltInDetector.Failure.self) { _ = try d.look(rgb: Data(count: 10), width: w, height: h) }

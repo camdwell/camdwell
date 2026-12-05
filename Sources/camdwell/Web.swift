@@ -227,7 +227,7 @@ async function saveClip(btn,url){btn.disabled=true;const ctl=new AbortController
 let rcTimer=0;
 function recogniseSection(d){
   const c=d.recognise||{},n=(c.looked||0).toLocaleString();
-  const did=c.looked?' '+n+' pictures looked at, '+c.ms+' ms each on average'+(c.dropped?', '+c.dropped.toLocaleString()+' passed over because it was busy':'')+'.':'';
+  const did=c.looked?' '+n+' pictures looked at, '+c.ms+' ms each on average'+(c.dropped?', '+c.dropped.toLocaleString()+' passed over because it was busy':'')+(c.still?', '+c.still.toLocaleString()+' times a thing was left unsaid because it was still where it was':'')+'.':'';
   const st=!c.on?'Off.':c.state==='fetching'?'Fetching the detector and getting it ready…':c.state==='ready'?(d.on?'Ready.':'Ready, but it only looks at pictures in which something moved: switch "Notice movement" on.')+did+(c.problem?' The last picture could not be looked at: '+esc(c.problem):''):
     'Off, because: '+esc(c.reason||'it could not be started.')+' Switch it off and on to try again.';
   const sizes=[1,2,3,5,8,10,15,20,30,50];
