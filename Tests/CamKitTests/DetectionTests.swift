@@ -5,6 +5,20 @@ import XCTest
 @testable import CamKit
 
 final class DetectionTests: XCTestCase {
+    func testAnAddressCannotCarryASecondRequestAndATokenCannotBecomeATag() {
+        // a line break hidden in a detector's address is refused before anything is sent (the address is a port nobody listens on)
+        for bad in ["http://127.0.0.1:9/x%0d%0aHost:%20other", "http://127.0.0.1:9/a%20b", "http://127.0.0.1:9/%00"] {
+            guard case .failed(let why) = ObjectDetector.detect(address: bad, jpeg: Data([0xff, 0xd8]), timeout: 1) else { return XCTFail(bad) }
+            XCTAssertEqual(why, "That is not an address.", bad)
+        }
+        // the same in a camera's address when it is asked to describe itself
+        XCTAssertEqual(CameraLogin.describe("rtsp://127.0.0.1:9/live\r\nX: y", nil).status, 0)
+        XCTAssertEqual(CameraLogin.describe("rtsp://127.0.0.1:9/li ve", nil).status, 0)
+        // what a camera calls a preset stays text inside the request it is put into
+        XCTAssertEqual(xmlText("1</PresetToken><Evil a=\"b\">&"), "1&lt;/PresetToken&gt;&lt;Evil a=\"b\"&gt;&amp;")
+        XCTAssertEqual(xmlText("Profile_1"), "Profile_1")
+    }
+
     private func frame(_ w: Int, _ h: Int, fill: UInt8 = 100, block: (Int, Int, Int, Int)? = nil, noise: Bool = false) -> [UInt8] {
         var f = [UInt8](repeating: fill, count: w * h)
         if noise { for i in 0..<f.count { f[i] = UInt8(clamping: Int(fill) + (i * 7919 % 5) - 2) } }

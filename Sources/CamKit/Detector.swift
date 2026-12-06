@@ -29,6 +29,8 @@ public enum ObjectDetector {
         var base = u.path
         while base.hasSuffix("/") { base.removeLast() }
         let path = base.hasSuffix("/v1/vision/detection") ? base : base + "/v1/vision/detection"
+        // the address goes into the request as it is: one with a line break or a space in it could carry a second request
+        guard !(path + host).unicodeScalars.contains(where: { $0.value < 0x21 || $0.value == 0x7f }) else { return .failed("That is not an address.") }
         let boundary = "camdwell" + randomHex(8)
         var body = Data()
         func field(_ name: String, _ value: String) { body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8)) }

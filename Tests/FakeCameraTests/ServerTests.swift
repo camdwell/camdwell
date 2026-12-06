@@ -108,6 +108,36 @@ struct ServerTests {
         return out
     }
 
+    @Test("two first visitors cannot both choose the password, the page says what a browser may load, and a request has to arrive in time", .timeLimit(.minutes(1)))
+    func hardening() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        // six visitors choose a password at the same moment: one of them does, the rest are told it is chosen
+        let codes = Counted()
+        let g = DispatchGroup()
+        for i in 0..<6 {
+            g.enter()
+            Thread.detachNewThread {
+                let body = "{\"password\":\"test-first-\(i)-\(randomToken(6))\"}"
+                let a = s.ask("POST", "/api/setup", raw: Data("POST /api/setup HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)".utf8))
+                codes.add(a.status); g.leave()
+            }
+        }
+        g.wait()
+        #expect(codes.all.filter { $0 == 200 }.count == 1 && codes.all.filter { $0 == 409 }.count == 5, "\(codes.all)")
+
+        let page = s.get("/")
+        #expect(page.head.contains("Content-Security-Policy: default-src 'self'") && page.head.contains("frame-ancestors 'none'"))
+        #expect(!s.get("/favicon.svg").head.contains("Content-Security-Policy"))
+
+        // a request whose head never finishes is let go after ten seconds, not kept for as long as its sender likes
+        let began = Date()
+        let slow = s.ask("GET", "/", raw: Data("GET / HTTP/1.1\r\nHost: 127".utf8), seconds: 25)
+        let took = Date().timeIntervalSince(began)
+        #expect(slow.status == 0 && took > 8 && took < 14, "\(slow.status) after \(took) s")
+        #expect(s.get("/").status == 200)
+    }
+
     @Test("the first visitor chooses the password; after that every door needs it", .timeLimit(.minutes(1)))
     func doors() throws {
         let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
@@ -747,4 +777,12 @@ struct ServerTests {
             return false
         }
     }
+}
+
+/// Numbers gathered from several threads at once.
+final class Counted: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list = [Int]()
+    func add(_ n: Int) { lock.lock(); list.append(n); lock.unlock() }
+    var all: [Int] { lock.lock(); defer { lock.unlock() }; return list }
 }

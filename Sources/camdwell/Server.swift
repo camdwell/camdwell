@@ -363,6 +363,9 @@ final class Server {
     /// Wrong passwords, counted per remote address (the socket's own, never a header the caller can set) and over the whole server.
     private var strikes = [String: (times: [Double], until: Double)]()
     private var allStrikes = [Double]()
+    private var hashWaiting = 0                     // sign-ins waiting for their password to be worked out
+    private let hashTurn = DispatchSemaphore(value: 1)
+    private var muxBusy = 0                         // threads feeding walls of cameras just now
     /// The newest turn-and-zoom order of each camera, and the lock that lets one at a time reach it: an older order that
     /// was overtaken while it waited is not sent at all.
     private var ptzOrder = [String: Int](), ptzGate = [String: NSLock]()
@@ -661,6 +664,18 @@ final class Server {
     }
     func fail(_ r: Request, _ status: String, _ why: String) { json(r, ["error": why], status: status) }
 
+    /// What a browser may do with the page: everything comes from this server (the page's own script and style are written into
+    /// it), nothing may frame it, and nothing in it can be pointed at another site.
+    static let pagePolicy = "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        + "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+    /// Whether a host is a numbered address on a private network: 10.x, 172.16 to 172.31, 192.168.x, the range VPNs such as
+    /// Tailscale hand out (100.64 to 100.127), or this machine itself.
+    static func homely(_ host: String) -> Bool {
+        guard let a = ipValue(host) else { return false }
+        return a >> 24 == 10 || a >> 20 == (172 << 4 | 1) || a >> 16 == (192 << 8 | 168) || a >> 22 == (100 << 2 | 1) || a >> 24 == 127
+    }
+
     private func token(_ r: Request) -> String? {
         for part in (r.headers["cookie"] ?? "").split(separator: ";") {
             let kv = part.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1)
@@ -681,25 +696,45 @@ final class Server {
     }
     private func signedIn(_ r: Request) -> Bool { role(r) != nil }
 
-    /// Whether this address has used up its wrong passwords (five, then five minutes' wait), or the whole server has seen
-    /// far too many from everywhere at once (the backstop against a guesser who changes address).
-    private func locked(_ r: Request) -> Bool {
-        let now = Date().timeIntervalSince1970
-        lock.lock(); defer { lock.unlock() }
-        allStrikes.removeAll { $0 < now - 300 }
-        return now < (strikes[r.from]?.until ?? 0) || allStrikes.count >= 40
-    }
-    private func wrongPassword(_ r: Request) {
+    /// Counts one try at a password from this address, before the password is worked out: five tries in five minutes, then five
+    /// minutes' wait. Counting first means a burst of guesses sent at once cannot all slip past the limit. A right password
+    /// wipes the count. False when the address has to wait.
+    private func admit(_ r: Request) -> Bool {
         let now = Date().timeIntervalSince1970
         lock.lock(); defer { lock.unlock() }
         // old counts fade after five minutes, and the table cannot grow without end
         if strikes.count > 2000 { strikes = strikes.filter { $0.value.until > now || ($0.value.times.last ?? 0) > now - 300 } }
         var e = strikes[r.from] ?? (times: [], until: 0)
+        if now < e.until { return false }
         e.times.removeAll { $0 < now - 300 }
         e.times.append(now)
         if e.times.count >= 5 { e.times = []; e.until = now + 300 }
         strikes[r.from] = e
+        return true
+    }
+    private func rightPassword(_ r: Request) { lock.lock(); strikes[r.from] = nil; lock.unlock() }
+    private func wrongPassword(_ r: Request) {
+        let now = Date().timeIntervalSince1970
+        lock.lock(); defer { lock.unlock() }
+        allStrikes.removeAll { $0 < now - 300 }
         allStrikes.append(now)
+    }
+    /// Works a sign-in's passwords out, one sign-in at a time, so that guesses sent together cannot keep every core busy.
+    /// When wrong passwords are arriving from many addresses at once (forty in five minutes), each sign-in is also made to
+    /// wait three seconds: a guesser who changes address is slowed to a crawl, and the owner can still get in. nil when
+    /// too many are already waiting their turn.
+    private func workedOut<T>(_ work: () -> T) -> T? {
+        let now = Date().timeIntervalSince1970
+        lock.lock()
+        if hashWaiting >= 8 { lock.unlock(); return nil }
+        hashWaiting += 1
+        allStrikes.removeAll { $0 < now - 300 }
+        let slow = allStrikes.count >= 40
+        lock.unlock()
+        hashTurn.wait()
+        defer { hashTurn.signal(); lock.lock(); hashWaiting -= 1; lock.unlock() }
+        if slow { Thread.sleep(forTimeInterval: 3) }
+        return work()
     }
 
     private func newSession(_ r: Request, viewer: Bool = false) -> [String] {
@@ -749,7 +784,7 @@ final class Server {
         let s = store.current()
         let needsSetup = s.passwordHash.isEmpty
         switch (r.method, r.path) {
-        case ("GET", "/"): send(r, type: "text/html; charset=utf-8", Data(Web.page.utf8)); return
+        case ("GET", "/"): send(r, type: "text/html; charset=utf-8", extra: [Server.pagePolicy], Data(Web.page.utf8)); return
         case ("GET", "/favicon.svg"), ("GET", "/favicon.ico"): send(r, type: "image/svg+xml", extra: ["Cache-Control: public, max-age=86400"], Data(Web.icon.utf8)); return
         case ("GET", "/api/state"):
             let who = needsSetup ? nil : role(r)
@@ -765,8 +800,10 @@ final class Server {
             guard needsSetup else { fail(r, "409 Conflict", "A password has already been chosen."); return }
             let p = body(r)["password"] as? String ?? ""
             guard p.count >= 8 else { fail(r, "400 Bad Request", "Choose a password of at least 8 characters."); return }
-            let salt = randomHex(16)
-            store.updateSettings { $0.salt = salt; $0.passwordHash = passwordHash(p, salt: salt); $0.sessions = []; $0.logins = [] }
+            let salt = randomHex(16), hash = passwordHash(p, salt: salt)
+            var won = false                 // decided where the settings are changed, so two first visitors at one moment cannot both win
+            store.updateSettings { if $0.passwordHash.isEmpty { $0.salt = salt; $0.passwordHash = hash; $0.sessions = []; $0.logins = []; won = true } }
+            guard won else { fail(r, "409 Conflict", "A password has already been chosen."); return }
             json(r, ["ok": true], extra: newSession(r)); return
         case ("GET", _) where r.path.hasPrefix("/still/") && r.path.hasSuffix(".jpg") && stillKeyFits(r):
             // another system's door to a picture of the moment: its own key, and nothing else is opened by it
@@ -775,17 +812,20 @@ final class Server {
             // the tracker's door: no session, the rule's token is the key (as with Surveillance Station)
             hookIntake(r); return
         case ("POST", "/api/signin"):
-            if locked(r) { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
+            guard admit(r) else { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
             let p = body(r)["password"] as? String ?? ""
             // both are worked out every time, so how long a wrong password takes does not say whether a watching password exists
-            let asOwner = sameText(passwordHash(p, salt: s.salt), s.passwordHash)
             let vh = s.viewerHash ?? ""
-            let asViewer = sameText(passwordHash(p, salt: s.viewerSalt ?? "none"), vh.isEmpty ? "-" : vh) && !vh.isEmpty
+            guard let fits = workedOut({ (sameText(passwordHash(p, salt: s.salt), s.passwordHash),
+                                         sameText(passwordHash(p, salt: s.viewerSalt ?? "none"), vh.isEmpty ? "-" : vh) && !vh.isEmpty) }) else {
+                fail(r, "429 Too Many Requests", "Too many sign-ins at once. Try again in a moment."); return
+            }
+            let asOwner = fits.0, asViewer = fits.1
             if !needsSetup, asOwner {
-                lock.lock(); strikes[r.from] = nil; lock.unlock()
+                rightPassword(r)
                 json(r, ["ok": true], extra: newSession(r))
             } else if !needsSetup, asViewer {
-                lock.lock(); strikes[r.from] = nil; lock.unlock()
+                rightPassword(r)
                 json(r, ["ok": true, "viewer": true], extra: newSession(r, viewer: true))
             } else {
                 wrongPassword(r)
@@ -1067,8 +1107,9 @@ final class Server {
         case ("POST", "/api/password"):
             let b = body(r), cur = store.current()
             // a stolen session must not be able to guess the password here either
-            if locked(r) { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
+            guard admit(r) else { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
             guard sameText(passwordHash(b["old"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { wrongPassword(r); fail(r, "401 Unauthorized", "The current password is not right."); return }
+            rightPassword(r)
             guard let n = b["new"] as? String, n.count >= 8 else { fail(r, "400 Bad Request", "Choose a password of at least 8 characters."); return }
             let salt = randomHex(16)
             guard !sameText(passwordHash(n, salt: cur.viewerSalt ?? ""), cur.viewerHash ?? "-") else { fail(r, "400 Bad Request", "That is the watching password. Choose another."); return }
@@ -1078,8 +1119,9 @@ final class Server {
             // The watching password: {"current": the owner's password, "password": the new one, or "" for none}.
             // Whoever watched with the old one is signed out.
             let b = body(r), cur = store.current()
-            if locked(r) { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
+            guard admit(r) else { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
             guard sameText(passwordHash(b["current"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { wrongPassword(r); fail(r, "401 Unauthorized", "The current password is not right."); return }
+            rightPassword(r)
             let n = b["password"] as? String ?? ""
             if n.isEmpty {
                 store.updateSettings { $0.viewerSalt = nil; $0.viewerHash = nil; $0.logins?.removeAll { $0.viewer ?? false } }
@@ -1390,7 +1432,15 @@ final class Server {
     }
 
     /// The folder of recordings another recorder keeps (a Synology Surveillance Station's shared folder, read only).
-    private lazy var archive: RecordedArchive? = RecordedArchive(root: store.current().archive ?? "/mnt/surveillance")
+    private var archive: RecordedArchive? {
+        archiveLock.lock(); defer { archiveLock.unlock() }      // asked for by many browsers at once: made once, under a lock
+        if let made = archiveMade { return made }
+        let a = RecordedArchive(root: store.current().archive ?? "/mnt/surveillance")
+        archiveMade = .some(a)
+        return a
+    }
+    private var archiveMade: RecordedArchive??
+    private let archiveLock = NSLock()
 
     /// A place in Camdwell's own full-quality recording of a camera, when it holds that moment.
     private func fullAt(_ id: String, _ t: Double) -> VaultCursor? {
@@ -1496,7 +1546,9 @@ final class Server {
             return .failure(RecorderProblem(status: "404 Not Found", message: "That camera's recorder is not described well enough to ask it."))
         }
         if StreamRelay.answers(host: host) { return .success(RecorderSource(url: direct, creds: Credentials(user: user, password: pass, allowPlain: true), borrowed: nil)) }
-        guard let live = URL(string: cam.subURL), let relay = live.host, StreamRelay.isRelay(relay), var c = URLComponents(url: direct, resolvingAgainstBaseURL: false) else {
+        // the recorder's login is handed to the relay, so the relay has to be a machine on a private network (home, or a VPN's
+        // own addresses): a camera list from elsewhere cannot name some other machine and be sent the login
+        guard let live = URL(string: cam.subURL), let relay = live.host, Server.homely(relay), StreamRelay.isRelay(relay), var c = URLComponents(url: direct, resolvingAgainstBaseURL: false) else {
             return .failure(RecorderProblem(status: "502 Bad Gateway", message: "The recorder cannot be reached from this server."))
         }
         c.user = user; c.password = pass
@@ -1582,6 +1634,10 @@ final class Server {
         // a camera that is not here keeps its place (the page matches pieces to tiles by position) and is told so
         let ids = Array((r.query["ids"] ?? "").split(separator: ",", omittingEmptySubsequences: false).map(String.init).prefix(64))
         guard !ids.isEmpty, ids != [""] else { fail(r, "404 Not Found", "No cameras were asked for."); return }
+        // every camera in a wall has a thread of its own: all the walls together may have 600, so that one sign-in cannot start thousands
+        lock.lock(); let room = muxBusy + ids.count <= 600; if room { muxBusy += ids.count }; lock.unlock()
+        guard room else { fail(r, "503 Service Unavailable", "Too many cameras are being watched at once."); return }
+        defer { lock.lock(); muxBusy -= ids.count; lock.unlock() }
         let t = moment(r), rate = speed(r), full = r.query["q"] == "full"
         guard tcpWrite(r.fd, Data("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n".utf8)) else { return }
         let wl = NSLock()
@@ -1802,17 +1858,32 @@ final class Server {
         log("Camdwell is serving on port \(port)")
         let cl = NSLock()
         var open = 0
+        var asking = [String: Int]()        // connections whose request has not fully arrived yet, by address
         while let c = acceptTCP(l) {
-            // a flood of connections must not be able to exhaust the machine: beyond 150 at once, new ones are turned away
-            cl.lock(); let busy = open >= 150; if !busy { open += 1 }; cl.unlock()
+            // a flood of connections must not be able to exhaust the machine: beyond 150 at once, new ones are turned away,
+            // and so is an address that already has 24 requests it has not finished sending
+            cl.lock(); let busy = open >= 150 || (asking[c.from] ?? 0) >= 24; if !busy { open += 1; asking[c.from, default: 0] += 1 }; cl.unlock()
             if busy { _ = tcpWrite(c.fd, Data("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".utf8)); tcpClose(c.fd); continue }
             Thread.detachNewThread { [self] in
-                defer { tcpClose(c.fd); cl.lock(); open -= 1; cl.unlock() }
+                var arrived = false
+                func hasArrived() {
+                    if arrived { return }
+                    arrived = true
+                    cl.lock(); if let n = asking[c.from] { asking[c.from] = n > 1 ? n - 1 : nil }; cl.unlock()
+                }
+                defer { hasArrived(); tcpClose(c.fd); cl.lock(); open -= 1; cl.unlock() }
+                // the whole request has to arrive in time (ten seconds for its head, twenty more for what follows), however
+                // slowly its bytes are sent: a caller that dribbles them cannot hold a place for hours
+                var by = Date().timeIntervalSince1970 + 10
+                func more() -> Data? {
+                    let left = by - Date().timeIntervalSince1970
+                    return left > 0 ? tcpRead(c.fd, timeout: min(15, left)) : nil
+                }
                 var buf = Data()
                 let sep = Data("\r\n\r\n".utf8)
                 var headEnd: Range<Data.Index>?
                 while headEnd == nil, buf.count < 65536 {
-                    guard let d = tcpRead(c.fd) else { return }
+                    guard let d = more() else { return }
                     buf.append(d); headEnd = buf.range(of: sep)
                 }
                 guard let he = headEnd else { return }
@@ -1822,7 +1893,9 @@ final class Server {
                 // a length below nothing must not get through: it would stop the whole program when the body is cut to it
                 let need = max(0, min(Int(headers["content-length"] ?? "0") ?? 0, 1_000_000))
                 var body = Data(buf[he.upperBound...])
-                while body.count < need { guard let d = tcpRead(c.fd) else { return }; body.append(d) }
+                by = Date().timeIntervalSince1970 + 20
+                while body.count < need { guard let d = more() else { return }; body.append(d) }
+                hasArrived()
                 let parts = (lines.first ?? "").split(separator: " ")
                 guard parts.count >= 2 else { return }
                 let target = String(parts[1]).split(separator: "?", maxSplits: 1)

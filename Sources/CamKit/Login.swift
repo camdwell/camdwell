@@ -17,6 +17,8 @@ public enum CameraLogin {
 
     /// Asks an RTSP address to describe itself, logging in if asked. Returns the status (0 = no answer) and the video codec found.
     public static func describe(_ url: String, _ c: Credentials?) -> (status: Int, codec: String?) {
+        // the address is written into the request as it is, so one with a line break or a space in it is not an address
+        guard !url.unicodeScalars.contains(where: { $0.value < 0x21 || $0.value == 0x7f }) else { return (0, nil) }
         guard let u = URL(string: url), let host = u.host, let ip = ipValue(host), var conn = TCPConn(ip, UInt16(u.port ?? 554)) else { return (0, nil) }
         var auth: AuthChallenge?
         var text = ""

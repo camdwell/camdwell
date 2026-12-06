@@ -260,20 +260,20 @@ public final class OnvifClient {
     @discardableResult public func move(service: URL, profile: String, pan: Double, tilt: Double, zoom: Double, timeout: Double? = nil) -> Bool {
         prepareClock()
         let limit = timeout.map { "<Timeout>PT\(max(1, Int($0.rounded())))S</Timeout>" } ?? ""
-        let r = call(service, "<ContinuousMove xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(profile)</ProfileToken><Velocity><tt:PanTilt x=\"\(pan)\" y=\"\(tilt)\"/><tt:Zoom x=\"\(zoom)\"/></Velocity>\(limit)</ContinuousMove>")
+        let r = call(service, "<ContinuousMove xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(xmlText(profile))</ProfileToken><Velocity><tt:PanTilt x=\"\(pan)\" y=\"\(tilt)\"/><tt:Zoom x=\"\(zoom)\"/></Velocity>\(limit)</ContinuousMove>")
         return r.status == 200 && !r.xml.contains("Fault")
     }
 
     @discardableResult public func stop(service: URL, profile: String) -> Bool {
         prepareClock()
-        let r = call(service, "<Stop xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(profile)</ProfileToken><PanTilt>true</PanTilt><Zoom>true</Zoom></Stop>")
+        let r = call(service, "<Stop xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(xmlText(profile))</ProfileToken><PanTilt>true</PanTilt><Zoom>true</Zoom></Stop>")
         return r.status == 200 && !r.xml.contains("Fault")
     }
 
     /// The views saved in the camera.
     public func presets(service: URL, profile: String) -> [Preset] {
         prepareClock()
-        let r = call(service, "<GetPresets xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(profile)</ProfileToken></GetPresets>")
+        let r = call(service, "<GetPresets xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(xmlText(profile))</ProfileToken></GetPresets>")
         if ProcessInfo.processInfo.environment["CAMDWELL_DEBUG"] != nil {
             let body = r.xml.range(of: "GetPresetsResponse").map { String(r.xml[$0.lowerBound...].prefix(700)) } ?? String(r.xml.prefix(300))
             FileHandle.standardError.write(Data(("presets xml: " + body + "\n").utf8))
@@ -306,7 +306,7 @@ public final class OnvifClient {
 
     @discardableResult public func goto(service: URL, profile: String, preset: String) -> Bool {
         prepareClock()
-        let r = call(service, "<GotoPreset xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(profile)</ProfileToken><PresetToken>\(preset)</PresetToken></GotoPreset>")
+        let r = call(service, "<GotoPreset xmlns=\"http://www.onvif.org/ver20/ptz/wsdl\"><ProfileToken>\(xmlText(profile))</ProfileToken><PresetToken>\(xmlText(preset))</PresetToken></GotoPreset>")
         return r.status == 200 && !r.xml.contains("Fault")
     }
 
@@ -374,4 +374,9 @@ public enum PTZProbe {
         }
         return .unreachable
     }
+}
+
+/// A name or token as it may stand between two XML tags: what a camera or a person supplied cannot become a tag of its own.
+func xmlText(_ s: String) -> String {
+    s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
 }
