@@ -750,6 +750,7 @@ final class Server {
         let needsSetup = s.passwordHash.isEmpty
         switch (r.method, r.path) {
         case ("GET", "/"): send(r, type: "text/html; charset=utf-8", Data(Web.page.utf8)); return
+        case ("GET", "/favicon.svg"), ("GET", "/favicon.ico"): send(r, type: "image/svg+xml", extra: ["Cache-Control: public, max-age=86400"], Data(Web.icon.utf8)); return
         case ("GET", "/api/state"):
             let who = needsSetup ? nil : role(r)
             let ok = who != nil

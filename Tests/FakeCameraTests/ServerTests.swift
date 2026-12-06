@@ -265,6 +265,14 @@ struct ServerTests {
         #expect(s.get("/api/full").json["on"] as? Bool == false)                // off until a folder is chosen
         let page = String(decoding: s.get("/").body, as: UTF8.self)
         #expect(page.contains("Full-quality recording") && page.contains("/api/full"))
+        // the page names its small picture, and the server hands it over to a browser that has not signed in
+        #expect(page.contains("href=\"/favicon.svg\""))
+        for path in ["/favicon.svg", "/favicon.ico"] {
+            let icon = s.ask("GET", path, raw: Data("GET \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".utf8))   // no cookie
+            #expect(icon.status == 200 && String(decoding: icon.body, as: UTF8.self).hasPrefix("<svg"), "\(path)")
+        }
+        // Settings can say which model is in use: nothing while recognition is off
+        #expect((s.get("/api/detection").json["recognise"] as? [String: Any])?["model"] as? String == "")
 
         // a folder that is not there is not made: a share has to be connected first
         let folder = s.data.appendingPathComponent("share")

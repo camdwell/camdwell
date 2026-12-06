@@ -2,7 +2,7 @@ import Foundation
 import CamKit
 import CamDetect
 
-/// Recognising people, vehicles, cats and dogs with the server's own detector (YOLOX-Tiny, run by ONNX Runtime).
+/// Recognising people, vehicles, cats and dogs with the server's own detector (a YOLOX model, run by ONNX Runtime).
 ///
 /// It is off unless switched on. It adds no decoder: it is handed the pictures the movement detector already has
 /// (about one a second per camera), and only those in which something moved. It looks at a square part of the
@@ -36,6 +36,7 @@ final class Recogniser {
     private var figures = RecognitionFigures()
     private var problem = ""
     private var version = ""
+    private var model = ""                  // the model in use, as a person would name it; empty until the detector is ready
     /// The one worker. The detector, and what is remembered between pictures, are touched only here.
     private let work = DispatchQueue(label: "recognise", qos: .utility)
     private var detector: BuiltInDetector?
@@ -51,8 +52,8 @@ final class Recogniser {
 
     init(folder: URL) { self.folder = folder }
 
-    struct Report { let state: State; let figures: RecognitionFigures; let problem: String; let version: String }
-    var report: Report { lock.lock(); defer { lock.unlock() }; return Report(state: state, figures: figures, problem: problem, version: version) }
+    struct Report { let state: State; let figures: RecognitionFigures; let problem: String; let version: String; let model: String }
+    var report: Report { lock.lock(); defer { lock.unlock() }; return Report(state: state, figures: figures, problem: problem, version: version, model: model) }
 
     func made(_ label: String) { lock.lock(); figures.events[label, default: 0] += 1; lock.unlock() }
 
@@ -83,21 +84,26 @@ final class Recogniser {
             work.async { [self] in
                 lock.lock()
                 guard g == gen else { lock.unlock(); return }           // switched off, or on again, meanwhile
-                var model = "YOLOX-Tiny"
                 switch outcome {
                 case .success(let d):
                     detector = d; version = d.version; state = .ready; problem = ""
-                    // a model the person named is said by its file's name and the size of picture it takes
-                    if let named = ProcessInfo.processInfo.environment[DetectorFiles.modelVariable], !named.isEmpty {
-                        model = "\(URL(fileURLWithPath: named).lastPathComponent), \(d.shape.width) x \(d.shape.height)"
-                    }
-                case .failure(let f): detector = nil; state = .failed(f.description)
+                    model = Recogniser.title(named: ProcessInfo.processInfo.environment[DetectorFiles.modelVariable], width: d.shape.width, height: d.shape.height)
+                case .failure(let f): detector = nil; model = ""; state = .failed(f.description)
                 }
-                let now = state
+                let now = state, model = model
                 lock.unlock()
                 if case .failed(let why) = now { log("Recognition is off: " + why) } else { log("Recognition is ready (ONNX Runtime \(version), \(model))") }
             }
         }
+    }
+
+    /// What the model in use is called, for the log and for Settings: the usual one by its name, a choice by its name and the size
+    /// of picture it takes, and a file the person named by the file's name and that size.
+    static func title(named: String?, width: Int, height: Int) -> String {
+        let key = (named ?? "").trimmingCharacters(in: .whitespaces)
+        if key.isEmpty { return "YOLOX-Tiny" }
+        let known = ["yolox-tiny": "YOLOX-Tiny", "yolox-s": "YOLOX-S"]
+        return "\(known[key.lowercased()] ?? URL(fileURLWithPath: key).lastPathComponent), \(width) x \(height)"
     }
 
     /// Hands over one picture in which something moved. Returns at once, whatever the detector is doing.
@@ -200,7 +206,7 @@ extension Server {
         case .ready: state = "ready"
         case .failed(let why): state = "failed"; reason = why
         }
-        return ["on": s.on, "state": state, "reason": reason, "problem": r.problem, "library": r.version,
+        return ["on": s.on, "state": state, "reason": reason, "problem": r.problem, "library": r.version, "model": r.model,
                 "looked": r.figures.looked, "dropped": r.figures.dropped, "still": r.figures.still, "ms": (r.figures.average * 10).rounded() / 10, "events": r.figures.events,
                 "cameras": store.all().filter { !($0.liveOnly ?? false) }.map { c in
                     ["id": c.id, "name": c.name, "on": !s.not.contains(c.id), "size": s.sizes[c.id] ?? RecogniseSettings.usualSize] as [String: Any] }]

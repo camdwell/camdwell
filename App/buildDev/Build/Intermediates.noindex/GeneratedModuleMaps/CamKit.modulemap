@@ -1,4 +1,0 @@
-module CamKit {
-header "CamKit-Swift.h"
-export *
-}

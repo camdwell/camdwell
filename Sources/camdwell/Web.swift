@@ -1,7 +1,7 @@
 /// The whole web interface: one page, nothing loaded from anywhere else.
 enum Web {
     static let page = #"""
-<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Camdwell</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Camdwell</title><link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
 <style>
 :root{color-scheme:dark;--bg:#0b0c0e;--card:#17181b;--line:#2a2c30;--text:#e8eaed;--dim:#9aa0a6;--accent:#8ab4f8;--ok:#6fd08c;--warn:#f6ae5c}
@@ -228,7 +228,7 @@ let rcTimer=0;
 function recogniseSection(d){
   const c=d.recognise||{},n=(c.looked||0).toLocaleString();
   const did=c.looked?' '+n+' pictures looked at, '+c.ms+' ms each on average'+(c.dropped?', '+c.dropped.toLocaleString()+' passed over because it was busy':'')+(c.still?', '+c.still.toLocaleString()+' times a thing was left unsaid because it was still where it was':'')+'.':'';
-  const st=!c.on?'Off.':c.state==='fetching'?'Fetching the detector and getting it ready…':c.state==='ready'?(d.on?'Ready.':'Ready, but it only looks at pictures in which something moved: switch "Notice movement" on.')+did+(c.problem?' The last picture could not be looked at: '+esc(c.problem):''):
+  const st=!c.on?'Off.':c.state==='fetching'?'Fetching the detector and getting it ready…':c.state==='ready'?(d.on?'Ready.':'Ready, but it only looks at pictures in which something moved: switch "Notice movement" on.')+did+(c.model?' The model is '+esc(c.model)+'.':'')+(c.problem?' The last picture could not be looked at: '+esc(c.problem):''):
     'Off, because: '+esc(c.reason||'it could not be started.')+' Switch it off and on to try again.';
   const sizes=[1,2,3,5,8,10,15,20,30,50];
   return '<div class="field"><span>Recognise people, vehicles and animals</span><label><input type="checkbox" id="rcOn" '+(c.on?'checked':'')+'> '+(c.on?'on':'off')+'</label></div>'+
@@ -236,7 +236,7 @@ function recogniseSection(d){
     (c.on&&(c.cameras||[]).length?'<div class="rows" style="max-height:30vh">'+c.cameras.map(x=>{const pc=Math.round(x.size*100),all=sizes.includes(pc)?sizes:sizes.concat(pc).sort((a,b)=>a-b);
       return '<div class="row"><label><input type="checkbox" data-rc-cam="'+esc(x.id)+'" '+(x.on?'checked':'')+'> '+esc(x.name)+'</label><span class="sp"></span><select data-rc-size="'+esc(x.id)+'" title="How tall a person, vehicle or animal must be, as a share of the picture\'s height, to count" aria-label="Smallest size for '+esc(x.name)+'" '+(x.on?'':'disabled')+'>'+
         all.map(v=>'<option value="'+v+'" '+(v===pc?'selected':'')+'>at least '+v+'% tall</option>').join('')+'</select></div>'}).join('')+'</div>':'')+
-    '<p>Optional, and needs no other program: Camdwell itself tells people, vehicles, cats and dogs apart, on this machine. It looks only at pictures in which something moved, on the cameras ticked here, and marks what it finds on the timeline and in Events as <i>built-in</i>. The first time it is switched on it fetches what it needs (ONNX Runtime and the YOLOX-Tiny model, about 30 MB) into Camdwell\'s folder.</p>';
+    '<p>Optional, and needs no other program: Camdwell itself tells people, vehicles, cats and dogs apart, on this machine. It looks only at pictures in which something moved, on the cameras ticked here, and marks what it finds on the timeline and in Events as <i>built-in</i>. The first time it is switched on it fetches what it needs (ONNX Runtime and a YOLOX model, a few tens of megabytes) into Camdwell\'s folder.</p>';
 }
 function goTo(t){const start=recInfo?Math.min(recInfo.start,recInfo.now-60):0;mode={past:true,t:Math.max(start,Math.min(t,Date.now()/1000-3)),rate:1,paused:false};wall()}
 const words=e=>{const k=Object.keys(e.labels).sort((a,b)=>e.labels[b]-e.labels[a]);return k.length?k.map(l=>'<span class="tag">'+esc(l)+'</span>').join('')+(e.source&&e.source!=='movement'?'<small class="src">'+esc(e.source)+'</small>':''):'<span class="tag m">movement</span>'};
@@ -652,5 +652,26 @@ async function refresh(){try{state=await api('/api/state');watchOnly(state)}catc
   if(state.needsSetup)passwordScreen(true);else if(!state.signedIn)passwordScreen(false);else wall()}
 refresh();
 </script></body></html>
+"""#
+}
+
+extension Web {
+    /// The page's small picture in a browser's tab: the same one as camdwell.com's.
+    static let icon = #"""
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<rect width="1024" height="1024" rx="224" fill="#0a1230"/>
+<g transform="translate(512 512) scale(1.12) translate(-512 -538)">
+<polygon points="145,455 330,200 700,410 510,665" fill="#132a5e"/>
+<polygon points="145,455 510,665 510,875 145,660" fill="#1a3876"/>
+<polygon points="510,665 700,410 880,455 880,665 510,875" fill="#152f66"/>
+<polygon points="211,435 344,252 432,302 299,486" fill="#f5a623"/><polygon points="321,498 454,315 541,365 408,549" fill="#f5a623"/><polygon points="430,561 563,378 651,428 518,612" fill="#f5a623"/>
+<g fill="none" stroke="#5cc0ff" stroke-width="34" stroke-linejoin="round" stroke-linecap="round">
+<polygon points="145,455 330,200 700,410 510,665"/>
+<polyline points="700,410 880,455 880,665 510,875 145,660 145,455"/>
+<line x1="510" y1="665" x2="510" y2="875"/>
+</g>
+<circle cx="510" cy="748" r="46" fill="#ff8528"/>
+</g>
+</svg>
 """#
 }
