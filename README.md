@@ -58,9 +58,11 @@ Expect rough edges and please report what does not work.
 - **Rules and detections from outside (Linux server).** Another program that spots people, vehicles or animals can
   mark them on a camera's timeline, with a picture, and Camdwell can tell another address about each one. The
   pictures are kept in a library of their own. See [Rules and snapshots](#rules-and-snapshots-linux-server).
-- **People and animals recognised** (optional). The Mac app uses macOS's own recognition for people, cats and
-  dogs. The Linux server can ask an object-detection service you run yourself (any that answers the DeepStack
-  request, such as CodeProject.AI Server, on a machine with a graphics card if you want speed).
+- **People, vehicles and animals recognised** (optional). The Mac app uses macOS's own recognition for people, cats
+  and dogs. The Linux server recognises people, vehicles, cats and dogs by itself, on the processor, where the
+  picture moved (Settings, Movement and objects); the recognition library and model are downloaded and checked the
+  first time. It can also ask an object-detection service you run yourself (any that answers the DeepStack
+  request, such as CodeProject.AI Server).
 - **Health warnings** when a camera drops out or sends video that will not play smoothly.
 
 ## Ways to run it
@@ -79,8 +81,8 @@ More help is in the [wiki](https://github.com/camdwell/camdwell/wiki): camera se
 ### Linux
 
 Download `camdwell-<version>-linux-x86_64.tar.gz` from the
-[latest release](https://github.com/camdwell/camdwell/releases/latest). The Linux server is at version 0.4.3 (release
-0.4.4 changed only the Mac app), so the file is named `camdwell-0.4.3-linux-x86_64.tar.gz`. Then:
+[latest release](https://github.com/camdwell/camdwell/releases/latest). The Linux server has its own version number
+(0.5.2 in release 0.5.12), so the file is named `camdwell-0.5.2-linux-x86_64.tar.gz`. Then:
 
     tar xzf camdwell-*-linux-x86_64.tar.gz
     cd camdwell-*-linux-x86_64

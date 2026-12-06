@@ -1,7 +1,7 @@
-# Camdwell server NEXT (draft)
+# Camdwell 0.5.12: Linux server 0.5.2 and Mac app 0.5.12 (ready, not yet released)
 
-This is a draft for the next server release. The version number is not chosen yet. Nothing here has been
-released.
+The full notes for release 0.5.12. The short version is the GitHub release text. Nothing here is released until
+that release is published.
 
 ## In short
 
@@ -45,6 +45,33 @@ The detail is in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
 - `GET /export/<id>.mp4?from=&to=` gives a stretch of up to an hour as one MP4 file, with the pictures and the
   camera's sound exactly as recorded. In the page, Save clip appears while you look back (it is hidden on narrow
   screens).
+
+### People, vehicles and animals recognised by the server
+
+- Switch it on in Settings, under Movement and objects, for all cameras or chosen ones. Camdwell looks only where
+  the picture moved, at that part's own size, and needs three looks to agree before it says anything. Things that
+  stand still (a parked car) are remembered and not announced again until they move. What it finds is marked on
+  the timeline as Camdwell's own, apart from detections that come from outside.
+- It runs on the processor and never takes more than half of one core. The recognition library (ONNX Runtime
+  1.31.1) and the model are downloaded the first time and checked against fixed fingerprints. Settings names the
+  model in use.
+- The usual model is YOLOX-Tiny. `CAMDWELL_DETECT_MODEL=yolox-s` in the service's environment chooses YOLOX-S
+  for a wide picture, which finds more small and parked vehicles and costs about twice the time per look.
+- Recognition is weakest at night.
+
+### A picture of each camera as it is now
+
+- `/still/<camera>.jpg` gives the latest picture of a camera. Signed in, it just works; for another system such
+  as Home Assistant, make a key in Settings and add it to the address.
+
+### Safer on the network
+
+- A request whose head takes more than 10 seconds, or whose body takes more than 20, is cut off, and one address
+  can have at most 24 unfinished requests.
+- Sign-in attempts are counted before the password is checked. Many wrong passwords slow further attempts down
+  (3 seconds each) instead of locking the account, so nobody can lock you out.
+- Camera and detector addresses with control characters are refused, ONVIF values are escaped, a relay must be on
+  a private network address, and the page carries a content security policy.
 
 ### Rules and detections from outside
 

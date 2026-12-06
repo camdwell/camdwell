@@ -1,13 +1,13 @@
 #!/bin/zsh
 # Builds the Linux server for release and makes the download: dist/camdwell-<version>-linux-x86_64.tar.gz
 # holding the program, the service file and install.sh, plus a .sha256 file beside it.
-# The build runs in the Debian 13 build container (CT 101 on the Proxmox host "pve"), which has Swift installed.
+# The build runs in the Debian 13 build container (CT 103 on the Proxmox host "pve"; CT 101 is the live server), which has Swift installed.
 #   tools/package-linux.sh
 set -e
 cd "$(dirname "$0")/.."
 VER=$(grep -o 'Camdwell server [0-9.]*' Sources/camdwell/main.swift | awk '{print $3}')
 NAME="camdwell-$VER-linux-x86_64"
-CT=101
+CT=103
 echo "building $NAME in container $CT"
 git archive --format=tar HEAD Package.swift Sources Tests packaging | ssh pve "cat > /tmp/camdwell-src.tar && pct push $CT /tmp/camdwell-src.tar /root/camdwell-src.tar"
 ssh pve "pct exec $CT -- bash -c '
