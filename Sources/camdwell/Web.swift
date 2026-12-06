@@ -601,7 +601,7 @@ function passwordScreen(first){
     '<label for="pw">'+(first?'New password (8 characters or more)':'Password')+'</label><input id="pw" name="password" type="password" autocomplete="'+(first?'new-password':'current-password')+'" required autofocus>'+(first?'<label for="pw2">The same password again</label><input id="pw2" type="password" autocomplete="new-password" required>':'')+
     '<button class="primary" id="go" type="submit">'+(first?'Continue':'Sign In')+'</button><div class="note" id="note" role="alert"></div></form>';
   $('#pwForm').onsubmit=async e=>{e.preventDefault();const p=$('#pw').value; if(first&&p!==$('#pw2').value){$('#note').textContent='The two passwords are not the same.';return}
-    $('#go').disabled=true;try{await api(first?'/api/setup':'/api/signin',{password:p});refresh()}catch(x){$('#note').textContent=x.message;$('#go').disabled=false}};
+    $('#go').disabled=true;try{await api(first?'/api/setup':'/api/signin',{password:p,remember:true});refresh()}catch(x){$('#note').textContent=x.message;$('#go').disabled=false}};
   $('#pw').focus();
 }
 async function signOut(){stopAll();try{await api('/api/signout',{})}catch(e){}refresh()}

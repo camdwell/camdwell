@@ -77,6 +77,7 @@ struct Settings: Codable {
     var recognise: Bool? = nil          // the server's own detector of people, vehicles, cats and dogs; nil = off (see Recognise.swift)
     var recogniseNot: [String]? = nil   // the cameras it leaves alone (by id); nil = it looks at every recorded camera
     var recogniseSize: [String: Double]? = nil      // camera -> how tall a thing must be, as a share of the picture's height; none = 0.05
+    var devices: [String]? = nil        // SHA-256 of the device marks given to browsers and apps where the owner signed in (see `knownDevice`)
 }
 
 /// Cameras and settings, each in a small JSON file written atomically with owner-only permissions.
@@ -360,11 +361,19 @@ final class Server {
     let store: Store
     private var feeds = [String: Feed]()
     private let lock = NSLock()
-    /// Wrong passwords, counted per remote address (the socket's own, never a header the caller can set) and over the whole server.
+    /// Wrong passwords, counted per asker (see `asker`) and over the whole server.
     private var strikes = [String: (times: [Double], until: Double)]()
     private var allStrikes = [Double]()
     private var hashWaiting = 0                     // sign-ins waiting for their password to be worked out
     private let hashTurn = DispatchSemaphore(value: 1)
+    private var lastSweep = 0.0                     // when `strikes` was last swept of old counts
+    private var knownWaiting = 0                    // the same, for sign-ins from a device where the owner has signed in before
+    private let knownTurn = DispatchSemaphore(value: 1)
+    /// Proxies whose word is taken for who is really asking (`CAMDWELL_TRUSTED_PROXIES`, addresses separated by commas, such as the
+    /// machine that runs a Cloudflare tunnel; 127.0.0.1 when the proxy runs on this machine). None unless named: a proxy that passes
+    /// on what the caller wrote in these headers would let any caller say they are someone else.
+    static let trustedProxies: Set<String> = Set((ProcessInfo.processInfo.environment["CAMDWELL_TRUSTED_PROXIES"] ?? "")
+        .split(whereSeparator: { $0 == "," || $0 == " " }).map(String.init).filter { ipValue($0) != nil })
     private var muxBusy = 0                         // threads feeding walls of cameras just now
     /// The newest turn-and-zoom order of each camera, and the lock that lets one at a time reach it: an older order that
     /// was overtaken while it waited is not sent at all.
@@ -699,33 +708,38 @@ final class Server {
     /// Counts one try at a password from this address, before the password is worked out: five tries in five minutes, then five
     /// minutes' wait. Counting first means a burst of guesses sent at once cannot all slip past the limit. A right password
     /// wipes the count. False when the address has to wait.
-    private func admit(_ r: Request) -> Bool {
+    private func admit(_ who: String) -> Bool {
         let now = Date().timeIntervalSince1970
         lock.lock(); defer { lock.unlock() }
-        // old counts fade after five minutes, and the table cannot grow without end
-        if strikes.count > 2000 { strikes = strikes.filter { $0.value.until > now || ($0.value.times.last ?? 0) > now - 300 } }
-        var e = strikes[r.from] ?? (times: [], until: 0)
+        // old counts fade after five minutes, and the table cannot grow without end: it is swept at most every ten seconds,
+        // and if it is still huge then, only the askers made to wait are kept
+        if strikes.count > 2000, now - lastSweep > 10 {
+            lastSweep = now
+            strikes = strikes.filter { $0.value.until > now || ($0.value.times.last ?? 0) > now - 300 }
+            if strikes.count > 20000 { strikes = strikes.filter { $0.value.until > now } }
+        }
+        var e = strikes[who] ?? (times: [], until: 0)
         if now < e.until { return false }
         e.times.removeAll { $0 < now - 300 }
         // five tries already counted: this one waits five minutes, and so does every one after it until then
-        if e.times.count >= 5 { e.times = []; e.until = now + 300; strikes[r.from] = e; return false }
+        if e.times.count >= 5 { e.times = []; e.until = now + 300; strikes[who] = e; return false }
         e.times.append(now)
-        strikes[r.from] = e
+        strikes[who] = e
         return true
     }
     /// The owner's password wipes the address's count. The watching password only takes back the one try it used, so that
     /// someone who knows it cannot wipe the count between guesses at the owner's password.
-    private func rightPassword(_ r: Request, owner: Bool) {
+    private func rightPassword(_ who: String, owner: Bool) {
         lock.lock(); defer { lock.unlock() }
-        if owner { strikes[r.from] = nil } else { forgetTry(r) }
+        if owner { strikes[who] = nil } else { forgetTry(who) }
     }
     /// Takes back the newest try counted for this address (one that was never worked out, or was right). Call with `lock` held.
-    private func forgetTry(_ r: Request) {
-        guard var e = strikes[r.from], !e.times.isEmpty else { return }
-        e.times.removeLast(); strikes[r.from] = e
+    private func forgetTry(_ who: String) {
+        guard var e = strikes[who], !e.times.isEmpty else { return }
+        e.times.removeLast(); strikes[who] = e
     }
-    private func refundTry(_ r: Request) { lock.lock(); forgetTry(r); lock.unlock() }
-    private func wrongPassword(_ r: Request) {
+    private func refundTry(_ who: String) { lock.lock(); forgetTry(who); lock.unlock() }
+    private func wrongPassword() {
         let now = Date().timeIntervalSince1970
         lock.lock(); defer { lock.unlock() }
         allStrikes.removeAll { $0 < now - 300 }
@@ -735,9 +749,19 @@ final class Server {
     /// When wrong passwords are arriving from many addresses at once (forty in five minutes), each sign-in is also made to
     /// wait three seconds: a guesser who changes address is slowed to a crawl, and the owner can still get in. nil when
     /// too many are already waiting their turn.
-    private func workedOut<T>(_ work: () -> T) -> T? {
+    /// A sign-in from a device where the owner has signed in before (`known`) takes a lane of its own, which strangers' guesses
+    /// cannot fill and which is never slowed: however many addresses guess at once, the owner's own devices still get in.
+    private func workedOut<T>(known: Bool = false, _ work: () -> T) -> T? {
         let now = Date().timeIntervalSince1970
         lock.lock()
+        if known {
+            if knownWaiting >= 4 { lock.unlock(); return nil }
+            knownWaiting += 1
+            lock.unlock()
+            knownTurn.wait()
+            defer { knownTurn.signal(); lock.lock(); knownWaiting -= 1; lock.unlock() }
+            return work()
+        }
         if hashWaiting >= 8 { lock.unlock(); return nil }
         hashWaiting += 1
         allStrikes.removeAll { $0 < now - 300 }
@@ -747,6 +771,64 @@ final class Server {
         defer { hashTurn.signal(); lock.lock(); hashWaiting -= 1; lock.unlock() }
         if slow { Thread.sleep(forTimeInterval: 3) }
         return work()
+    }
+
+    /// Who is asking, for counting wrong passwords. A device where the owner has signed in before is counted by its own mark,
+    /// so that strangers' guesses from the same address (a household behind one router, everyone behind a tunnel) do not shut
+    /// it out. Anyone else is counted by their address: the socket's own, or, when the socket is a proxy named in
+    /// `CAMDWELL_TRUSTED_PROXIES`, the address that proxy says it is passing on: the last `X-Forwarded-For` (the one the proxy
+    /// itself added: Cloudflare does, and nginx with `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for`). Without
+    /// it, everyone behind the proxy shares the proxy's count, as when no proxy is named. An IPv6 address counts by its first
+    /// four groups, which one subscriber usually holds all of; an IPv4 address written as IPv6 counts as itself.
+    func asker(_ r: Request) -> String {
+        if let d = knownDevice(r) { return "device " + String(d.prefix(16)) }
+        return "address " + Server.client(r)
+    }
+    static func client(_ r: Request) -> String {
+        guard trustedProxies.contains(r.from) else { return r.from }
+        let a = (r.headers["x-forwarded-for"]?.split(separator: ",").last.map(String.init) ?? "").trimmingCharacters(in: .whitespaces)
+        if let v4 = ipValue(a) { return ipString(v4) }
+        if let v6 = ipv6Prefix(a) { return v6 }
+        return r.from
+    }
+    /// The first four groups of an IPv6 address written in any of its usual forms; nil for anything else.
+    static func ipv6Prefix(_ s: String) -> String? {
+        guard s.contains(":"), s.count <= 45, s.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." }) else { return nil }
+        let halves = s.components(separatedBy: "::")
+        guard halves.count <= 2 else { return nil }
+        let head = halves[0].isEmpty ? [] : halves[0].split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        let tail = halves.count == 2 && !halves[1].isEmpty ? halves[1].split(separator: ":", omittingEmptySubsequences: false).map(String.init) : []
+        // an IPv4 address carried at the end (::ffff:1.2.3.4, ::1.2.3.4, 64:ff9b::1.2.3.4) is that IPv4 address
+        if let last = (tail.last ?? head.last), last.contains(".") {
+            guard let v4 = ipValue(last) else { return nil }
+            return ipString(v4)
+        }
+        let groups = halves.count == 2 ? head + Array(repeating: "0", count: max(0, 8 - head.count - tail.count)) + tail : head
+        guard groups.count == 8, groups.prefix(4).allSatisfy({ !$0.isEmpty && $0.count <= 4 && $0.allSatisfy(\.isHexDigit) }) else { return nil }
+        return groups.prefix(4).map { String(UInt16($0, radix: 16) ?? 0, radix: 16) }.joined(separator: ":") + "::/64"
+    }
+
+    /// The device mark this request carries, when it is one the server gave where the owner signed in: its SHA-256, as kept.
+    private func knownDevice(_ r: Request) -> String? {
+        var mark = ""
+        for part in (r.headers["cookie"] ?? "").split(separator: ";") {
+            let kv = part.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1)
+            if kv.count == 2, kv[0] == "hd" { mark = String(kv[1]) }
+        }
+        guard mark.count == 48, mark.allSatisfy(\.isHexDigit) else { return nil }
+        let h = sha256Hex(of: Data(mark.utf8))
+        var found = false
+        for d in store.current().devices ?? [] where sameText(d, h) { found = true }
+        return found ? h : nil
+    }
+    /// After the owner's password was right: a device mark for this browser or app, unless it already has one. The newest
+    /// twenty are kept. It only lets the device past strangers' guesses; it opens nothing by itself.
+    private func deviceMark(_ r: Request) -> [String] {
+        if knownDevice(r) != nil { return [] }
+        let mark = randomHex(24), h = sha256Hex(of: Data(mark.utf8))
+        store.updateSettings { $0.devices = Array((($0.devices ?? []) + [h]).suffix(20)) }
+        let secure = (r.headers["x-forwarded-proto"] ?? "").lowercased() == "https"
+        return ["Set-Cookie: hd=\(mark); Path=/api/; Max-Age=31536000; HttpOnly; SameSite=Strict\(secure ? "; Secure" : "")"]
     }
 
     private func newSession(_ r: Request, viewer: Bool = false) -> [String] {
@@ -816,7 +898,7 @@ final class Server {
             var won = false                 // decided where the settings are changed, so two first visitors at one moment cannot both win
             store.updateSettings { if $0.passwordHash.isEmpty { $0.salt = salt; $0.passwordHash = hash; $0.sessions = []; $0.logins = []; won = true } }
             guard won else { fail(r, "409 Conflict", "A password has already been chosen."); return }
-            json(r, ["ok": true], extra: newSession(r)); return
+            json(r, ["ok": true], extra: newSession(r) + deviceMark(r)); return
         case ("GET", _) where r.path.hasPrefix("/still/") && r.path.hasSuffix(".jpg") && stillKeyFits(r):
             // another system's door to a picture of the moment: its own key, and nothing else is opened by it
             still(r, String(r.path.dropFirst(7).dropLast(4))); return
@@ -824,24 +906,28 @@ final class Server {
             // the tracker's door: no session, the rule's token is the key (as with Surveillance Station)
             hookIntake(r); return
         case ("POST", "/api/signin"):
-            guard admit(r) else { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
-            let p = body(r)["password"] as? String ?? ""
+            // who is asking is worked out once: everything below counts against the same asker
+            let who = asker(r), b = body(r)
+            guard admit(who) else { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
+            let p = b["password"] as? String ?? ""
             // both are worked out every time, so how long a wrong password takes does not say whether a watching password exists
             let vh = s.viewerHash ?? ""
-            guard let fits = workedOut({ (sameText(passwordHash(p, salt: s.salt), s.passwordHash),
+            guard let fits = workedOut(known: who.hasPrefix("device "), { (sameText(passwordHash(p, salt: s.salt), s.passwordHash),
                                          sameText(passwordHash(p, salt: s.viewerSalt ?? "none"), vh.isEmpty ? "-" : vh) && !vh.isEmpty) }) else {
-                refundTry(r)   // the password was never looked at, so it does not count as a try
+                refundTry(who)   // the password was never looked at, so it does not count as a try
                 fail(r, "429 Too Many Requests", "Too many sign-ins at once. Try again in a moment."); return
             }
             let asOwner = fits.0, asViewer = fits.1
             if !needsSetup, asOwner {
-                rightPassword(r, owner: true)
-                json(r, ["ok": true], extra: newSession(r))
+                rightPassword(who, owner: true)
+                // a device mark only where it is asked for (the page and the apps ask): a script that signs in without keeping
+                // cookies would otherwise push the owner's real devices off the list
+                json(r, ["ok": true], extra: newSession(r) + (b["remember"] as? Bool == true ? deviceMark(r) : []))
             } else if !needsSetup, asViewer {
-                rightPassword(r, owner: false)
+                rightPassword(who, owner: false)
                 json(r, ["ok": true, "viewer": true], extra: newSession(r, viewer: true))
             } else {
-                wrongPassword(r)
+                wrongPassword()
                 fail(r, "401 Unauthorized", "That password is not right.")
             }
             return
@@ -1120,21 +1206,23 @@ final class Server {
         case ("POST", "/api/password"):
             let b = body(r), cur = store.current()
             // a stolen session must not be able to guess the password here either
-            guard admit(r) else { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
-            guard sameText(passwordHash(b["old"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { wrongPassword(r); fail(r, "401 Unauthorized", "The current password is not right."); return }
-            rightPassword(r, owner: true)
+            let who = asker(r)
+            guard admit(who) else { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
+            guard sameText(passwordHash(b["old"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { wrongPassword(); fail(r, "401 Unauthorized", "The current password is not right."); return }
+            rightPassword(who, owner: true)
             guard let n = b["new"] as? String, n.count >= 8 else { fail(r, "400 Bad Request", "Choose a password of at least 8 characters."); return }
             let salt = randomHex(16)
             guard !sameText(passwordHash(n, salt: cur.viewerSalt ?? ""), cur.viewerHash ?? "-") else { fail(r, "400 Bad Request", "That is the watching password. Choose another."); return }
-            store.updateSettings { $0.salt = salt; $0.passwordHash = passwordHash(n, salt: salt); $0.sessions = []; $0.logins = [] }     // every browser is signed out
-            json(r, ["ok": true], extra: newSession(r))
+            store.updateSettings { $0.salt = salt; $0.passwordHash = passwordHash(n, salt: salt); $0.sessions = []; $0.logins = []; $0.devices = [] }     // every browser is signed out and its device mark forgotten
+            json(r, ["ok": true], extra: newSession(r) + deviceMark(r))
         case ("POST", "/api/viewer"):
             // The watching password: {"current": the owner's password, "password": the new one, or "" for none}.
             // Whoever watched with the old one is signed out.
             let b = body(r), cur = store.current()
-            guard admit(r) else { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
-            guard sameText(passwordHash(b["current"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { wrongPassword(r); fail(r, "401 Unauthorized", "The current password is not right."); return }
-            rightPassword(r, owner: true)
+            let who = asker(r)
+            guard admit(who) else { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
+            guard sameText(passwordHash(b["current"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { wrongPassword(); fail(r, "401 Unauthorized", "The current password is not right."); return }
+            rightPassword(who, owner: true)
             let n = b["password"] as? String ?? ""
             if n.isEmpty {
                 store.updateSettings { $0.viewerSalt = nil; $0.viewerHash = nil; $0.logins?.removeAll { $0.viewer ?? false } }

@@ -130,7 +130,7 @@ final class ServerLink {
 
     private func signInNow(_ base: String) -> Outcome {
         guard let a = account(base), let u = URL(string: base + "/api/signin") else { return .unreachable("No password is saved for this server.") }
-        let r = send(request(u, method: "POST", body: ["password": a.password]))
+        let r = send(request(u, method: "POST", body: ["password": a.password, "remember": true]))
         if ServerLink.isAccess(r.from) { return .access }
         switch r.status {
         case 200: return .ok

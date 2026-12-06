@@ -70,6 +70,14 @@ The detail is in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
   can have at most 24 unfinished requests.
 - Sign-in attempts are counted before the password is checked. Many wrong passwords slow further attempts down
   (3 seconds each) instead of locking the account, so nobody can lock you out.
+- A browser where the owner has signed in is remembered (a cookie that opens nothing by itself; the Mac and iPhone apps from their next builds). Its sign-ins
+  have a lane of their own, which strangers' guesses cannot fill or slow down, and its wrong passwords are counted
+  apart from everyone else's at the same address. Changing the password forgets every such device.
+- Behind a Cloudflare tunnel or another proxy, name the proxy's address in `CAMDWELL_TRUSTED_PROXIES` and each
+  visitor's wrong passwords count against that visitor alone, not against everyone who comes through the proxy.
+  The proxy must add `X-Forwarded-For` (a Cloudflare tunnel does). Without it, everyone behind the proxy shares one count, as before.
+- The watching password no longer wipes the count of wrong guesses at the owner's password, and a sign-in refused as
+  too busy does not use up a try.
 - Camera and detector addresses with control characters are refused, ONVIF values are escaped, a relay must be on
   a private network address, and the page carries a content security policy.
 

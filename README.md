@@ -170,6 +170,14 @@ cameras appear on walls named Remote, with live video, sound, look-back and turn
 can be reached. If Cloudflare Access stands in front of the address, make a service token for the app and paste it on
 the same screen.
 
+If the tunnel or proxy runs on another machine (or on the same one), tell the server its address, so that each visitor's
+wrong passwords count against that visitor alone: `sudo systemctl edit camdwell`, add `[Service]` and
+`Environment=CAMDWELL_TRUSTED_PROXIES=192.168.1.20` (the proxy's address; `127.0.0.1` for the same machine), then
+`sudo systemctl restart camdwell`. The proxy must add `X-Forwarded-For` (a Cloudflare tunnel does; nginx does with
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). Name only a proxy
+you run: the server believes what it says about who is asking. A browser where you have signed in with the
+owner's password is remembered (the apps from their next version), and still gets in quickly while strangers are guessing.
+
 **Recorders through the server.** The server can take a camera list from the apps (`POST /api/import-list`) and a
 recorder's login (`POST /api/recorder-login` with `host`, `user`, `password`). A view-only camera that names its
 recorder can then be looked back through from the app, wherever you are. When the recorder is on a network the server

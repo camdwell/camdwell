@@ -195,6 +195,71 @@ struct ServerTests {
         #expect(s.post("/api/signin", ["password": pw]).status == 429)
     }
 
+    /// A sign-in sent as if through a proxy on this machine, for the address `from`, carrying a device mark when given one.
+    private func signIn(_ s: Running, _ pw: String, from: String, device: String = "", header: String = "X-Forwarded-For", remember: Bool = true) -> (status: Int, mark: String?, took: Double) {
+        let body = "{\"password\":\"\(pw)\"\(remember ? ",\"remember\":true" : "")}"
+        var h = "POST /api/signin HTTP/1.1\r\nHost: 127.0.0.1\r\n\(header): \(from)\r\nContent-Length: \(body.utf8.count)\r\n"
+        if !device.isEmpty { h += "Cookie: hd=\(device)\r\n" }
+        let began = Date()
+        let a = s.ask("POST", "/api/signin", raw: Data((h + "\r\n" + body).utf8), seconds: 20)
+        return (a.status, firstGroup("Set-Cookie: hd=([0-9a-f]+)", a.head), Date().timeIntervalSince(began))
+    }
+
+    @Test("behind a proxy on this machine each visitor is counted by the address the proxy passes on", .timeLimit(.minutes(1)))
+    func proxiedAddresses() throws {
+        // a server that trusts no proxy takes no notice of what a caller writes in these headers
+        let plain = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        let ppw = "test-" + randomToken(8)
+        #expect(plain.post("/api/setup", ["password": ppw]).status == 200)
+        for i in 0..<5 { #expect(signIn(plain, "wrong-" + randomToken(4), from: "203.0.113.\(i)").status == 401) }
+        #expect(signIn(plain, ppw, from: "198.51.100.99").status == 429)
+        plain.clean()
+
+        let s = try #require(Running(env: ["CAMDWELL_TRUSTED_PROXIES": "127.0.0.1"]), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let pw = "test-" + randomToken(8)
+        #expect(s.post("/api/setup", ["password": pw]).status == 200)
+        for _ in 0..<5 { #expect(signIn(s, "wrong-" + randomToken(4), from: "203.0.113.7").status == 401) }
+        #expect(signIn(s, pw, from: "203.0.113.7").status == 429)
+        // someone else behind the same tunnel is not shut out by that guesser
+        #expect(signIn(s, pw, from: "198.51.100.20").status == 200)
+        #expect(signIn(s, pw, from: "198.51.100.21").status == 200)
+        // CF-Connecting-IP is a header any caller can write: it is not believed
+        for i in 0..<5 { #expect(signIn(s, "wrong-" + randomToken(4), from: "203.0.113.\(50 + i)", header: "CF-Connecting-IP").status == 401) }
+        #expect(signIn(s, pw, from: "198.51.100.23", header: "CF-Connecting-IP").status == 429)
+        // an IPv4 address written as IPv6, or with a leading nought, is the same visitor
+        for _ in 0..<5 { #expect(signIn(s, "wrong-" + randomToken(4), from: "::ffff:192.0.2.44").status == 401) }
+        #expect(signIn(s, pw, from: "192.0.2.044").status == 429)
+        #expect(signIn(s, pw, from: "192.0.2.45").status == 200)
+        // what a caller wrote into X-Forwarded-For comes before the proxy's own entry, and is not believed
+        #expect(signIn(s, pw, from: "198.51.100.22, 203.0.113.7").status == 429)
+        // an IPv6 subscriber's whole /64 is one asker
+        for i in 0..<5 { #expect(signIn(s, "wrong-" + randomToken(4), from: "2001:db8:1:2::\(i + 1)").status == 401) }
+        #expect(signIn(s, pw, from: "2001:db8:1:2:ffff::9").status == 429)
+        #expect(signIn(s, pw, from: "2001:db8:1:3::1").status == 200)
+    }
+
+    @Test("the owner's own device still gets in quickly while many addresses guess", .timeLimit(.minutes(2)))
+    func ownerDeviceLane() throws {
+        let s = try #require(Running(env: ["CAMDWELL_TRUSTED_PROXIES": "127.0.0.1"]), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let pw = "test-" + randomToken(8)
+        #expect(s.post("/api/setup", ["password": pw]).status == 200)
+        let first = signIn(s, pw, from: "198.51.100.1")
+        let mark = try #require(first.mark, "the owner's sign-in gives the device a mark")
+        #expect(signIn(s, pw, from: "198.51.100.1", device: mark).mark == nil, "a device that has a mark is not given another")
+        #expect(signIn(s, pw, from: "198.51.100.3", remember: false).mark == nil, "a sign-in that does not ask to be remembered gets no mark")
+        // forty wrong passwords from eight addresses: every stranger's sign-in is now slowed
+        for a in 0..<8 { for _ in 0..<5 { _ = signIn(s, "wrong-" + randomToken(4), from: "203.0.113.\(a + 10)") } }
+        let stranger = signIn(s, pw, from: "198.51.100.2")
+        #expect(stranger.status == 200 && stranger.took >= 2.9, "\(stranger)")
+        // the owner's device is neither slowed nor shut out, even from an address that has used up its tries
+        let mine = signIn(s, pw, from: "203.0.113.10", device: mark)
+        #expect(mine.status == 200 && mine.took < 2.5, "\(mine)")
+        // a made-up mark is worth nothing
+        #expect(signIn(s, pw, from: "203.0.113.10", device: String(repeating: "ab", count: 24)).status == 429)
+    }
+
     @Test("rubbish sent at the server is turned away and does not stop it", .timeLimit(.minutes(1)))
     func rubbish() throws {
         let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
