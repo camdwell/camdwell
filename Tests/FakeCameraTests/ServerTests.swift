@@ -179,6 +179,22 @@ struct ServerTests {
         #expect(s.post("/api/signin", ["password": pw]).status == 429)
     }
 
+    @Test("the watching password does not wipe the count of wrong guesses at the owner's", .timeLimit(.minutes(1)))
+    func watchingDoesNotWipe() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let pw = "test-" + randomToken(8), watch = "watch-" + randomToken(8)
+        #expect(s.post("/api/setup", ["password": pw]).status == 200)
+        #expect(s.post("/api/viewer", ["current": pw, "password": watch]).status == 200)
+        s.cookie = ""
+        for _ in 0..<4 { #expect(s.post("/api/signin", ["password": "wrong-" + randomToken(4)]).status == 401) }
+        #expect(s.post("/api/signin", ["password": watch]).status == 200)
+        s.cookie = ""
+        // the fifth wrong guess still counts as the fifth: the door shuts
+        #expect(s.post("/api/signin", ["password": "wrong-" + randomToken(4)]).status == 401)
+        #expect(s.post("/api/signin", ["password": pw]).status == 429)
+    }
+
     @Test("rubbish sent at the server is turned away and does not stop it", .timeLimit(.minutes(1)))
     func rubbish() throws {
         let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")

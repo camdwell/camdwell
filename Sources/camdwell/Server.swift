@@ -707,12 +707,24 @@ final class Server {
         var e = strikes[r.from] ?? (times: [], until: 0)
         if now < e.until { return false }
         e.times.removeAll { $0 < now - 300 }
+        // five tries already counted: this one waits five minutes, and so does every one after it until then
+        if e.times.count >= 5 { e.times = []; e.until = now + 300; strikes[r.from] = e; return false }
         e.times.append(now)
-        if e.times.count >= 5 { e.times = []; e.until = now + 300 }
         strikes[r.from] = e
         return true
     }
-    private func rightPassword(_ r: Request) { lock.lock(); strikes[r.from] = nil; lock.unlock() }
+    /// The owner's password wipes the address's count. The watching password only takes back the one try it used, so that
+    /// someone who knows it cannot wipe the count between guesses at the owner's password.
+    private func rightPassword(_ r: Request, owner: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        if owner { strikes[r.from] = nil } else { forgetTry(r) }
+    }
+    /// Takes back the newest try counted for this address (one that was never worked out, or was right). Call with `lock` held.
+    private func forgetTry(_ r: Request) {
+        guard var e = strikes[r.from], !e.times.isEmpty else { return }
+        e.times.removeLast(); strikes[r.from] = e
+    }
+    private func refundTry(_ r: Request) { lock.lock(); forgetTry(r); lock.unlock() }
     private func wrongPassword(_ r: Request) {
         let now = Date().timeIntervalSince1970
         lock.lock(); defer { lock.unlock() }
@@ -818,14 +830,15 @@ final class Server {
             let vh = s.viewerHash ?? ""
             guard let fits = workedOut({ (sameText(passwordHash(p, salt: s.salt), s.passwordHash),
                                          sameText(passwordHash(p, salt: s.viewerSalt ?? "none"), vh.isEmpty ? "-" : vh) && !vh.isEmpty) }) else {
+                refundTry(r)   // the password was never looked at, so it does not count as a try
                 fail(r, "429 Too Many Requests", "Too many sign-ins at once. Try again in a moment."); return
             }
             let asOwner = fits.0, asViewer = fits.1
             if !needsSetup, asOwner {
-                rightPassword(r)
+                rightPassword(r, owner: true)
                 json(r, ["ok": true], extra: newSession(r))
             } else if !needsSetup, asViewer {
-                rightPassword(r)
+                rightPassword(r, owner: false)
                 json(r, ["ok": true, "viewer": true], extra: newSession(r, viewer: true))
             } else {
                 wrongPassword(r)
@@ -1109,7 +1122,7 @@ final class Server {
             // a stolen session must not be able to guess the password here either
             guard admit(r) else { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
             guard sameText(passwordHash(b["old"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { wrongPassword(r); fail(r, "401 Unauthorized", "The current password is not right."); return }
-            rightPassword(r)
+            rightPassword(r, owner: true)
             guard let n = b["new"] as? String, n.count >= 8 else { fail(r, "400 Bad Request", "Choose a password of at least 8 characters."); return }
             let salt = randomHex(16)
             guard !sameText(passwordHash(n, salt: cur.viewerSalt ?? ""), cur.viewerHash ?? "-") else { fail(r, "400 Bad Request", "That is the watching password. Choose another."); return }
@@ -1121,7 +1134,7 @@ final class Server {
             let b = body(r), cur = store.current()
             guard admit(r) else { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
             guard sameText(passwordHash(b["current"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { wrongPassword(r); fail(r, "401 Unauthorized", "The current password is not right."); return }
-            rightPassword(r)
+            rightPassword(r, owner: true)
             let n = b["password"] as? String ?? ""
             if n.isEmpty {
                 store.updateSettings { $0.viewerSalt = nil; $0.viewerHash = nil; $0.logins?.removeAll { $0.viewer ?? false } }
@@ -1893,7 +1906,8 @@ final class Server {
                 // a length below nothing must not get through: it would stop the whole program when the body is cut to it
                 let need = max(0, min(Int(headers["content-length"] ?? "0") ?? 0, 1_000_000))
                 var body = Data(buf[he.upperBound...])
-                by = Date().timeIntervalSince1970 + 20
+                // a minute for the body: a camera list sent from a phone on a weak signal still arrives
+                by = Date().timeIntervalSince1970 + 60
                 while body.count < need { guard let d = more() else { return }; body.append(d) }
                 hasArrived()
                 let parts = (lines.first ?? "").split(separator: " ")
