@@ -1,0 +1,14 @@
+# Camdwell in Docker, Synology Container Manager or Podman. Open http://<this machine>:8719 and choose a password.
+services:
+  camdwell:
+    image: ghcr.io/camdwell/camdwell:latest
+    container_name: camdwell
+    restart: unless-stopped
+    # The host's network: camera discovery uses multicast, which the default container network does not pass on.
+    network_mode: host
+    environment:
+      - TZ=Etc/UTC                      # change to your time zone (for example Europe/London), so rule schedules and times are right
+    volumes:
+      - ./camdwell:/var/lib/camdwell    # settings, the small recordings and events
+      # Full-quality recordings to another folder or a NAS share: mount it here, then choose /recordings in Settings.
+      # - /volume1/camdwell:/recordings

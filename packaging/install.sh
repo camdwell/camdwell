@@ -10,6 +10,10 @@ if ! command -v ffmpeg >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; th
   echo "Installing FFmpeg (used to notice movement)..."
   apt-get install -y -qq ffmpeg >/dev/null 2>&1 || echo "FFmpeg could not be installed. Camdwell will run, but will not notice movement until you install it."
 fi
+# libcurl is what Camdwell fetches files with (its recognition files, for one); most systems already have it
+if ! ldconfig -p 2>/dev/null | grep -q 'libcurl\.so\.4' && command -v apt-get >/dev/null 2>&1; then
+  apt-get install -y -qq libcurl4t64 >/dev/null 2>&1 || apt-get install -y -qq libcurl4 >/dev/null 2>&1 || echo "libcurl could not be installed: install libcurl4 and run this again."
+fi
 id camdwell >/dev/null 2>&1 || useradd --system --home /var/lib/camdwell --shell /usr/sbin/nologin camdwell
 install -d -o camdwell -g camdwell -m 700 /var/lib/camdwell
 install -m 755 "$BIN" /usr/local/bin/camdwell

@@ -76,7 +76,7 @@ Expect rough edges and please report what does not work, especially from other b
 |---|---|---|
 | For | A Mac that is on when you want to watch | A small always-on machine or a Proxmox container |
 | You use it through | The app | A web page, from any device on your network |
-| Needs | macOS 14 or later, Apple silicon | Debian 13 or Ubuntu 24.04, 64-bit Intel/AMD |
+| Needs | macOS 14 or later, Apple silicon | Debian 13 or Ubuntu 24.04, or Docker; 64-bit Intel/AMD |
 
 There is also an [iPhone and iPad app](#iphone-and-ipad-public-beta), in public beta.
 
@@ -145,6 +145,22 @@ disk) with Camdwell running in it, and prints the address to open:
 
 The script uses the Proxmox VE community-scripts build engine but lives in this repository; Camdwell is not
 listed on the community-scripts site.
+
+### Docker, and Synology Container Manager
+
+The Linux server is also an image, `ghcr.io/camdwell/camdwell` (64-bit Intel/AMD). Use the host's network, so that
+Camdwell can find your cameras (discovery uses multicast, which a container's own network does not pass on):
+
+    docker run -d --name camdwell --restart unless-stopped --network host \
+      -e TZ=Europe/London -v ./camdwell:/var/lib/camdwell ghcr.io/camdwell/camdwell:latest
+
+or use [packaging/docker/compose.yaml](packaging/docker/compose.yaml). On a Synology NAS: Container Manager, Project,
+Create, paste the compose file and change the folders to ones on your volume (for example `/volume1/docker/camdwell`).
+Then open `http://<that machine>:8719` and choose a password. For full-quality recording, mount another folder or
+share into the container and choose it under Settings.
+
+Recording many cameras, and recognition in particular, is real work: on a small NAS start with a few cameras and
+watch its load. Models with an ARM processor cannot run the image yet.
 
 ### Mac
 
