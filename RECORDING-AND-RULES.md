@@ -5,7 +5,9 @@ detections from outside, and the snapshot library. It also covers live-sound cat
 For a short introduction, see the [README](README.md).
 
 Every web address below needs you to be signed in, except the detection address in
-[Rules](#rules-and-detections-from-outside), which works with a rule's secret token instead. In the examples,
+[Rules](#rules-and-detections-from-outside), which works with a rule's secret token instead. (Outside this page, the
+picture of a camera as it is now, `/still/<camera>.jpg`, and the health addresses `/api/health` and `/metrics` also
+work with keys of their own, made in Settings.) In the examples,
 `SERVER` is your server's address with its port (for example `http://SERVER:8719`), `CAM` is a camera's id and
 `PASSWORD` is your Camdwell password. Sign in once and keep the cookie:
 

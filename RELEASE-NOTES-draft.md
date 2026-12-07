@@ -66,7 +66,7 @@ The detail is in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
 
 ### Safer on the network
 
-- A request whose head takes more than 10 seconds, or whose body takes more than 20, is cut off, and one address
+- A request whose head takes more than 10 seconds, or whose body takes more than a minute, is cut off, and one address
   can have at most 24 unfinished requests.
 - Sign-in attempts are counted before the password is checked. Many wrong passwords slow further attempts down
   (3 seconds each) instead of locking the account, so nobody can lock you out.
@@ -160,7 +160,7 @@ The detail is in [RECORDING-AND-RULES.md](RECORDING-AND-RULES.md).
 
 ### Also in this version
 
-These are smaller changes made since the last release. Check each before publishing.
+Smaller changes made since the last release.
 
 - When Camdwell makes a still picture with FFmpeg (for an event or a rule) and FFmpeg sticks, it is stopped after
   fifteen seconds, so that whatever waits for the picture is not held up for ever.

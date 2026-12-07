@@ -74,7 +74,7 @@ struct SetupView: View {
                 Text("Check that this Mac is on the same network as the cameras, and that you chose Allow when macOS asked about your local network (System Settings → Privacy & Security → Local Network). You can also add a camera by its address below.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Type the username and password you use for your cameras (leave the password empty if they have none). Camdwell tries it once on each ticked device and keeps it in your Mac's Keychain.")
+                Text("Type the username and password you use for your cameras (leave the password empty if they have none). Camdwell tries it on each ticked device, at most twice, and keeps it in your Mac's Keychain.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if model.rows.count > 3 {

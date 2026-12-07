@@ -15,7 +15,9 @@ install -d -o camdwell -g camdwell -m 700 /var/lib/camdwell
 install -m 755 "$BIN" /usr/local/bin/camdwell
 install -m 644 "$(dirname "$0")/camdwell.service" /etc/systemd/system/camdwell.service
 systemctl daemon-reload
-systemctl enable --now camdwell.service
+# enable for boot, and restart: when this upgrades a running server, the new program must take over now
+systemctl enable camdwell.service
+systemctl restart camdwell.service
 sleep 1
 systemctl --no-pager --lines=0 status camdwell.service | head -4
 ADDR=$(hostname -I 2>/dev/null | awk '{print $1}')

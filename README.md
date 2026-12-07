@@ -13,6 +13,11 @@ account and no cloud.
 **Status: under development.** It works on the author's cameras (Hikvision, Uniview and generic ONVIF models).
 Expect rough edges and please report what does not work.
 
+This page describes the code as it is now. Some of it is not in a full release yet: the latest release (0.4.4, with
+Linux server 0.4.3) does not have full-quality recording, rules and the snapshot library, built-in recognition on the
+server, or the sound enhancer. Those are in the 0.5.12 beta on the
+[releases page](https://github.com/camdwell/camdwell/releases) and in the iPhone beta, and come in the next release.
+
 ![The Camdwell camera wall in a browser, with six cameras and the look-back timeline](docs/wall.jpg)
 
 ## What it does
@@ -190,9 +195,11 @@ cannot reach but a go2rtc relay that carries its cameras can, the server asks th
     cd App && xcodegen generate       # the Mac app; then build the Camdwell scheme in Xcode
     cd iOS && xcodegen generate       # the iPhone and iPad app; open CamdwellIOS.xcodeproj in Xcode
 
-Everything is written in Swift with no third-party code in it (on Linux, movement detection runs FFmpeg as a
-separate program when it is installed): `Sources/CamKit` is the shared engine (discovery,
-ONVIF, RTSP, recording), `Sources/camdwell` the Linux server and its web page, `App/` the Mac app, `iOS/` the iPhone and iPad app.
+Everything is written in Swift. The only third-party code in the repository is the C header of ONNX Runtime
+(`Sources/COrt`, with its licence notice), which the server's recognition talks to; the library itself is downloaded
+when recognition is switched on. On Linux, movement detection runs FFmpeg as a separate program when it is installed.
+`Sources/CamKit` is the shared engine (discovery, ONVIF, RTSP, recording), `Sources/CamDetect` the recognition,
+`Sources/camdwell` the Linux server and its web page, `App/` the Mac app, `iOS/` the iPhone and iPad app.
 
 ## Helping
 
@@ -201,5 +208,8 @@ problems go through the [security policy](SECURITY.md).
 
 ## Privacy
 
-Camdwell talks to your cameras and to nothing else. It sends no usage data. Remote viewing is off unless you
-turn it on.
+Camdwell talks to your cameras and your own servers, and sends no usage data. The only other connections are
+downloads you start by switching something on: the recognition library and model (from Microsoft's NuGet service and
+GitHub, checked by fingerprint) when you turn on recognition on the server, and Cloudflare's connector when you choose a
+Cloudflare tunnel in the Mac app. Remote viewing is off unless you turn it on. See the
+[privacy page](https://camdwell.com/privacy.html).

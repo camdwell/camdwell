@@ -62,7 +62,7 @@ footer{padding:28px 0 48px;color:var(--dim);font-size:15px;border-top:1px solid 
 </header>
 <main class="doc">
 <h1>Privacy</h1>
-<p class="small">Applies to Camdwell for iPhone and iPad, Camdwell for Mac and the Camdwell server. Last changed 30 November 2026.</p>
+<p class="small">Applies to Camdwell for iPhone and iPad, Camdwell for Mac and the Camdwell server. Last changed 7 December 2026.</p>
 <p><strong>The short version: Camdwell collects nothing.</strong> There is no account, no analytics, no advertising and no server of ours. Your video, your camera logins and your camera list stay on your own devices and your own network.</p>
 <h2>What stays on your device</h2>
 <ul>
@@ -74,12 +74,13 @@ footer{padding:28px 0 48px;color:var(--dim);font-size:15px;border-top:1px solid 
 <ul>
 <li><strong>Your cameras and recorders</strong>, at the addresses on your network that you add or that Camdwell finds when you ask it to look. Looking for cameras means asking devices on your local network what they are; nothing about them is sent anywhere else.</li>
 <li><strong>Your own Camdwell server</strong>, if you set one up and type its address into the app.</li>
-<li><strong>Nothing else.</strong> The apps do not contact us or any third party in normal use.</li>
+<li><strong>Nothing else in normal use.</strong> The apps do not contact us, and nothing about you, your cameras or your video is sent anywhere. The only other connections are the downloads below, and only when you switch on the feature that needs them.</li>
 </ul>
 <h2>Things you can switch on that involve someone else</h2>
 <ul>
 <li><strong>Remote viewing in the Mac app</strong> can use a Cloudflare tunnel if you choose it. Your pictures then pass through Cloudflare's network on the way to your own browser, under Cloudflare's terms. It is off unless you turn it on.</li>
-<li><strong>Recognising people and animals</strong> uses a detection service whose address you supply, normally one running on your own network. Camdwell sends still pictures to that address only.</li>
+<li><strong>Recognising people, vehicles and animals</strong> happens on your own equipment: the Mac app uses macOS's own recognition, and the Linux server recognises them itself, on its processor. When you switch recognition on, the Linux server downloads the recognition library (Microsoft's ONNX Runtime, from Microsoft's NuGet package service) and the model (from GitHub) once, and checks each against a fixed fingerprint. Those downloads are ordinary web requests and send nothing about you. If you also give the server the address of a detection service of your own, it sends still pictures to that address only.</li>
+<li><strong>Remote viewing in the Mac app through a Cloudflare tunnel</strong> downloads Cloudflare's connector program from Cloudflare's releases page on GitHub the first time you choose it.</li>
 <li><strong>Cloudflare Access</strong> or any other service you put in front of your own server sees what you send through it.</li>
 </ul>
 <h2>Photos</h2>

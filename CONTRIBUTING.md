@@ -33,10 +33,12 @@ Linux (Debian 13, Swift 6). Two brand tests (Aqara and Eufy) are recorded as kno
 
 ### What a change should look like
 
-- **No third-party code.** Camdwell is written in Swift with no dependencies. Please keep it that way.
+- **No third-party code.** Camdwell is written in Swift with no dependencies. The one exception is the C header of
+  ONNX Runtime in `Sources/COrt`, for recognition; the library is downloaded at run time. Please keep it that way.
 - **Never re-encode.** Video is shown and recorded exactly as the camera sends it.
 - **Be careful with cameras.** Cameras lock accounts after wrong passwords: nothing may retry a login on its own.
-- **Private by default.** Nothing may contact anything but the user's own cameras and servers. No usage data.
+- **Private by default.** Nothing may contact anything but the user's own cameras and servers, apart from downloads the
+  user starts by switching a feature on (the recognition library and model, Cloudflare's connector). No usage data.
 - **Plain words.** Comments and messages are written so a newcomer can follow them. Say what happens, not the jargon for it.
 - **Tests with the change.** A fix comes with a test that fails without it, where that is possible.
 - **One thing per pull request**, with a description of what it changes and how you checked it.

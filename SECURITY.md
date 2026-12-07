@@ -48,7 +48,9 @@ Only the latest release of each app receives security fixes. Camdwell is under d
 
 ## Things worth knowing
 
-- Camdwell talks to your cameras and to nothing else, and sends no usage data.
+- Camdwell talks to your cameras and your own servers, and sends no usage data. Switching on recognition downloads its
+  library and model once (checked against fixed fingerprints); choosing a Cloudflare tunnel in the Mac app downloads
+  Cloudflare's connector.
 - Remote viewing is off unless you turn it on. The safest way to watch from outside is a private network (a VPN or Tailscale) to your home.
-- The Linux server runs as its own unprivileged account under a hardened service, and may write only to its own folder unless you allow more.
+- The Linux server runs as its own unprivileged account under a hardened service, and may write only to its own folder unless you allow more. (The Proxmox container's service is hardened less tightly than the Linux download's; the container itself is unprivileged.)
 - Camera streams (RTSP) are usually not encrypted on your own network. Keep cameras on a network you trust and never forward their ports to the internet.
