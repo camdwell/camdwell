@@ -542,7 +542,8 @@ struct EnlargedScreen: View {
                         }
                         // the colour up to the handle: over the recorded stretches only when the server says where they
                         // are, so a stretch with nothing recorded stays dim on both sides of the handle
-                        if parts.isEmpty {
+                        // (coloured right up to the handle only when the server does not say where it has footage)
+                        if footage.isEmpty {
                             Capsule().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(fraction), 0), height: 8)
                         } else {
                             ForEach(Array(FootageBand.before(parts, upTo: fraction).enumerated()), id: \.offset) { _, p in
@@ -565,7 +566,7 @@ struct EnlargedScreen: View {
                 }
                 .frame(height: 44)
                 HStack {
-                    Text(EnlargedScreen.short(begin, now: now)).font(.caption2).foregroundStyle(.secondary)
+                    Text(EnlargedScreen.short(begin, now: t.date)).font(.caption2).foregroundStyle(.secondary)
                     Spacer()
                     if !footage.isEmpty { Text("Brighter where there is a recording").font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7); Spacer() }
                     Text(atEnd ? "Now" : EnlargedScreen.short(now, now: t.date)).font(.caption2).foregroundStyle(.secondary)
