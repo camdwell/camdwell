@@ -593,12 +593,20 @@ final class VideoHostView: UIView {
         video = v
         super.init(frame: .zero)
         backgroundColor = .black
-        attach()
+        // the layer is taken once this view is on screen (see `didMoveToWindow`), not when it is made
     }
     required init?(coder: NSCoder) { fatalError() }
-    /// A video layer can sit in one place at a time: the enlarged view borrows a tile's layer, and the tile takes it back here.
+    /// A video layer can sit in one place at a time: the enlarged view borrows a tile's layer, and the tile takes it back.
+    /// Only a view on screen may take it. Turning the phone rebuilds both the enlarged view and the wall behind it
+    /// (which is not on screen while the enlarged view covers it); if either of those took the layer, the picture on
+    /// screen went black while its sound played on.
     func attach() {
+        guard window != nil else { return }
         if video.superlayer !== layer { layer.addSublayer(video); setNeedsLayout() }
+    }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        attach()
     }
     override func layoutSubviews() {
         super.layoutSubviews()
