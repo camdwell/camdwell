@@ -10,15 +10,15 @@ Camdwell finds the cameras on your network and shows them all on one screen. It 
 back through the day, and moves the cameras that can move. Your video stays on your own disk: there is no
 account and no cloud.
 
-**Status: under development.** It works on the author's cameras (Hikvision, Uniview and generic ONVIF models).
-Expect rough edges and please report what does not work.
-
-This page describes the code as it is now. Some of it is not in a full release yet: the latest release (0.4.4, with
-Linux server 0.4.3) does not have full-quality recording, rules and the snapshot library, built-in recognition on the
-server, or the sound enhancer. Those are in the 0.5.12 beta on the
-[releases page](https://github.com/camdwell/camdwell/releases) and in the iPhone beta, and come in the next release.
-
 ![The Camdwell camera wall in a browser, with six cameras and the look-back timeline](docs/wall.jpg)
+
+**Coming from Synology Surveillance Station?** Camdwell runs beside it on any Linux machine or Proxmox container,
+with no licence per camera. It can play back Surveillance Station's existing recordings, and it accepts the same
+webhooks, so a detector or automation that triggers Surveillance Station rules can trigger Camdwell too.
+
+**Status: under development.** It works on the author's cameras (Hikvision, Uniview and generic ONVIF models).
+Expect rough edges and please report what does not work, especially from other brands.
+
 
 ## What it does
 
