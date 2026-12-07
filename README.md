@@ -81,8 +81,8 @@ More help is in the [wiki](https://github.com/camdwell/camdwell/wiki): camera se
 ### Linux
 
 Download `camdwell-<version>-linux-x86_64.tar.gz` from the
-[latest release](https://github.com/camdwell/camdwell/releases/latest). The Linux server has its own version number
-(0.5.2 in release 0.5.12), so the file is named `camdwell-0.5.2-linux-x86_64.tar.gz`. Then:
+[latest release](https://github.com/camdwell/camdwell/releases/latest). The Linux server has its own version number,
+which the file name carries, so it can differ from the release's number. Then:
 
     tar xzf camdwell-*-linux-x86_64.tar.gz
     cd camdwell-*-linux-x86_64
