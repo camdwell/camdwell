@@ -1,0 +1,12 @@
+# Dependabot looks for newer versions once a week and opens a pull request for each.
+# Camdwell has no Swift package dependencies today; this keeps watch in case one is added, and over any GitHub Actions.
+version: 2
+updates:
+  - package-ecosystem: "swift"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
