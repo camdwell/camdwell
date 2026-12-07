@@ -16,8 +16,10 @@ account and no cloud.
 with no licence per camera. It can play back Surveillance Station's existing recordings, and it accepts the same
 webhooks, so a detector or automation that triggers Surveillance Station rules can trigger Camdwell too.
 
-**Status: under development.** It works on the author's cameras (Hikvision, Uniview and generic ONVIF models).
-Expect rough edges and please report what does not work, especially from other brands.
+**Status: young and under development.** Work started on 28 November 2026, and it is built with heavy AI help
+(see [How Camdwell is made](#how-camdwell-is-made)). It works on the author's cameras (Hikvision, Uniview and
+generic ONVIF models) and runs beside Surveillance Station there, not instead of it. Expect rough edges, and please
+report what does not work, especially from other brands.
 
 
 ## What it does
@@ -216,6 +218,38 @@ Everything is written in Swift. The only third-party code in the repository is t
 when recognition is switched on. On Linux, movement detection runs FFmpeg as a separate program when it is installed.
 `Sources/CamKit` is the shared engine (discovery, ONVIF, RTSP, recording), `Sources/CamDetect` the recognition,
 `Sources/camdwell` the Linux server and its web page, `App/` the Mac app, `iOS/` the iPhone and iPad app.
+
+## How Camdwell is made
+
+Camdwell is written almost entirely by an AI coding assistant (Claude Code, from Anthropic), directed by one
+person. Saying so plainly lets you weigh it.
+
+**What the AI does:** writes the code, the automated tests, this README, the wiki and the website; reviews its own
+changes in separate review passes; builds and packages releases.
+
+**What I do:** decide what Camdwell should do and how it should behave, try every change on real cameras at home,
+judge the picture and sound myself, and decide when something is ready. Nothing is published or released without my
+go-ahead. I do not read the code line by line.
+
+**How it is checked:**
+- About 240 automated tests, plus a fake camera for the tricky network cases.
+- A separate AI review of each larger change, including a security pass.
+- Real use: it has recorded 12 cameras at home around the clock since early December 2026, beside Surveillance
+  Station, and a daily script compares the two and flags any gap over 10 seconds that Surveillance Station
+  covered and Camdwell missed.
+
+**What that means for you:** it is young software for a job where reliability matters. Run it beside your
+current recorder until it has earned your trust, and do not expose it to the internet without a tunnel or VPN.
+Problem reports and code reviews from people who read Swift are very welcome.
+
+| Area           | AI involvement |
+|----------------|----------------|
+| Design         | Pair: I set the goals and behaviour, the AI proposes how |
+| Implementation | Generated |
+| Testing        | Automated tests generated; real-camera testing paired |
+| Documentation  | Generated, checked by me |
+| Review         | Generated (separate AI review passes) |
+| Deployment     | Assisted: the AI builds and releases, only when I say so |
 
 ## Helping
 
