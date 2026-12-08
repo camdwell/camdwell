@@ -1694,34 +1694,60 @@ final class Server {
 
     /// Passes a stream on to one viewer as it arrives, until either side leaves or `limit` seconds are up. False when
     /// nothing was sent at all, so the caller can say why. `patience`: how long to wait for the stream's first word.
-    private func pass(_ r: Request, _ url: URL, _ creds: Credentials?, head extra: String, limit: Double, patience: Double? = nil) -> Bool {
+    /// The camera's side only queues what arrives; this, the viewer's own thread, does the writing. A viewer who
+    /// cannot keep up falls behind by at most `backlog` bytes, and is then let go rather than held in memory.
+    private func pass(_ r: Request, _ url: URL, _ creds: Credentials?, head extra: String, limit: Double, patience: Double? = nil,
+                      backlog: Int = 16_000_000) -> Bool {
         let q = DispatchQueue(label: "stream.pass")
-        let over = DispatchSemaphore(value: 0)
-        var sentHead = false, started = false, alive = true
+        let cond = NSCondition()
+        var out = [Data](), queued = 0, ended = false, behind = false   // under `cond`
+        var sentHead = false, started = false                     // on `q`
         var seq: UInt32 = 0, time: UInt64 = 0, lastRTP: UInt32?
+        func put(_ d: Data) -> Bool {
+            cond.lock(); defer { cond.signal(); cond.unlock() }
+            if ended { return false }
+            if queued + d.count > backlog { ended = true; behind = true; return false }
+            out.append(d); queued += d.count
+            return true
+        }
         let c = RTSPClient(url: url, credentials: creds, queue: q)
         c.onParams = { codec, sets in
-            guard alive, !sentHead, let tr = FMP4.track(codec, sets) else { return }
+            guard !sentHead, let tr = FMP4.track(codec, sets) else { return }
             sentHead = true
             let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\n\(extra)X-Mime: \(tr.mime)\r\n\r\n"
-            if !tcpWrite(r.fd, Data(head.utf8) + FMP4.initSegment(tr)) { alive = false; over.signal() }
+            _ = put(Data(head.utf8) + FMP4.initSegment(tr))
         }
         c.onFrame = { nals, key, rtp in
-            guard alive, sentHead else { return }
+            guard sentHead else { return }
             if !started { if !key { return }; started = true }
             var dur: UInt32 = 3600
             if let last = lastRTP { let d = rtp &- last; if d > 0 && d < 90_000 { dur = d } }
             lastRTP = rtp
-            if !tcpWrite(r.fd, FMP4.fragment(sequence: seq, time: time, duration: dur, nals: nals, key: key)) { alive = false; over.signal(); return }
+            guard put(FMP4.fragment(sequence: seq, time: time, duration: dur, nals: nals, key: key)) else { return }
             seq &+= 1; time += UInt64(dur)
         }
-        c.onClose = { _ in alive = false; over.signal() }
+        c.onClose = { _ in cond.lock(); ended = true; cond.signal(); cond.unlock() }
         c.start()
-        if let patience {
-            // a live stream that has said nothing after a fair wait is given up, so the viewer can be shown the lighter one
-            if over.wait(timeout: .now() + patience) == .timedOut, q.sync(execute: { sentHead }) { _ = over.wait(timeout: .now() + limit) }
-        } else { _ = over.wait(timeout: .now() + limit) }
-        return q.sync { alive = false; c.stop(); return sentHead }
+        let begun = Date(), end = begun.addingTimeInterval(limit)
+        // a live stream that has said nothing after a fair wait is given up, so the viewer can be shown the lighter one
+        let firstWord = begun.addingTimeInterval(min(patience ?? limit, limit))
+        var wrote = false
+        while true {
+            cond.lock()
+            let until = wrote ? end : firstWord
+            while out.isEmpty && !ended && Date() < until { _ = cond.wait(until: until) }
+            // one piece at a time, so a viewer found too far behind is let go at once, not after what was already queued
+            let next = behind || out.isEmpty ? nil : out.removeFirst()
+            if let next { queued -= next.count }
+            cond.unlock()
+            guard let next else { break }                         // the stream ended, the viewer fell behind, or the time is up
+            wrote = true
+            if !tcpWrite(r.fd, next) || Date() >= end { break }
+        }
+        cond.lock(); ended = true; cond.unlock()
+        q.sync { c.stop() }
+        // (what was written, not what arrived: a head that came just as the wait ran out was never sent)
+        return wrote
     }
 
     /// Every camera on the wall down one connection. A browser opens at most six connections to a site, so a wall of

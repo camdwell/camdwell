@@ -413,13 +413,36 @@ public func listenTCP(port: UInt16, loopbackOnly: Bool) -> Int32 {
 }
 
 /// Waits for the next incoming connection. Returns its socket and the caller's address, or nil when the listener closed.
-public func acceptTCP(_ listener: Int32) -> (fd: Int32, from: String)? {
+/// `sendTimeout`: a write that makes no progress for this many seconds fails, so a viewer that has stopped reading (a
+/// stalled player, a laptop gone to sleep) lets go of its connection instead of holding a thread and its memory for ever.
+public func acceptTCP(_ listener: Int32, sendTimeout: Int = 30) -> (fd: Int32, from: String)? {
     var src = sockaddr_in()
     var sl = socklen_t(MemoryLayout<sockaddr_in>.size)
     let fd = withUnsafeMutablePointer(to: &src) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { accept(listener, $0, &sl) } }
     guard fd >= 0 else { return nil }
     quietPipe(fd)
+    var tv = timeval(tv_sec: sendTimeout, tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    keepAlive(fd)
     return (fd, ipString(UInt32(bigEndian: src.sin_addr.s_addr)))
+}
+
+/// Asks the system to check a quiet connection now and then (after a minute of quiet, every 15 s, four times), so a
+/// viewer that vanished without a word (power cut, Wi-Fi lost) is noticed even while nothing is being written to it.
+func keepAlive(_ fd: Int32) {
+    func set(_ level: Int32, _ name: Int32, _ value: Int32) {
+        var v = value
+        setsockopt(fd, level, name, &v, socklen_t(MemoryLayout<Int32>.size))
+    }
+    set(SOL_SOCKET, SO_KEEPALIVE, 1)
+    let tcp = Int32(IPPROTO_TCP)
+    #if canImport(Darwin)
+    set(tcp, TCP_KEEPALIVE, 60)
+    #else
+    set(tcp, Int32(TCP_KEEPIDLE), 60)
+    #endif
+    set(tcp, Int32(TCP_KEEPINTVL), 15)
+    set(tcp, Int32(TCP_KEEPCNT), 4)
 }
 
 /// Reads up to `max` bytes, waiting at most `timeout` seconds. nil when the other side has gone.
