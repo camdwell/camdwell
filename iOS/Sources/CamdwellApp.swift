@@ -162,14 +162,7 @@ struct RootView: View {
     }
 
     /// The walls are brought into step with each server: new cameras, removed ones, changed names.
-    static func syncServers(_ lib: Library) {
-        for base in lib.servers {
-            DispatchQueue.global(qos: .utility).async {
-                let (r, list) = ServerLink.shared.cameras(base)
-                if r == .ok { DispatchQueue.main.async { lib.syncServer(base, list) } }
-            }
-        }
-    }
+    static func syncServers(_ lib: Library) { lib.syncServers() }
 }
 
 struct WelcomeView: View {

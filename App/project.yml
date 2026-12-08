@@ -28,6 +28,8 @@ targets:
         NSHighResolutionCapable: true
         LSApplicationCategoryType: public.app-category.utilities
         NSLocalNetworkUsageDescription: Camdwell looks for cameras on your network and shows their video. Nothing leaves your network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         NSBonjourServices: ["_rtsp._tcp", "_onvif._tcp", "_axis-video._tcp", "_psia._tcp", "_camera._tcp"]
     settings:
       base:

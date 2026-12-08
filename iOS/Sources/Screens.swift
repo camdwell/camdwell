@@ -570,7 +570,7 @@ struct ServerScreen: View {
         }
     }
 
-    static func count(_ n: Int) -> String { n == 1 ? "1 camera" : "\(n) cameras" }
+    static func count(_ n: Int) -> String { Library.count(n) }
 
     private func connect() {
         let base = ServerLink.tidy(address)
@@ -584,33 +584,5 @@ struct ServerScreen: View {
     }
 
     /// Saves the account, asks the server for its cameras and puts them on the walls. Waits on the network.
-    static func connect(_ a: ServerAccount, _ lib: Library) -> (ok: Bool, text: String, refused: Bool) {
-        let had = ServerLink.shared.account(a.base)
-        guard ServerLink.shared.save(a) else { return (false, "The password could not be saved on this device.", false) }
-        let (r, list) = ServerLink.shared.cameras(a.base)
-        if r != .ok { if let had { ServerLink.shared.save(had) } else { ServerLink.shared.forget(a.base) } }
-        switch r {
-        case .ok:
-            var n = (added: 0, removed: 0)
-            var onWalls = ""
-            DispatchQueue.main.sync {
-                n = lib.syncServer(a.base, list)
-                // say plainly which walls the server's cameras are on
-                let mine = Set(lib.cameras.filter { $0.server == a.base }.map { lib.group(of: $0) })
-                let ws = lib.walls.filter { mine.contains($0) }
-                onWalls = ws.count == 1 ? " They are on the wall called \(ws[0])." : ws.isEmpty ? "" : " They are on these walls: \(ws.joined(separator: ", "))."
-                // pictures the server had refused are asked for again now that it has accepted the password
-                for c in lib.cameras where c.server == a.base { Players.wall[c.id]?.retry() }
-                Players.enlarged?()?.retry(server: a.base)
-                // the first time, the wall the server's cameras went to is the one shown
-                if n.added > 0, n.added == list.count, let c = lib.cameras.first(where: { $0.server == a.base }) { lib.show(wall: lib.group(of: c)) }
-            }
-            return (true, list.isEmpty ? "Connected, but the server has no cameras yet." : "Connected: \(ServerScreen.count(list.count))\(n.added > 0 ? ", \(n.added) new" : "").\(onWalls)", false)
-        case .wrongPassword: return (false, "The server refused that password. Nothing was saved. Change it before trying again.", true)
-        case .locked: return (false, "The server is refusing sign-ins for five minutes, after too many wrong passwords.", true)
-        case .needsSetup: return (false, "That server has no password yet. Open its page in a browser and choose one first.", false)
-        case .access: return (false, "Cloudflare Access is in front of that address and wants a sign-in. Add a service token below.", false)
-        case .unreachable(let why): return (false, why, false)
-        }
-    }
+    static func connect(_ a: ServerAccount, _ lib: Library) -> (ok: Bool, text: String, refused: Bool) { lib.connect(server: a) }
 }

@@ -23,6 +23,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var awake: NSObjectProtocol?
+    private var lastServerSync = Date.distantPast
+
+    /// Coming back to Camdwell brings the server walls into step, at most every five minutes.
+    func applicationDidBecomeActive(_ n: Notification) {
+        guard !lib.servers.isEmpty, Date().timeIntervalSince(lastServerSync) > 300 else { return }
+        lastServerSync = Date()
+        lib.syncServers()
+    }
     private var awakeTimer: Timer?
 
     /// A recorder that dozes off records nothing: while recording or remote viewing is on, the Mac is kept from
@@ -36,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         show()
         remote.start()
+        lib.syncServers()               // a server's cameras, names and walls may have changed while Camdwell was closed
+        lastServerSync = Date()
         keepAwakeIfNeeded()
         awakeTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.keepAwakeIfNeeded() }
         #if DEVTOOLS
@@ -70,7 +80,7 @@ struct CamdwellApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        Settings { SettingsView(remote: delegate.remote) }
+        Settings { SettingsView(remote: delegate.remote, lib: delegate.lib) }
             .commands {
                 CommandGroup(replacing: .importExport) {
                     Button("Export Camera List…") { CamdwellApp.exportList(delegate.lib) }
@@ -626,7 +636,7 @@ struct EnlargedView: View {
         #if DEVTOOLS
         .onReceive(NotificationCenter.default.publisher(for: DevTest.lookBackNote)) { n in
             if let ago = n.object as? Double { if ago > 0 { lookWhen = Date().addingTimeInterval(-ago); playRecorded() } else { playLive() } }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { print("dev: enlarged recorded=\(recorded) live=\(player.live) drawn=\(player.drawn) status=\(player.status)"); fflush(stdout) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { print("dev: enlarged recorded=\(recorded) live=\(player.live) drawn=\(player.drawn) served=\(player.served) sound=\(player.hasSound) soundNote=\(player.soundNote) ended=\(player.ended) status=\(player.status)"); fflush(stdout) }
         }
         #endif
     }
@@ -811,12 +821,14 @@ struct GeneralSettings: View {
 
 struct SettingsView: View {
     @ObservedObject var remote: RemoteAccess
+    @ObservedObject var lib: Library
     var body: some View {
         TabView {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
             RecordingSettings().tabItem { Label("Recording", systemImage: "record.circle") }
             DetectionSettings().tabItem { Label("Detection", systemImage: "figure.walk.motion") }
             RemoteSettings(remote: remote).tabItem { Label("Remote Access", systemImage: "globe") }
+            ServerSettings(lib: lib).tabItem { Label("Camdwell Server", systemImage: "server.rack") }
         }
         .frame(width: 540, height: 640)          // one size for every tab, tall enough that nothing is cut off
     }
@@ -978,6 +990,15 @@ enum DevTest {
         // `--dev-wall <name>`: shows that wall. `--dev-lookback-ui <seconds ago>`: with `--dev-enlarge`, presses the enlarged
         // view's look-back controls 12 s after launch (0 = the Live button), then says what is on screen.
         if let w = arg("--dev-wall") { lib.show(wall: w) }
+        // `--dev-server <address>`: connects to that Camdwell server as Settings, Camdwell Server does, with the password
+        // in the environment variable CAMDWELL_DEV_SERVER_PASSWORD (never on the command line), and says what happened
+        if let base = arg("--dev-server") {
+            let pw = ProcessInfo.processInfo.environment["CAMDWELL_DEV_SERVER_PASSWORD"] ?? ""
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 2) {
+                let said = lib.connect(server: ServerAccount(base: ServerLink.tidy(base), password: pw, accessID: nil, accessSecret: nil))
+                print("dev: server ok=\(said.ok) \(said.text)"); fflush(stdout)
+            }
+        }
         if let ago = arg("--dev-lookback-ui").flatMap({ Double($0) }) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 12) { NotificationCenter.default.post(name: lookBackNote, object: ago) }
         }

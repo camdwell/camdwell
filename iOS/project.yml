@@ -28,6 +28,8 @@ targets:
         group: Shared
       - path: ../App/Sources/ServerLink.swift
         group: Shared
+      - path: ../App/Sources/ServerStream.swift
+        group: Shared
     dependencies:
       - package: CamKit
         product: CamKit

@@ -5,7 +5,8 @@ import QuartzCore
 import CamKit
 import OSLog
 
-/// Plays one camera stream straight from the camera into a video layer. Reconnects by itself.
+/// Plays one camera stream into a video layer, straight from the camera or through a Camdwell server's web address.
+/// Reconnects by itself.
 final class LivePlayer: ObservableObject {
     @Published var live = false
     /// What to tell the user while there is no picture.
@@ -28,7 +29,7 @@ final class LivePlayer: ObservableObject {
     /// True once the camera has sent sound in a form that can be played.
     @Published var hasSound = false
     /// Switched on by the enlarged view's speaker button (main thread); read on the player's queue.
-    var soundOn = false { didSet { if !soundOn { sound.stop() } } }
+    var soundOn = false { didSet { if !soundOn { sound.stop() }; q.async { if !self.soundOn { self.serverAudio?.stop(); self.serverAudio = nil; self.sound.stop() }; self.serverSound() } } }
     /// Recorded sound is only played at normal speed.
     var replaySound = true
     private let sound = SoundPlayer()
@@ -39,6 +40,20 @@ final class LivePlayer: ObservableObject {
 
     private let q = DispatchQueue(label: "player", qos: .userInteractive)
     private var client: RTSPClient?
+    /// The same camera reached through a Camdwell server's web address, when that is how it is watched.
+    private var server: ServerStream?
+    private var serverAudio: ServerSound?
+    /// What a server said about this camera's sound ("aac", "pcm" or nothing), from its address or asked once the picture is up.
+    private var serverSoundKind = ""
+    private var serverSoundRate = 8000
+    /// Set when a server refused the saved password: nothing more is asked until it is saved again (Settings, Camdwell Server).
+    private var refusedLogin = false
+    /// Which stream a Camdwell server says it is sending: "hd", "sd", or nothing when it did not say.
+    @Published var served = ""
+    /// Recorded footage from a server played to its end.
+    @Published var ended = false
+    /// What to tell the user when a server's sound is not arriving; empty when all is well.
+    @Published var soundNote = ""
     private var format: CMVideoFormatDescription?
     private var waitKey = true
     private var gen = 0
@@ -125,11 +140,13 @@ final class LivePlayer: ObservableObject {
     func play(_ url: URL, _ creds: Credentials?) {
         q.async {
             // the same stream with a changed login is a new request
-            guard url != self.url || creds != self.creds || self.client == nil else { return }
+            guard url != self.url || creds != self.creds || (self.client == nil && self.server == nil) else { return }
             // what another stream sent says nothing about this one (a new try at the same stream keeps what is known,
             // so the sound buttons do not come and go with every reconnection)
             if url != self.url { self.audioFormat = nil; DispatchQueue.main.async { if self.hasSound { self.hasSound = false } } }
+            DispatchQueue.main.async { if self.ended { self.ended = false } }
             self.url = url; self.creds = creds
+            self.refusedLogin = false; self.failures = 0
             self.connect()
         }
     }
@@ -138,9 +155,24 @@ final class LivePlayer: ObservableObject {
         q.async {
             self.gen += 1
             self.client?.stop(); self.client = nil; self.url = nil
+            self.server?.stop(); self.server = nil
+            self.serverAudio?.stop(); self.serverAudio = nil
             self.sound.stop(); self.rSound = nil
             DispatchQueue.main.async { self.live = false }
         }
+    }
+
+    /// Another try now (a server's password saved afresh), also after a refusal.
+    func retry() {
+        q.async {
+            guard self.url != nil else { return }
+            self.refusedLogin = false; self.failures = 0; self.connect()
+        }
+    }
+
+    /// The same, if what is playing comes from this server (its password has just been accepted).
+    func retry(server base: String) {
+        q.async { if let u = self.url, u.scheme != "rtsp", ServerLink.base(of: u) == base { self.refusedLogin = false; self.failures = 0; self.connect() } }
     }
 
     /// When the picture was lost, if it is lost now (main thread only).
@@ -162,12 +194,21 @@ final class LivePlayer: ObservableObject {
     private func connect() {
         gen += 1
         let g = gen
-        client?.stop()
+        client?.stop(); client = nil
+        server?.stop(); server = nil
+        serverAudio?.stop(); serverAudio = nil
         format = nil; waitKey = true; lastKeyAt = 0
         lock.lock(); drawnCount = 0; lock.unlock()
         meter.reset()
-        DispatchQueue.main.async { self.kbps = 0 }
+        // what the last address served, and what it said about sound, are not carried over to the next
+        DispatchQueue.main.async { self.kbps = 0; if !self.served.isEmpty { self.served = "" }; if !self.soundNote.isEmpty { self.soundNote = "" }; if self.ended { self.ended = false } }
         guard let url else { return }
+        if url.scheme == "http" || url.scheme == "https" {
+            guard !refusedLogin else { return }
+            say("Connecting…", live: false)
+            connectServer(url, g)
+            return
+        }
         let loginKey = LivePlayer.key(url, creds)
         let rest = LivePlayer.holdOff(loginKey)
         if rest > 0 {
@@ -238,6 +279,115 @@ final class LivePlayer: ObservableObject {
         }
         client = c
         c.start()
+    }
+
+    // MARK: through a Camdwell server
+
+    /// The picture comes from a Camdwell server over its web address: live (`/live/`) or recorded footage (`/play/`).
+    private func connectServer(_ url: URL, _ g: Int) {
+        let c = ServerStream(url: url, queue: q)
+        c.onQuality = { [weak self] s in
+            guard let self, g == self.gen else { return }
+            DispatchQueue.main.async { if self.served != s { self.served = s } }
+        }
+        c.onParams = { [weak self] codec, sets in
+            guard let self, g == self.gen else { return }
+            self.format = LivePlayer.describe(codec, sets)
+            self.waitKey = true
+            self.lock.lock(); self.keyCodec = codec; self.keySets = sets; self.keyNals = []; self.lock.unlock()
+        }
+        c.onAU = { [weak self] nals, key in
+            guard let self, g == self.gen, let fmt = self.format else { return }
+            self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
+            if key { self.lock.lock(); self.keyNals = nals; self.lock.unlock() }
+            self.lock.lock(); self.count += 1; let first = self.count == 1; self.lock.unlock()
+            if first || !self.live { self.failures = 0; self.say("Live", live: true) }
+            if self.replaying { return }
+            if self.waitKey { if !key { return }; self.waitKey = false }
+            // the server has already evened out recorded footage; live pictures are shown as they come
+            guard let sb = LivePlayer.sample(nals, key: key, fmt) else { return }
+            let r = self.layer.sampleBufferRenderer
+            if r.status == .failed { r.flush(); self.waitKey = true; return }
+            r.enqueue(sb)
+            self.lock.lock(); self.drawnCount += 1; let firstDrawn = self.drawnCount == 1; self.lock.unlock()
+            if firstDrawn { self.serverSound() }
+        }
+        c.onClose = { [weak self, weak c] why in
+            guard let self, g == self.gen else { return }
+            let refused = c?.loginRefused == true
+            // recorded footage that has run out is not asked for again and again
+            if !refused, url.path.hasPrefix("/play/"), self.drawn > 0 {
+                self.say("This recording has played to its end.", live: false)
+                self.server = nil                               // so that the same moment can be asked for again
+                DispatchQueue.main.async { self.ended = true }
+                return
+            }
+            self.say(refused ? (why == ServerStream.refusedNote ? why : "No picture: \(why).") : "No picture: \(why). Trying again…", live: false)
+            // a refused sign-in is not tried again by itself: a server shuts everyone out after a few wrong passwords
+            if refused { self.refusedLogin = true; return }
+            self.failures += 1
+            let wait = min(3.0 * Double(self.failures), 30)
+            self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
+        }
+        server = c
+        // the address says whether the camera sends sound (see Library.syncServer)
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        serverSoundKind = items.first { $0.name == "a" }?.value ?? ""
+        serverSoundRate = Int(items.first { $0.name == "r" }?.value ?? "") ?? 8000
+        let has = !serverSoundKind.isEmpty
+        // recorded footage may carry sound whatever the live picture's address says: the speaker button is offered
+        let recorded = url.path.hasPrefix("/play/")
+        sound.live = !recorded
+        DispatchQueue.main.async { if recorded { self.hasSound = true } else if self.hasSound != has { self.hasSound = has }; self.soundNote = "" }
+        // A camera the server connects only while someone watches may not have been heard yet when the walls were
+        // brought in: once its picture is up, the server is asked again what sound it sends.
+        if !has, url.path.hasPrefix("/live/") {
+            let base = ServerLink.base(of: url), id = url.deletingPathExtension().lastPathComponent
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 6) { [weak self] in
+                let (r, list) = ServerLink.shared.cameras(base)
+                guard r == .ok, let e = list.first(where: { ($0["id"] as? String) == id }), let kind = e["audio"] as? String, !kind.isEmpty else { return }
+                let rate = e["audioRate"] as? Int ?? 8000
+                self?.q.async {
+                    guard let self, g == self.gen else { return }
+                    self.serverSoundKind = kind; self.serverSoundRate = rate
+                    DispatchQueue.main.async { self.hasSound = true }
+                    self.serverSound()
+                }
+            }
+        }
+        c.start()
+    }
+
+    /// Starts or stops the server's sound for this camera, to match the speaker button. On the player's queue.
+    private func serverSound() {
+        guard let url, let server else { return }
+        if url.path.hasPrefix("/play/") {
+            // recorded footage: its sound is asked for from the moment the first picture was recorded
+            if soundOn, drawn > 0 {
+                if serverAudio == nil, let t = server.startTime ?? items(url)["t"].flatMap({ Double($0) }),
+                   let a = ServerSound(play: url, from: t, into: sound) {
+                    a.onNote = { [weak self] note in DispatchQueue.main.async { self?.soundNote = note } }
+                    serverAudio = a; a.start()
+                }
+            } else { serverAudio?.stop(); serverAudio = nil }
+            return
+        }
+        guard url.path.hasPrefix("/live/") else { return }
+        if soundOn, !serverSoundKind.isEmpty, drawn > 0 {
+            if serverAudio == nil, let a = ServerSound(live: url, kind: serverSoundKind, rate: serverSoundRate, into: sound) {
+                a.onNote = { [weak self] note in DispatchQueue.main.async { self?.soundNote = note } }
+                serverAudio = a; a.start()
+            }
+        } else {
+            serverAudio?.stop(); serverAudio = nil
+            DispatchQueue.main.async { if !self.soundNote.isEmpty { self.soundNote = "" } }
+        }
+    }
+
+    private func items(_ u: URL) -> [String: String] {
+        var out = [String: String]()
+        for i in URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? [] { out[i.name] = i.value }
+        return out
     }
 
     // MARK: looking back

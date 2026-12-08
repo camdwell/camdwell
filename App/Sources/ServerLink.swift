@@ -167,3 +167,50 @@ final class ServerLink {
         return (.unreachable("The server did not keep the sign-in."), [])
     }
 }
+
+extension Library {
+    static func count(_ n: Int) -> String { n == 1 ? "1 camera" : "\(n) cameras" }
+
+    /// Saves a server's account, asks the server for its cameras and puts them on the walls. Waits on the network:
+    /// never call it on the main thread. `refused` is true when the same details should not be tried again unchanged.
+    func connect(server a: ServerAccount) -> (ok: Bool, text: String, refused: Bool) {
+        let had = ServerLink.shared.account(a.base)
+        guard ServerLink.shared.save(a) else { return (false, "The password could not be saved on this device.", false) }
+        let (r, list) = ServerLink.shared.cameras(a.base)
+        if r != .ok { if let had { ServerLink.shared.save(had) } else { ServerLink.shared.forget(a.base) } }
+        switch r {
+        case .ok:
+            var n = (added: 0, removed: 0)
+            var onWalls = ""
+            DispatchQueue.main.sync {
+                n = syncServer(a.base, list)
+                // say plainly which walls the server's cameras are on
+                let mine = Set(cameras.filter { $0.server == a.base }.map { group(of: $0) })
+                let ws = walls.filter { mine.contains($0) }
+                onWalls = ws.count == 1 ? " They are on the wall called \(ws[0])." : ws.isEmpty ? "" : " They are on these walls: \(ws.joined(separator: ", "))."
+                // pictures the server had refused are asked for again now that it has accepted the password
+                for c in cameras where c.server == a.base { Players.wall[c.id]?.retry() }
+                Players.enlarged?()?.retry(server: a.base)
+                // the first time, the wall the server's cameras went to is the one shown
+                if n.added > 0, n.added == list.count, let c = cameras.first(where: { $0.server == a.base }) { show(wall: group(of: c)) }
+            }
+            return (true, list.isEmpty ? "Connected, but the server has no cameras yet." : "Connected: \(Library.count(list.count))\(n.added > 0 ? ", \(n.added) new" : "").\(onWalls)", false)
+        case .wrongPassword: return (false, "The server refused that password. Nothing was saved. Change it before trying again.", true)
+        case .locked: return (false, "The server is refusing sign-ins for five minutes, after too many wrong passwords.", true)
+        case .needsSetup: return (false, "That server has no password yet. Open its page in a browser and choose one first.", false)
+        case .access: return (false, "Cloudflare Access is in front of that address and wants a sign-in. Add a service token below.", false)
+        case .unreachable(let why): return (false, why, false)
+        }
+    }
+
+    /// The walls are brought into step with each server: new cameras, removed ones, changed names. Returns at once.
+    func syncServers() {
+        for base in servers {
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let (r, list) = ServerLink.shared.cameras(base)
+                // a server removed while it was being asked does not come back
+                if r == .ok { DispatchQueue.main.async { if let self, self.servers.contains(base) { self.syncServer(base, list) } } }
+            }
+        }
+    }
+}

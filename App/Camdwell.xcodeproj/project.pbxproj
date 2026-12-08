@@ -8,7 +8,9 @@
 
 /* Begin PBXBuildFile section */
 		05EB60000B8F71C5DEBF6FFB /* LivePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0B9552897CCA97598FBA50 /* LivePlayer.swift */; };
+		1BF4EBBBF5B2782DB4C18788 /* ServerSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51FF7D185A563CA41E38A497 /* ServerSettings.swift */; };
 		3034C3BFA381A5FAF32FE2BE /* Sound.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD1F049EC92E37175CAC6705 /* Sound.swift */; };
+		35B62C39035F49178F8574FC /* ServerStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97534F989398352F152D87D1 /* ServerStream.swift */; };
 		35CE12F93E9E459CB5D5C69A /* CamKit in Frameworks */ = {isa = PBXBuildFile; productRef = 85D9B1D9F81B00B1D9138182 /* CamKit */; };
 		486E255A639F3929F659E858 /* ServerLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C21C346A394A17EA10E768F /* ServerLink.swift */; };
 		50E185A03C4823F29BF05873 /* Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21F3872D79D909DAB47DD7CC /* Setup.swift */; };
@@ -32,6 +34,7 @@
 		2B3F41CC091A7A0C5BD94E28 /* PTZ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTZ.swift; sourceTree = "<group>"; };
 		3DC17CF2F81C107E4A58A58E /* WebServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebServer.swift; sourceTree = "<group>"; };
 		4F52E88A6A0533C5212F0DD9 /* claude-camdwell */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "claude-camdwell"; path = ..; sourceTree = SOURCE_ROOT; };
+		51FF7D185A563CA41E38A497 /* ServerSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerSettings.swift; sourceTree = "<group>"; };
 		59B00916D726E01815034BB8 /* Remote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Remote.swift; sourceTree = "<group>"; };
 		5E0B9552897CCA97598FBA50 /* LivePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePlayer.swift; sourceTree = "<group>"; };
 		5E82DBB43600B103C1B62E0D /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
@@ -39,6 +42,7 @@
 		7C21C346A394A17EA10E768F /* ServerLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerLink.swift; sourceTree = "<group>"; };
 		8953D5F9C5C53BB470B5F3CB /* Snapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Snapshot.swift; sourceTree = "<group>"; };
 		8EDA5842410CB6ACF19552FE /* Recorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recorder.swift; sourceTree = "<group>"; };
+		97534F989398352F152D87D1 /* ServerStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerStream.swift; sourceTree = "<group>"; };
 		B43FEF972C84909BC2486EB2 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
 		DD1F049EC92E37175CAC6705 /* Sound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sound.swift; sourceTree = "<group>"; };
 		E81909ADDC0900070A157826 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
@@ -91,6 +95,8 @@
 				8EDA5842410CB6ACF19552FE /* Recorder.swift */,
 				59B00916D726E01815034BB8 /* Remote.swift */,
 				7C21C346A394A17EA10E768F /* ServerLink.swift */,
+				51FF7D185A563CA41E38A497 /* ServerSettings.swift */,
+				97534F989398352F152D87D1 /* ServerStream.swift */,
 				21F3872D79D909DAB47DD7CC /* Setup.swift */,
 				1E0E8DAAF2271D58C519AA5F /* SetupModel.swift */,
 				8953D5F9C5C53BB470B5F3CB /* Snapshot.swift */,
@@ -195,6 +201,8 @@
 				7E0EDA160594C20C3BCE2AD5 /* Recorder.swift in Sources */,
 				7CB5E23C7DF9821065A36A35 /* Remote.swift in Sources */,
 				486E255A639F3929F659E858 /* ServerLink.swift in Sources */,
+				1BF4EBBBF5B2782DB4C18788 /* ServerSettings.swift in Sources */,
+				35B62C39035F49178F8574FC /* ServerStream.swift in Sources */,
 				50E185A03C4823F29BF05873 /* Setup.swift in Sources */,
 				6BBE01B2C896E08264F98BD3 /* SetupModel.swift in Sources */,
 				A8ED2655CE703F434D3944ED /* Snapshot.swift in Sources */,
