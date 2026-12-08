@@ -3,9 +3,12 @@ import XCTest
 /// Touches on the large view of a camera, made the way a finger makes them. They need a simulator whose wall has at
 /// least two cameras that play (the demonstration cameras will do), and are run with the CamdwellUI scheme.
 final class LargeViewTests: XCTestCase {
+    /// Every launch has the speaker off for that launch only: `-sound NO` overrides the saved setting and saves nothing,
+    /// so a run never plays a camera out loud on the Mac, and never leaves the speaker on for the next run.
+    private let quiet = ["-sound", "NO"]
     private func open() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--dev-skip", "--dev-enlarge", "0"]
+        app.launchArguments = ["--dev-skip", "--dev-enlarge", "0"] + quiet
         app.launch()
         XCTAssertTrue(app.buttons["Back to all cameras"].waitForExistence(timeout: 25), "the large view did not open")
         sleep(8)                                  // the picture is playing by now
@@ -92,7 +95,7 @@ final class LargeViewTests: XCTestCase {
     /// because the layout changes and the view that was leaving kept the picture's layer).
     func test8_TurningThePhoneKeepsThePicture() {
         let app = XCUIApplication()
-        app.launchArguments = ["--dev-demo", "--dev-sound", "--dev-enlarge", "0"]
+        app.launchArguments = ["--dev-demo", "--dev-enlarge", "0"] + quiet
         XCUIDevice.shared.orientation = .portrait
         app.launch()
         defer { XCUIDevice.shared.orientation = .portrait }
