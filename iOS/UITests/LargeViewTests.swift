@@ -73,4 +73,37 @@ final class LargeViewTests: XCTestCase {
         app.buttons["Back to all cameras"].tap()
         XCTAssertTrue(wallIsBack(app), "Back did nothing in full screen with its buttons shown")
     }
+
+    /// How bright the middle of the screen is, 0 (black) to 255: the picture is there, or it is not.
+    private func middleBrightness() -> Double {
+        guard let whole = XCUIScreen.main.screenshot().image.cgImage else { return -1 }
+        let w = whole.width, h = whole.height
+        guard let mid = whole.cropping(to: CGRect(x: w / 4, y: h / 4, width: w / 2, height: h / 2)) else { return -1 }
+        let n = 32
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        guard let c = CGContext(data: &px, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return -1 }
+        c.draw(mid, in: CGRect(x: 0, y: 0, width: n, height: n))
+        var sum = 0
+        for i in 0..<(n * n) { sum += Int(px[4 * i]) + Int(px[4 * i + 1]) + Int(px[4 * i + 2]) }
+        return Double(sum) / Double(n * n * 3)
+    }
+    /// A phone turned on its side while a camera is shown large, and turned back: the picture stays (it once went black,
+    /// because the layout changes and the view that was leaving kept the picture's layer).
+    func test8_TurningThePhoneKeepsThePicture() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--dev-demo", "--dev-sound", "--dev-enlarge", "0"]
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(app.buttons["Back to all cameras"].waitForExistence(timeout: 25), "the large view did not open")
+        sleep(8)
+        for (turn, name) in [(UIDeviceOrientation.landscapeLeft, "on its side"), (.portrait, "upright again"), (.landscapeRight, "on its other side"), (.portrait, "upright at the end")] {
+            XCUIDevice.shared.orientation = turn
+            sleep(4)
+            let b = middleBrightness()
+            print("claude-turn: \(name) middle brightness \(String(format: "%.1f", b))")
+            XCTAssertGreaterThan(b, 12, "the picture is black with the phone \(name)")
+        }
+    }
 }
