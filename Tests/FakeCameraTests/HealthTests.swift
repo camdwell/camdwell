@@ -213,7 +213,7 @@ struct HealthServerTests {
         // the span of the recording, for the timeline; not where it is kept or how its disk is
         let span = s.get("/api/recording").json
         #expect(span["now"] != nil && span["on"] != nil && span["path"] == nil && span["health"] == nil && span["notice"] == nil)
-        for path in ["/api/recording", "/api/events", "/api/footage?id=x", "/api/snapshots"] {
+        for path in ["/api/recording", "/api/events", "/api/footage?id=x", "/api/recordings", "/api/snapshots"] {
             #expect([200, 400, 404].contains(s.get(path).status), "\(path) is shut to someone watching")
         }
         for path in ["/live/x.mp4", "/play/x.mp4?t=1", "/export/x.mp4?from=1&to=2", "/event/x.jpg", "/snapshot/x.jpg", "/still/x.jpg", "/audio/x.snd"] {

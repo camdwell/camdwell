@@ -9,6 +9,7 @@ enum Web {
 header{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line)}header b{font-size:17px}header .sp{flex:1}
 button,input{font:inherit;color:inherit}button{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 13px;cursor:pointer}
 button.primary{background:var(--accent);color:#0b0c0e;border:0;font-weight:600}button:disabled{opacity:.45;cursor:default}button.link{background:none;border:0;color:var(--accent);padding:0}
+input[type=date],input[type=datetime-local]{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-width:0}
 input[type=text],input[type=password]{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
 .center{max-width:440px;margin:14vh auto;padding:0 20px;text-align:center}.center h1{font-size:26px;margin:.3em 0}.center p{color:var(--dim)}.center input{width:100%;margin:6px 0}.center button{width:100%;margin-top:8px;padding:11px}.center label{display:block;text-align:left;color:var(--dim);font-size:13px;margin-top:8px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}.tile:focus-visible{outline-offset:-3px}
@@ -36,6 +37,9 @@ select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--
 .tag{display:inline-block;background:var(--accent);color:#0b0c0e;border-radius:99px;padding:0 8px;font-size:12px;font-weight:600;margin-right:4px}.tag.m{background:var(--warn)}.src{color:var(--dim);font-size:11px}
 @media(max-width:620px){header{flex-wrap:wrap;gap:8px;padding:8px 10px}header .sp{display:none}header b{margin-right:auto}header button{padding:6px 10px;font-size:14px}header>span{display:none}
   #bar{gap:6px;padding:8px}#bar #b10{display:none}#big .bar{flex-wrap:wrap;gap:6px;padding:8px}#big .bar button{padding:6px 9px}#bigRate{font-size:12px}#bigName{max-width:100%}#bigInfo{display:none}dialog{padding:14px}.field>span:first-child,.field>label:first-child{width:100%}.ev img,.ev .noimg{width:96px;height:54px}}
+dialog.wide{width:min(1180px,96vw)}.tbl{max-height:58vh}.tbl table{border-collapse:collapse;width:100%;font-size:14px}.tbl th,.tbl td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.tbl th{position:sticky;top:0;background:var(--card);color:var(--dim);font-weight:600;z-index:1}.tbl th button{font-weight:600}.tbl .n{text-align:right;font-variant-numeric:tabular-nums}.tbl tbody tr:last-child td{border-bottom:0}.tbl tbody tr:hover{background:#ffffff0d}
+.tbl td.act{text-align:right;position:sticky;right:0;background:var(--card)}.tbl thead th:last-child{right:0;z-index:2}.tbl td.act button{padding:3px 10px;margin-left:6px}.tbl small{color:var(--dim)}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--dim);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}@keyframes s{to{transform:rotate(360deg)}}
 .viewer .menu,.viewer .owner{display:none!important}</style></head><body><div id="app"></div>
 <div id="big"><div class="bar"><button onclick="closeBig()">‹ All Cameras</button><button id="bigPrev" onclick="stepBig(-1)" title="The camera before this one on the wall (left arrow)" aria-label="Previous camera">◀</button><button id="bigNext" onclick="stepBig(1)" title="The next camera on the wall (right arrow)" aria-label="Next camera">▶</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><span id="bigRate" style="color:var(--dim);font-variant-numeric:tabular-nums" title="The stream now playing, the size of its picture, and how much data it is using"></span><span id="bigQ" role="group" aria-label="Picture quality" style="display:none"><button id="qHd" aria-pressed="false">HD</button><button id="qSd" aria-pressed="false">SD</button></span><button onclick="snap()" title="Share or save the picture as it is now">Snapshot</button><button id="bigSound" style="display:none"></button><button id="bigEnh" style="display:none" title="Make this camera's sound clearer: less noise and echo, clearer voices"></button><button id="bigEnhAdj" style="display:none" title="Adjust the sound enhancer" aria-label="Adjust the sound enhancer">🎚</button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigMsg" role="status"></div><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
@@ -129,7 +133,7 @@ function cols(n){const t=+(localStorage.getItem('tiles')||0);if(t>0)return t;con
 // Every dialog shares `dlg`. Each one that opens takes a new number, and an answer that arrives for an older one (a scan that
 // finished after the person had gone on to Settings) is let go of instead of written over the newer one.
 let dlgSeq=0;
-function openDlg(){if(!dlg.open)dlg.showModal();return ++dlgSeq}
+function openDlg(wide){dlg.classList.toggle('wide',!!wide);if(!dlg.open)dlg.showModal();return ++dlgSeq}
 dlg.addEventListener('close',()=>{dlgSeq++;window._p=''});
 function cameraWall(cam,walls){
   openDlg();
@@ -149,7 +153,7 @@ function wall(){
   const wallOf=c=>c.group||'Home', walls=['Home']; state.cameras.forEach(c=>{if(!walls.includes(wallOf(c)))walls.push(wallOf(c))});
   if(!walls.includes(curWall))curWall='Home';
   const cams=state.cameras.filter(c=>wallOf(c)===curWall), n=cams.length, total=state.cameras.length;
-  app.innerHTML='<header><b>Camdwell</b>'+(walls.length>1?'<select id="wallSel" title="Choose which wall to show">'+walls.map(w=>'<option '+(w===curWall?'selected':'')+'>'+esc(w)+'</option>').join('')+'</select>':'')+'<span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><select id="tilesSel" title="How many tiles sit side by side">'+[0,1,2,3,4,5,6,8].map(t=>'<option value="'+t+'" '+(t==+(localStorage.getItem('tiles')||0)?'selected':'')+'>'+(t?t+' across':'Fit all')+'</option>').join('')+'</select>'+(state.viewer?'<span style="color:var(--dim)" title="This sign-in can watch and look back. It cannot change anything.">Watching only</span>':'<button onclick="addCameras()">+ Add Cameras</button>')+'<button onclick="eventsList()">Events</button>'+(state.viewer?'':'<button onclick="settings()">Settings</button>')+'<button onclick="signOut()">Sign Out</button></header><div id="banner" style="display:none"></div>'+
+  app.innerHTML='<header><b>Camdwell</b>'+(walls.length>1?'<select id="wallSel" title="Choose which wall to show">'+walls.map(w=>'<option '+(w===curWall?'selected':'')+'>'+esc(w)+'</option>').join('')+'</select>':'')+'<span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><select id="tilesSel" title="How many tiles sit side by side">'+[0,1,2,3,4,5,6,8].map(t=>'<option value="'+t+'" '+(t==+(localStorage.getItem('tiles')||0)?'selected':'')+'>'+(t?t+' across':'Fit all')+'</option>').join('')+'</select>'+(state.viewer?'<span style="color:var(--dim)" title="This sign-in can watch and look back. It cannot change anything.">Watching only</span>':'<button onclick="addCameras()">+ Add Cameras</button>')+'<button onclick="recordingsList()">Recordings</button><button onclick="eventsList()">Events</button>'+(state.viewer?'':'<button onclick="settings()">Settings</button>')+'<button onclick="signOut()">Sign Out</button></header><div id="banner" style="display:none"></div>'+
     (total?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(Math.max(n,1))+',1fr)"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Camdwell can look for the cameras on your network.</p><button class="primary owner" onclick="addCameras()">Find My Cameras</button></div>');
   const ts=$('#tilesSel'); if(ts)ts.onchange=()=>{localStorage.setItem('tiles',ts.value);wall()};
   const sel=$('#wallSel'); if(sel)sel.onchange=()=>{curWall=sel.value;localStorage.setItem('wall',curWall);wall()};
@@ -200,9 +204,11 @@ async function timeline(){
   if(!recInfo||(!recInfo.on&&!isFinite(fullFrom))){bar.innerHTML='<span class="t">Recording is switched off, so there is nothing to look back at. Turn it on in Settings.</span>';return}
   if(isFinite(fullFrom))recInfo.start=Math.min(recInfo.on?recInfo.start:fullFrom,fullFrom);
   const start=Math.min(recInfo.start,recInfo.now-60);
-  bar.innerHTML='<button id="pp" title="Pause or play">'+(mode.paused?'▶':'❚❚')+'</button><button id="b10" title="Back 10 seconds">−10 s</button><span class="t">'+hm(start)+'</span>'+
+  bar.innerHTML='<button id="pp" title="Pause or play">'+(mode.paused?'▶':'❚❚')+'</button><button id="b10" title="Back 10 seconds">−10 s</button><span class="t">'+stamp(start)+'</span>'+
     '<span id="scrubwrap"><span id="marks"></span><span id="have" title="Where there is recorded footage"></span><input type="range" id="scrub" style="flex:1" min="'+start+'" max="'+recInfo.now+'" step="1" value="'+(mode.past?mode.t:recInfo.now)+'"></span>'+
+    '<button id="whenB" title="Go to a date and time">'+(mode.past?dayWords(mode.t):'Go to…')+'</button>'+
     (mode.past?'<span class="t" id="clk"></span><select id="rate"><option value="1">1×</option><option value="4">4×</option><option value="16">16×</option></select>'+(haveCams.length?'<span id="clipw"><select id="clipCam" title="Save a clip of this camera, in full quality, from the moment shown">'+haveCams.map(i=>'<option value="'+esc(i)+'">'+esc(camName(i))+'</option>').join('')+'</select><select id="clipLen"><option value="60">1 min</option><option value="300">5 min</option><option value="900">15 min</option></select><button id="clip">Save Clip</button></span>':'')+'<button id="golive" class="primary">Live</button>':'<span class="live">● LIVE</span>');
+  $('#whenB').onclick=goWhen;
   const go=(t)=>{mode={past:true,t:Math.max(start,Math.min(t,Date.now()/1000-3)),rate:mode.rate||1,paused:false};wall()};
   $('#scrub').onchange=e=>go(parseFloat(e.target.value));
   $('#scrub').oninput=e=>{const c=$('#clk');if(c)c.textContent=hms(parseFloat(e.target.value))};
@@ -213,7 +219,7 @@ async function timeline(){
   {const h=$('#have'),span=recInfo.now-start;if(h&&span>0)h.innerHTML=have.filter(x=>x[1]>start).map(x=>{const a=Math.max(x[0],start);return '<i style="left:'+(100*(a-start)/span).toFixed(3)+'%;width:'+Math.max(100*(Math.min(x[1],recInfo.now)-a)/span,.1).toFixed(3)+'%"></i>'}).join('')}
   api('/api/events?from='+start+'&to='+recInfo.now).then(r=>{const m=$('#marks');if(!m||!live())return;const span=recInfo.now-start;if(span<=0)return;
     m.innerHTML=r.events.map(e=>'<i class="'+(Object.keys(e.labels).length?'k':'')+'" style="left:'+(100*(e.start-start)/span).toFixed(3)+'%;width:'+Math.max(100*(e.end-e.start)/span,.15).toFixed(3)+'%"></i>').join('')}).catch(()=>{});
-  clearInterval(clock); clock=setInterval(()=>{const c=$('#clk'),s=$('#scrub');if(!mode.past||!c)return;const t=nowShown();c.textContent=hms(t);if(s&&document.activeElement!==s)s.value=t;if(t>Date.now()/1000-4){mode={past:false,t:0,rate:1,paused:false};wall()}},500);
+  clearInterval(clock); clock=setInterval(()=>{const c=$('#clk'),s=$('#scrub');if(!mode.past||!c)return;const t=nowShown();c.textContent=hms(t);{const w=$('#whenB'),x=dayWords(t);if(w&&w.textContent!==x)w.textContent=x}if(s&&document.activeElement!==s)s.value=t;if(t>Date.now()/1000-4){mode={past:false,t:0,rate:1,paused:false};wall()}},500);
 }
 
 // A clip is asked for first, and only a good answer is handed to the browser to save: a refusal (no recording of that time)
@@ -222,6 +228,91 @@ async function saveClip(btn,url){btn.disabled=true;const ctl=new AbortController
   try{const r=await fetch(url,{signal:ctl.signal});if(!r.ok){let j={};try{j=await r.json()}catch(e){}toast('The clip could not be saved: '+(j.error||'the server answered '+r.status));return}
     ctl.abort();const a=document.createElement('a');a.href=url;a.download='';document.body.append(a);a.click();a.remove()}
   catch(e){if(e.name!=='AbortError')toast('The clip could not be saved: '+e.message)}finally{btn.disabled=false}}
+// ---- a date and a time to look back at
+const pad2=n=>String(n).padStart(2,'0');
+const dayKey=t=>{const d=new Date(t*1000);return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate())};
+const keyDay=(k,add)=>{const p=k.split('-');return new Date(+p[0],+p[1]-1,+p[2]+(add||0)).getTime()/1000};   // that day's midnight here, or a later day's
+const dayWords=t=>new Date(t*1000).toLocaleDateString([], {weekday:'short',day:'numeric',month:'short'});
+const stamp=t=>(dayKey(t)===dayKey(Date.now()/1000)?'':new Date(t*1000).toLocaleDateString([], {day:'numeric',month:'short'})+' ')+hm(t);
+const localStamp=t=>{const d=new Date(t*1000);return dayKey(t)+'T'+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds())};
+function goWhen(){
+  if(!recInfo)return; openDlg();
+  // (the recording's start is given to the ten minutes: what there is footage of says when it truly began)
+  const now=Date.now()/1000, from=Math.min(recInfo.start,recInfo.now-60), start=footage.length?Math.max(from,Math.floor(footage[0][0])):from, cur=mode.past?nowShown():now-3600;
+  const quick=[[3600,'1 hour ago'],[21600,'6 hours ago'],[86400,'24 hours ago']].filter(q=>now-q[0]>=start);
+  dlg.innerHTML='<h2>Go to a date and time</h2><p>The recording goes back to '+dayWords(start)+' at '+hm(start)+'. The picture plays from the moment you choose.</p>'+
+    '<div class="field"><label for="when">Date and time</label><input type="datetime-local" id="when" step="1" min="'+localStamp(start)+'" max="'+localStamp(now)+'" value="'+localStamp(Math.min(now-3,Math.max(start,cur)))+'"></div>'+
+    (quick.length?'<div class="line">'+quick.map(q=>'<button data-s="'+q[0]+'">'+q[1]+'</button>').join('')+'</div>':'')+
+    '<p class="note" id="whenNote"></p><div class="line"><span class="sp"></span><button id="close">Cancel</button><button class="primary" id="whenGo">Go</button></div>';
+  const say=m=>{$('#whenNote').textContent=m};
+  const go=t=>{if(!isFinite(t)){say('Choose a date and a time.');return}
+    if(t<start-60){say('There is no recording from before '+dayWords(start)+' at '+hm(start)+'.');return}
+    if(t>Date.now()/1000-3){say('That moment has not happened yet.');return}
+    dlg.close();goTo(t)};
+  const typed=()=>new Date($('#when').value).getTime()/1000;
+  $('#whenGo').onclick=()=>go(typed()); $('#when').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go(typed())}};
+  dlg.querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>go(Date.now()/1000-(+b.dataset.s)));
+  $('#close').onclick=()=>dlg.close();
+}
+// ---- what is recorded, as a table: a row for each stretch of each camera's recording, to sort, narrow down, play and save
+const dur=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+' h '+pad2(m)+' min':m?m+' min '+pad2(s%60)+' s':s+' s'};
+const mb=b=>b>=1e9?(b/1e9).toFixed(b>=1e10?0:1)+' GB':b>=1e6?(b/1e6).toFixed(b>=1e7?0:1)+' MB':b>0?Math.max(1,Math.round(b/1e3))+' KB':'';
+// where the hour, or the day, that a moment lies in ends: by this browser's clock, so a row is an hour or a day as the reader knows them
+const rcEdge={hour:t=>{const d=new Date(t*1000);d.setMinutes(60,0,0);return d.getTime()/1000},day:t=>{const d=new Date(t*1000);d.setHours(24,0,0,0);return d.getTime()/1000}};
+let rc={from:'',to:'',camera:'',quality:'',group:'hour',sort:'start',down:true,page:0,data:null};
+function rcRows(){
+  const d=rc.data,edge=rcEdge[rc.group],out=[],by={};
+  for(const r of d.rows){if(rc.quality&&r.quality!==rc.quality)continue;
+    if(!edge||!(r.end>r.start)){out.push({camera:r.camera,quality:r.quality,start:r.start,end:r.end,len:r.end-r.start,bytes:r.bytes});continue}
+    // a piece that runs past the end of the hour (or day) is shared between the two rows, and so is its size
+    let a=r.start;
+    while(a<r.end){const e=edge(a);if(!(e>a))break;const b=Math.min(r.end,e),k=r.camera+' '+r.quality+' '+e,part=r.bytes*(b-a)/(r.end-r.start),g=by[k];
+      if(g){g.start=Math.min(g.start,a);g.end=Math.max(g.end,b);g.len+=b-a;g.bytes+=part}else out.push(by[k]={camera:r.camera,quality:r.quality,start:a,end:b,len:b-a,bytes:part});
+      a=b}}
+  const first=(l,t)=>{let a=0,b=l.length;while(a<b){const m=(a+b)>>1;if(l[m]<t)a=m+1;else b=m}return a};
+  for(const r of out){const l=d.events[r.camera];r.events=l?first(l,r.end)-first(l,r.start):0}
+  const nm=id=>camName(id).toLowerCase(),k=rc.sort,way=rc.down?-1:1,val=r=>k==='camera'?nm(r.camera):r[k];
+  out.sort((x,y)=>{const a=val(x),b=val(y);return (a<b?-1:a>b?1:0)*way||y.start-x.start||nm(x.camera).localeCompare(nm(y.camera))||x.quality.localeCompare(y.quality)});
+  return out;
+}
+async function recordingsList(){
+  const my=openDlg(true),today=dayKey(Date.now()/1000),ok=k=>/^\d{4}-\d\d-\d\d$/.test(k);
+  if(!ok(rc.from))rc.from=today; if(!ok(rc.to))rc.to=today; if(rc.from>rc.to)[rc.from,rc.to]=[rc.to,rc.from];
+  if(rc.camera&&!state.cameras.some(c=>c.id===rc.camera))rc.camera='';
+  rc.data=null; rcDraw('',true);
+  try{const d=await api('/api/recordings?from='+keyDay(rc.from)+'&to='+keyDay(rc.to,1)+(rc.camera?'&camera='+encodeURIComponent(rc.camera):''));
+    if(my!==dlgSeq)return;
+    d.rows=d.rows||[];d.events=d.events||{};Object.values(d.events).forEach(l=>l.sort((a,b)=>a-b));rc.data=d;rcDraw('')}
+  catch(e){if(my!==dlgSeq)return;rcDraw('The recordings could not be listed: '+e.message)}
+}
+function rcDraw(note,loading){
+  const d=rc.data,rows=d?rcRows():[],per=100,pages=Math.max(1,Math.ceil(rows.length/per));rc.page=Math.max(0,Math.min(rc.page,pages-1));
+  const shown=rows.slice(rc.page*per,rc.page*per+per),today=dayKey(Date.now()/1000),sum=f=>rows.reduce((a,r)=>a+f(r),0);
+  const th=(k,w,n)=>'<th'+(n?' class="n"':'')+'><button class="link" data-k="'+k+'" title="Sort by this column">'+w+(rc.sort===k?(rc.down?' ▼':' ▲'):'')+'</button></th>';
+  const opt=(v,w,cur)=>'<option value="'+esc(v)+'" '+(v===cur?'selected':'')+'>'+esc(w)+'</option>';
+  dlg.innerHTML='<h2>Recordings</h2><p>Everything that is recorded, a row for each stretch of each camera. Click a column heading to sort by it.</p>'+
+    '<div class="line"><label>From <input type="date" id="rcFrom" value="'+rc.from+'" max="'+today+'"></label><label>To <input type="date" id="rcTo" value="'+rc.to+'" max="'+today+'"></label>'+
+    '<select id="rcCam" title="Which camera">'+opt('','Every camera',rc.camera)+state.cameras.map(c=>opt(c.id,c.name,rc.camera)).join('')+'</select>'+
+    '<select id="rcQ" title="Which recording">'+opt('','Full quality and small',rc.quality)+opt('full','Full quality only',rc.quality)+opt('small','Small only',rc.quality)+'</select>'+
+    '<select id="rcG" title="How long a stretch each row covers">'+opt('piece','Rows of 10 minutes',rc.group)+opt('hour','Rows of an hour',rc.group)+opt('day','Rows of a day',rc.group)+'</select></div>'+
+    (note?'<p class="note">'+esc(note)+'</p>':'')+(d&&d.more?'<p class="note">There is more than can be listed at once, so only the newest is here. Choose fewer days, or one camera.</p>':'')+
+    '<div class="rows tbl"><table><thead><tr>'+th('camera','Camera')+th('start','Date')+'<th class="n">From</th><th class="n">To</th>'+th('len','Recorded',1)+th('quality','Quality')+th('bytes','Size',1)+th('events','Events',1)+'<th></th></tr></thead><tbody>'+
+    (shown.length?shown.map((r,i)=>'<tr data-i="'+i+'"><td>'+esc(camName(r.camera))+'</td><td>'+dayWords(r.start)+'</td><td class="n">'+hms(r.start)+'</td><td class="n">'+hms(r.end)+'</td>'+
+      '<td class="n">'+dur(r.len)+(r.len<r.end-r.start-5?' <small title="The recording stopped and started again in this stretch">with breaks</small>':'')+'</td><td>'+(r.quality==='full'?'Full':'Small')+'</td><td class="n">'+mb(r.bytes)+'</td><td class="n">'+(r.events?r.events.toLocaleString():'')+'</td>'+
+      '<td class="act"><button data-a="play" title="Watch this camera from the start of this row">Play</button>'+(r.quality==='full'&&r.end-r.start<=3600?'<button data-a="save" title="Save this stretch as a video file, in full quality">Save</button>':'')+'</td></tr>').join(''):
+      '<tr><td colspan="9" style="color:var(--dim)">'+(loading?'<span class="spin"></span> Loading…':d?'Nothing was recorded then.':'')+'</td></tr>')+'</tbody></table></div>'+
+    '<div class="line"><span style="color:var(--dim)">'+(rows.length?(rc.page*per+1).toLocaleString()+' to '+Math.min(rows.length,(rc.page+1)*per).toLocaleString()+' of '+rows.length.toLocaleString()+(rows.length==1?' row':' rows')+' · '+dur(sum(r=>r.len))+' recorded · '+mb(sum(r=>r.bytes)):'')+'</span><span class="sp"></span>'+
+    (pages>1?'<button id="rcPrev" '+(rc.page?'':'disabled')+'>‹ Previous</button><button id="rcNext" '+(rc.page<pages-1?'':'disabled')+'>Next ›</button>':'')+'<button id="close">Close</button></div>';
+  $('#rcFrom').onchange=e=>{rc.from=e.target.value;rc.page=0;recordingsList()}; $('#rcTo').onchange=e=>{rc.to=e.target.value;rc.page=0;recordingsList()};
+  $('#rcCam').onchange=e=>{rc.camera=e.target.value;rc.page=0;recordingsList()};
+  $('#rcQ').onchange=e=>{rc.quality=e.target.value;rc.page=0;rcDraw(note)}; $('#rcG').onchange=e=>{rc.group=e.target.value;rc.page=0;rcDraw(note)};
+  dlg.querySelectorAll('th button').forEach(b=>b.onclick=()=>{const k=b.dataset.k;if(rc.sort===k)rc.down=!rc.down;else{rc.sort=k;rc.down=k!=='camera'&&k!=='quality'}rc.page=0;rcDraw(note)});
+  if($('#rcPrev')){$('#rcPrev').onclick=()=>{rc.page--;rcDraw(note)};$('#rcNext').onclick=()=>{rc.page++;rcDraw(note)}}
+  dlg.querySelectorAll('td.act button').forEach(b=>b.onclick=()=>{const r=shown[b.closest('tr').dataset.i];
+    if(b.dataset.a==='save'){saveClip(b,'/export/'+encodeURIComponent(r.camera)+'.mp4?from='+r.start+'&to='+r.end);return}
+    dlg.close();const c=state.cameras.find(c=>c.id===r.camera);if(c)bigCam=c;goTo(r.start+0.5)});
+  $('#close').onclick=()=>dlg.close();
+}
 // ---- what the cameras saw
 // The server's own detector, in Settings under "Movement and objects": the switch, how it is doing, and the cameras.
 let rcTimer=0;

@@ -151,6 +151,12 @@ struct VaultReaderTests {
         #expect(v.spans("cam", from: again - 5, to: rig.time + 1).count == 1)
         #expect(v.spans("cam", from: began - 100, to: began - 1).isEmpty)
         #expect(v.spans("nobody", from: 0, to: rig.time + 1).isEmpty)
+        // the same as rows, a file each, with the file's size
+        let p = v.pieces("cam", from: began - 1, to: rig.time + 1)
+        try #require(p.count == 2)
+        #expect(p[0].start == s[0].start && p[0].end == s[0].end && p[1].start == s[1].start && p[1].end == s[1].end)
+        #expect(p[0].bytes > 0 && p[0].bytes == v.files("cam").first?.bytes)
+        #expect(v.pieces("cam", from: began - 100, to: began - 1).isEmpty && v.pieces("nobody", from: 0, to: rig.time + 1).isEmpty)
         v.close()
         #expect(v.spans("cam", from: began - 1, to: rig.time + 1).count == 2)
     }

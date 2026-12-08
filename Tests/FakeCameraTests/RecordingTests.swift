@@ -93,6 +93,13 @@ struct RecordingTests {
         #expect(r.spans("cam", from: c - 5, to: rig.time + 1).count == 1)
         #expect(r.spans("cam", from: a - 100, to: a - 1).isEmpty)
         #expect(r.spans("nobody", from: 0, to: rig.time + 1).isEmpty)
+        // as rows: the same stretches, cut where a ten-minute piece on disk ends, each with a share of its piece's size
+        let s = r.spans("cam", from: a - 1, to: rig.time + 1), p = r.pieces("cam", from: a - 1, to: rig.time + 1)
+        #expect(p.count >= 3 && p.count <= 6 && p.first?.start == s.first?.start && p.last?.end == s.last?.end)
+        #expect(abs(p.reduce(0) { $0 + $1.end - $1.start } - s.reduce(0) { $0 + $1.end - $1.start }) < 0.001)
+        #expect(p.allSatisfy { $0.end > $0.start && $0.bytes > 0 && Int($0.start / 600) == Int(($0.end - 0.0001) / 600) })
+        #expect(zip(p, p.dropFirst()).allSatisfy { $0.end <= $1.start })
+        #expect(r.pieces("cam", from: a - 100, to: a - 1).isEmpty && r.pieces("nobody", from: 0, to: rig.time + 1).isEmpty)
     }
 
     @Test("what goes in comes back out, frame for frame")

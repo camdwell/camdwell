@@ -1173,6 +1173,29 @@ final class Server {
                 }
             }
             json(r, ["now": now, "cameras": cams])
+        case ("GET", "/api/recordings"):
+            // what is recorded, as rows for a table: each camera's recording between two moments, in the ten-minute
+            // pieces it is kept in, and when each camera's events began, so that the page can count them to a row
+            let now = Date().timeIntervalSince1970
+            let from = Double(r.query["from"] ?? "") ?? now - 86_400, to = Double(r.query["to"] ?? "") ?? now + 60
+            guard from.isFinite, to.isFinite, to > from else { fail(r, "400 Bad Request", "Say from when to when."); return }
+            guard to - from <= 32 * 86_400 else { fail(r, "400 Bad Request", "Choose a month or less at a time."); return }
+            let only = r.query["camera"].flatMap { $0.isEmpty ? nil : $0 }
+            lock.lock(); let v = vault; lock.unlock()
+            var rows = [(start: Double, row: [String: Any])](), began = [String: [Double]]()
+            for c in store.all() where only == nil || c.id == only {
+                for (quality, list) in [("full", v?.pieces(c.id, from: from, to: to) ?? []), ("small", rec?.pieces(c.id, from: from, to: to) ?? [])] {
+                    for p in list where p.end > from && p.start < to {
+                        rows.append((p.start, ["camera": c.id, "quality": quality, "start": p.start, "end": p.end, "bytes": Int(clamping: p.bytes)]))
+                    }
+                }
+                let e = events.list(from: from, to: to, camera: c.id, limit: 100_000).map(\.start)
+                if !e.isEmpty { began[c.id] = e }
+            }
+            // the newest are kept when there are more than a page can hold
+            rows.sort { $0.start < $1.start }
+            let most = 20_000
+            json(r, ["now": now, "rows": rows.suffix(most).map(\.row), "more": rows.count > most, "events": began])
         case ("GET", "/api/hooks"):
             json(r, hooksJSON())
         case ("POST", "/api/hooks"):

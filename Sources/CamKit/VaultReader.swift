@@ -438,8 +438,18 @@ extension Vault {
     /// written reaches the last picture written; any other file (the camera went away, the server stopped) is
     /// measured once and remembered, so that a break in the recording shows as a break.
     public func spans(_ id: String, from: Double, to: Double) -> [(start: Double, end: Double)] {
-        let list = files(id), state = writing(id)
         var out = [(start: Double, end: Double)]()
+        for p in pieces(id, from: from, to: to) {
+            if let l = out.last, p.start - l.end <= 2 { out[out.count - 1].end = max(l.end, p.end) } else { out.append((p.start, p.end)) }
+        }
+        return out
+    }
+
+    /// A camera's full-quality files that hold anything between two moments, oldest first: when each begins, where
+    /// its last picture ends (found as told at `spans`), and how big it is.
+    public func pieces(_ id: String, from: Double, to: Double) -> [(start: Double, end: Double, bytes: Int64)] {
+        let list = files(id), state = writing(id)
+        var out = [(start: Double, end: Double, bytes: Int64)]()
         for (i, f) in list.enumerated() where f.start < to && f.start + Vault.fileLength * 3 + 60 > from {
             var end: Double
             if f.url == state.open { end = max(f.start, state.last) }
@@ -447,7 +457,7 @@ extension Vault {
             else { end = measured(f) }
             if i + 1 < list.count { end = min(end, list[i + 1].start) }
             guard end > f.start, end > from else { continue }
-            if let l = out.last, f.start - l.end <= 2 { out[out.count - 1].end = max(l.end, end) } else { out.append((f.start, end)) }
+            out.append((f.start, end, f.bytes))
         }
         return out
     }

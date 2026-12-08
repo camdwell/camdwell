@@ -880,6 +880,30 @@ public final class Recording {
         return out
     }
 
+    /// A camera's recording between two moments as rows, oldest first: the stretches of `spans`, cut where one
+    /// ten-minute piece on disk ends and the next begins, each with its share of that piece's size.
+    public func pieces(_ id: String, from: Double, to: Double) -> [(start: Double, end: Double, bytes: Int64)] {
+        guard let t = known(id) else { return [] }
+        var cut = [(chunk: Int32, start: Double, end: Double)]()
+        for s in spans(id, from: from, to: to) {
+            var a = s.start
+            while a < s.end, let c = Recording.chunk(at: a) {
+                let b = min(s.end, Double(c + 1) * Recording.chunkLen)
+                guard b > a else { break }
+                cut.append((c, a, b))
+                a = b
+            }
+        }
+        var held = [Int32: Double](), sizes = [Int32: Int64]()
+        for x in cut { held[x.chunk, default: 0] += x.end - x.start }
+        return cut.map { x in
+            let size = sizes[x.chunk] ?? Recording.size(t.bin(x.chunk))
+            sizes[x.chunk] = size
+            let all = held[x.chunk] ?? 0
+            return (x.start, x.end, all > 0 ? Int64(Double(size) * (x.end - x.start) / all) : 0)
+        }
+    }
+
     /// The last complete picture recorded at or before `time`, looking back at most twenty minutes.
     public func keyframe(_ id: String, atOrBefore time: Double) -> Frame? {
         guard let t = known(id), var c = Recording.chunk(at: time) else { return nil }

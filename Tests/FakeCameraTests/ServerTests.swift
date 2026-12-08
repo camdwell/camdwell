@@ -145,7 +145,7 @@ struct ServerTests {
         let first = s.get("/api/state")
         #expect(first.json["needsSetup"] as? Bool == true)
         #expect(first.head.contains("X-Content-Type-Options: nosniff") && first.head.contains("X-Frame-Options: DENY"))
-        for path in ["/api/recording", "/api/full", "/api/footage", "/api/hooks", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/export/x.mp4?from=1&to=2", "/event/x.jpg", "/api/ptz?id=x", "/api/snapshots", "/snapshot/x.jpg"] {
+        for path in ["/api/recording", "/api/full", "/api/footage", "/api/recordings", "/api/hooks", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/export/x.mp4?from=1&to=2", "/event/x.jpg", "/api/ptz?id=x", "/api/snapshots", "/snapshot/x.jpg"] {
             #expect(s.get(path).status == 401, "\(path) answered without a password")
         }
         for path in ["/api/remove", "/api/recording", "/api/full", "/api/hooks", "/api/recording/delete", "/api/add-address", "/api/password", "/api/import-list", "/api/scan", "/api/snapshots"] {
@@ -422,6 +422,16 @@ struct ServerTests {
         let mine = foot.first { $0["id"] as? String == id }?["full"] as? [[Double]] ?? []
         #expect(mine.count == 1 && (mine.first?.count == 2) && (mine.first?[1] ?? 0) > (mine.first?[0] ?? 0))
         #expect(page.contains("/api/footage"))
+        // and the same footage as rows for the table of recordings: which camera, which recording, from when to when, how big
+        let listed = s.get("/api/recordings").json
+        let rows = (listed["rows"] as? [[String: Any]] ?? []).filter { $0["camera"] as? String == id && $0["quality"] as? String == "full" }
+        #expect(rows.count == 1 && listed["more"] as? Bool == false && listed["events"] is [String: Any])
+        if let row = rows.first, let span = mine.first {
+            #expect(row["start"] as? Double == span[0] && (row["end"] as? Double ?? 0) > span[0] && (row["bytes"] as? Int ?? 0) > 0)
+        }
+        #expect((s.get("/api/recordings?camera=nobody").json["rows"] as? [Any])?.isEmpty == true)
+        #expect(s.get("/api/recordings?from=5&to=1").status == 400 && s.get("/api/recordings?from=0&to=9000000").status == 400)
+        #expect(page.contains("/api/recordings") && page.contains("datetime-local"))
         // and when the file holds sound, looking back there has sound (from whichever recording holds the moment)
         if let span = mine.first, let file, let head = try? FileHandle(forReadingFrom: file).read(upToCount: 4000),
            ["ulaw", "alaw", "mp4a"].contains(where: { head.range(of: Data($0.utf8)) != nil }) {
@@ -703,7 +713,7 @@ struct ServerTests {
         // the key opens nothing else: no list of cameras, no video, no sound, no recording, no settings
         #expect((s.get("/api/state?token=" + key).json["cameras"] as? [Any])?.isEmpty == true)
         for path in ["/live/\(id).mp4", "/play/\(id).mp4?t=1", "/export/\(id).mp4?from=1&to=2", "/audio/\(id).snd", "/mux?ids=\(id)", "/snapshot/\(id).jpg", "/event/\(id).jpg",
-                     "/api/snapshots", "/api/events", "/api/footage", "/api/recording", "/api/alerts", "/api/hooks", "/still/\(id).mp4", "/still/\(id)"] {
+                     "/api/snapshots", "/api/events", "/api/footage", "/api/recordings", "/api/recording", "/api/alerts", "/api/hooks", "/still/\(id).mp4", "/still/\(id)"] {
             let sep = path.contains("?") ? "&" : "?"
             #expect(s.get(path + sep + "token=" + key).status == 401, "\(path) was opened by the picture key")
             #expect(bearer(path, key).status == 401, "\(path) was opened by the picture key")
