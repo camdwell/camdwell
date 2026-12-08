@@ -1,5 +1,6 @@
 # Camdwell
 
+[![Tests](https://github.com/camdwell/camdwell/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/camdwell/camdwell/actions/workflows/tests.yml)
 [![Latest release](https://img.shields.io/github/v/release/camdwell/camdwell?label=release)](https://github.com/camdwell/camdwell/releases/latest)
 [![Licence: AGPL v3](https://img.shields.io/github/license/camdwell/camdwell?label=licence)](LICENSE)
 [![Mac, Linux, Proxmox, iPhone, iPad](https://img.shields.io/badge/runs%20on-Mac%20%C2%B7%20Linux%20%C2%B7%20Proxmox%20%C2%B7%20iPhone%20%C2%B7%20iPad-0f6b5c)](#ways-to-run-it)

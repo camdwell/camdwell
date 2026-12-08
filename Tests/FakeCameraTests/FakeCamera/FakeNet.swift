@@ -92,17 +92,20 @@ final class FakeConn {
         guard !closed else { return }
         closed = true
         shutdown(fd, Int32(2))
-        #if canImport(Darwin)
-        Darwin.close(fd)
-        #endif
     }
 
-    // On Linux a descriptor's number is handed out again at once, so closing it here, while another thread may be
-    // about to read from it, would let that thread read some other camera's connection. There the connection is
-    // only shut here (which wakes any reader) and its number is given back when nothing can be using it any more.
-    #if !canImport(Darwin)
-    deinit { Glibc.close(fd) }
-    #endif
+    // A descriptor's number is handed out again at once (to another test's camera or to CamKit's own connection, in
+    // this same process), so closing it here, while another thread may be about to read from it, would let that
+    // thread read, or end, some other connection. So the connection is only shut here (which wakes any reader) and
+    // its number is given back when nothing can be using it any more. (On a Mac this once closed at once, and the
+    // tests run in parallel failed now and then with "the camera closed the connection".)
+    deinit {
+        #if canImport(Darwin)
+        Darwin.close(fd)
+        #else
+        Glibc.close(fd)
+        #endif
+    }
 }
 
 /// A listening socket on 127.0.0.1 with a thread per connection. `stop()` closes the listener and every connection.
@@ -114,6 +117,9 @@ final class FakeListener {
     private var stopped = false
     /// Connections accepted so far.
     private(set) var accepted = 0
+    /// Shared with the accepting thread, which outlives this object: it alone closes the listener, then says so.
+    private final class Gate { let lock = NSLock(); var stopped = false; let closed = DispatchSemaphore(value: 0) }
+    private let gate = Gate()
 
     init?(_ handler: @escaping (FakeConn) -> Void) {
         let s = socket(AF_INET, kSockStream, 0)
@@ -134,14 +140,19 @@ final class FakeListener {
         _ = withUnsafeMutablePointer(to: &bound) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(s, $0, &bl) } }
         fd = s
         port = UInt16(bigEndian: bound.sin_port)
+        let gate = self.gate
         Thread.detachNewThread { [weak self] in
             while true {
                 var src = sockaddr_in()
                 var sl = socklen_t(MemoryLayout<sockaddr_in>.size)
                 let c = withUnsafeMutablePointer(to: &src) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { accept(s, $0, &sl) } }
                 #if canImport(Darwin)
-                guard c >= 0 else { return }
-                guard let me = self else { _ = shutdown(c, 2); return }
+                // A Mac's shutdown does not wake accept, so stop() wakes it with a connection of its own; the listener's
+                // number is given back here, by the only thread that uses it, as on Linux.
+                gate.lock.lock(); let over = gate.stopped; gate.lock.unlock()
+                if over { if c >= 0 { Darwin.close(c) }; Darwin.close(s); gate.closed.signal(); return }
+                guard c >= 0 else { usleep(1000); continue }
+                guard let me = self else { _ = shutdown(c, 2); Darwin.close(c); continue }
                 #else
                 // the listener's number is given back here, by the only thread that uses it (see FakeConn)
                 guard c >= 0 else { Glibc.close(s); return }
@@ -151,7 +162,9 @@ final class FakeListener {
                 me.lock.lock()
                 if me.stopped {
                     me.lock.unlock(); conn.close()
-                    #if !canImport(Darwin)
+                    #if canImport(Darwin)
+                    Darwin.close(s); gate.closed.signal()
+                    #else
                     Glibc.close(s)
                     #endif
                     return
@@ -166,12 +179,25 @@ final class FakeListener {
     func stop() {
         lock.lock()
         guard !stopped else { lock.unlock(); return }
+        gate.lock.lock(); gate.stopped = true; gate.lock.unlock()
         stopped = true
         let all = conns; conns = []
         lock.unlock()
         shutdown(fd, Int32(2))              // on Linux this wakes the accepting thread, which then closes it
         #if canImport(Darwin)
-        Darwin.close(fd)
+        // wake the accepting thread with a connection of our own, and wait until it has let the port go, so that a
+        // port stopped here is refused straight after, as before
+        let w = socket(AF_INET, kSockStream, 0)
+        if w >= 0 {
+            var a = sockaddr_in()
+            a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            a.sin_family = sa_family_t(AF_INET)
+            a.sin_port = port.bigEndian
+            a.sin_addr = in_addr(s_addr: UInt32(0x7f00_0001).bigEndian)
+            _ = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(w, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+            _ = gate.closed.wait(timeout: .now() + 2)
+            Darwin.close(w)
+        }
         #endif
         all.forEach { $0.close() }
     }
