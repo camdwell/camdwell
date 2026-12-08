@@ -21,12 +21,9 @@ struct SnapshotTests {
         func clean() { try? FileManager.default.removeItem(at: dir) }
 
         /// Every file under the library, as paths inside it.
-        var files: [String] {
-            var out = [String]()
-            let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)
-            while let u = e?.nextObject() as? URL { out.append(String(u.path.dropFirst(dir.path.count + 1))) }
-            return out.sorted()
-        }
+        /// (Asked by path, not cut from full ones: on a Mac the temporary folder is reached through a link, /var to
+        /// /private/var, and the full paths given back may or may not go through it.)
+        var files: [String] { (FileManager.default.subpaths(atPath: dir.path) ?? []).sorted() }
     }
 
     static func jpeg(_ n: Int) -> Data { Data([0xff, 0xd8]) + Data(repeating: 7, count: max(0, n - 2)) }

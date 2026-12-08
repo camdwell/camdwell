@@ -22,8 +22,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - name: FFmpeg, so recordings are also checked by ffprobe and the detector tests have pictures
-        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg
+      - name: FFmpeg, so recordings are also checked by ffprobe and the detector tests have pictures; Python, which makes a test's zip archive
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg python3
       - name: The server, built the way it is shipped (the server tests start it)
         run: swift build -c release --product camdwell
       - name: Tests
