@@ -1,0 +1,40 @@
+# Runs Camdwell's tests on every change to main and on every pull request: CamKit and the fake-camera suite
+# (fake cameras of each brand, recording, the server as a whole). On Linux, the server as it is shipped; on a Mac,
+# where Apple's own hashing checks CamKit's, so each platform checks the other.
+name: Tests
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**.md", "store/**"]
+  pull_request:
+    paths-ignore: ["docs/**", "**.md", "store/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    container: swift:6.4-trixie
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: FFmpeg, so recordings are also checked by ffprobe and the detector tests have pictures
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg
+      - name: The server, built the way it is shipped (the server tests start it)
+        run: swift build -c release --product camdwell
+      - name: Tests
+        run: swift test
+  mac:
+    name: Mac
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: The server, built the way it is shipped (the server tests start it)
+        run: swift build -c release --product camdwell
+      - name: Tests
+        run: swift test
