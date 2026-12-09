@@ -1683,16 +1683,17 @@ final class Server {
         return .success(RecorderSource(url: u, creds: nil, borrowed: (relay, name)))
     }
 
-    /// Recorders that sent nothing when asked for lighter footage.
-    private var noLighter = Set<String>()
+    /// Recorders that sent nothing when asked for lighter footage, and when: asked again after half an hour.
+    private var noLighter = [String: Double]()
+    private func lighterMissing(_ host: String) -> Bool { lock.lock(); defer { lock.unlock() }; return noLighter[host].map { Date().timeIntervalSince1970 - $0 < 1800 } ?? false }
+    private func lighterIsMissing(_ host: String) { lock.lock(); noLighter[host] = Date().timeIntervalSince1970; lock.unlock() }
 
     private func recorderPlay(_ r: Request, _ cam: Camera, _ t: Double, lighter: Bool = false) {
         let zone = Int(r.query["tz"] ?? "").flatMap { TimeZone(secondsFromGMT: $0) } ?? .current
         // the lighter stream is tried first when it is asked for; many recorders keep only the full-quality one, and
         // then that is what is played
         // (a recorder found to send none is not asked for it again while the server runs)
-        lock.lock(); let none = noLighter.contains(cam.nvrHost ?? ""); lock.unlock()
-        let sd = lighter && !none && cam.nvrTrack.flatMap({ RecorderPlayback.lighterTrack(vendor: cam.nvrVendor, track: $0) }) != nil
+        let sd = lighter && !lighterMissing(cam.nvrHost ?? "") && cam.nvrTrack.flatMap({ RecorderPlayback.lighterTrack(vendor: cam.nvrVendor, track: $0) }) != nil
         for light in (sd ? [true, false] : [false]) {
             let src: RecorderSource
             switch recorderSource(cam, t, zone: zone, lighter: light) {
@@ -1700,8 +1701,14 @@ final class Server {
             case .success(let s): src = s
             }
             defer { if let b = src.borrowed { StreamRelay.remove(host: b.host, name: b.name) } }
-            if pass(r, src.url, src.creds, head: "X-Start: \(t)\r\nX-Quality: \(light ? "sd" : "hd")\r\n", limit: 7300, patience: light ? 8 : nil) { return }
-            if light, let host = cam.nvrHost { lock.lock(); noLighter.insert(host); lock.unlock() }
+            var first = true
+            if forward(src.url, src.creds, limit: 7300, patience: light ? 8 : nil, opening: { tr in
+                [Data("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(t)\r\nX-Quality: \(light ? "sd" : "hd")\r\nX-Mime: \(tr.mime)\r\n\r\n".utf8) + FMP4.initSegment(tr)]
+            }, write: { d in
+                // the lighter stream sent nothing and the full one plays: this recorder keeps no lighter stream
+                if first { first = false; if !light && sd, let host = cam.nvrHost { self.lighterIsMissing(host) } }
+                return tcpWrite(r.fd, d)
+            }) { return }
         }
         fail(r, "404 Not Found", "The recorder sent nothing for that time.")
     }
@@ -1721,6 +1728,15 @@ final class Server {
     /// cannot keep up falls behind by at most `backlog` bytes, and is then let go rather than held in memory.
     private func pass(_ r: Request, _ url: URL, _ creds: Credentials?, head extra: String, limit: Double, patience: Double? = nil,
                       backlog: Int = 16_000_000) -> Bool {
+        forward(url, creds, limit: limit, patience: patience, backlog: backlog, opening: { tr in
+            [Data("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\n\(extra)X-Mime: \(tr.mime)\r\n\r\n".utf8) + FMP4.initSegment(tr)]
+        }, write: { tcpWrite(r.fd, $0) })
+    }
+
+    /// The heart of `pass`: a stream turned into pieces a browser can play, written one by one with `write` (false when
+    /// the viewer has gone). `opening` gives what goes before the first picture, once the stream's format is known.
+    private func forward(_ url: URL, _ creds: Credentials?, limit: Double, patience: Double? = nil, backlog: Int = 16_000_000,
+                         opening: @escaping (VideoTrack) -> [Data], write: (Data) -> Bool) -> Bool {
         let q = DispatchQueue(label: "stream.pass")
         let cond = NSCondition()
         var out = [Data](), queued = 0, ended = false, behind = false   // under `cond`
@@ -1737,8 +1753,7 @@ final class Server {
         c.onParams = { codec, sets in
             guard !sentHead, let tr = FMP4.track(codec, sets) else { return }
             sentHead = true
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\n\(extra)X-Mime: \(tr.mime)\r\n\r\n"
-            _ = put(Data(head.utf8) + FMP4.initSegment(tr))
+            for d in opening(tr) { _ = put(d) }
         }
         c.onFrame = { nals, key, rtp in
             guard sentHead else { return }
@@ -1765,12 +1780,91 @@ final class Server {
             cond.unlock()
             guard let next else { break }                         // the stream ended, the viewer fell behind, or the time is up
             wrote = true
-            if !tcpWrite(r.fd, next) || Date() >= end { break }
+            if !write(next) || Date() >= end { break }
         }
         cond.lock(); ended = true; cond.unlock()
         q.sync { c.stop() }
         // (what was written, not what arrived: a head that came just as the wait ran out was never sent)
         return wrote
+    }
+
+    /// Recorders play only so many cameras at once (four on some, eight on others); asked for one more, they send
+    /// nothing, as they do for a time they have no footage of. One wall's count of the tiles playing from each
+    /// recorder, and of the tiles in a row that got nothing: after two, the tiles that follow are told so without the
+    /// recorder being asked. (Each wall asks afresh, so nothing wrong is remembered.)
+    /// The tiles take their turn in the order they have on the wall, so the ones that play are the first ones.
+    final class RecorderTurn {
+        private let lock = NSCondition()
+        private var playing = [String: Int](), misses = [String: Int](), waiting = [String: [Int]]()
+        func state(_ host: String) -> (playing: Int, over: Bool) { lock.lock(); defer { lock.unlock() }; return (playing[host, default: 0], misses[host, default: 0] >= 2) }
+        func started(_ host: String) { lock.lock(); playing[host, default: 0] += 1; misses[host] = 0; lock.unlock() }
+        func missed(_ host: String) { lock.lock(); misses[host, default: 0] += 1; lock.unlock() }
+        /// Before the tiles start: tile `place` will ask `host`.
+        func enlist(_ host: String, _ place: Int) { lock.lock(); waiting[host, default: []].append(place); waiting[host]?.sort(); lock.unlock() }
+        /// Waits until every tile before this one on the wall has had its turn with `host`.
+        func await(_ host: String, _ place: Int) { lock.lock(); while let w = waiting[host], w.contains(place), w.first != place { lock.wait() }; lock.unlock() }
+        func done(_ host: String, _ place: Int) { lock.lock(); waiting[host]?.removeAll { $0 == place }; lock.broadcast(); lock.unlock() }
+    }
+
+    /// Wall tiles start one at a time on each recorder, so that a refusal means what it says: a recorder asked for
+    /// many at the same moment answers none.
+    private var recorderGate = [String: DispatchSemaphore]()
+    private func recorderGateFor(_ host: String) -> DispatchSemaphore {
+        lock.lock(); defer { lock.unlock() }
+        if let g = recorderGate[host] { return g }
+        let g = DispatchSemaphore(value: 1); recorderGate[host] = g; return g
+    }
+
+    /// What a tile says when its recorder sent it nothing: with others of its cameras playing, that it has no room.
+    private static func recorderQuietWords(_ n: Int) -> String {
+        n > 0 ? "Its recorder plays only \(n) camera\(n == 1 ? "" : "s") at once: open this camera to look back"
+              : "The recorder sent nothing for that time"
+    }
+
+    /// A wall tile looking back through the recorder that keeps a view-only camera, in the lighter stream where the
+    /// recorder keeps one. Recorders play at their own pace, so the footage comes at plain speed whatever `rate` is.
+    private func recorderPlayTo(_ cam: Camera, _ t: Double, zone: TimeZone, turn: RecorderTurn, place: Int, _ emit: @escaping (UInt8, Data) -> Bool) {
+        guard let host = cam.nvrHost else { return }
+        // the next tile waits until this one's footage arrives or fails
+        turn.await(host, place)
+        let gate = recorderGateFor(host)
+        gate.wait()
+        var holding = true
+        func letGo() { if holding { holding = false; gate.signal(); turn.done(host, place) } }
+        defer { letGo() }
+        guard emit(9, Data()) else { return }                    // the viewer left while it waited
+        let before = turn.state(host)
+        if before.over { _ = emit(2, Data(Server.recorderQuietWords(before.playing).utf8)); return }
+        let sd = !lighterMissing(host) && cam.nvrTrack.flatMap({ RecorderPlayback.lighterTrack(vendor: cam.nvrVendor, track: $0) }) != nil
+        for light in (sd ? [true, false] : [false]) {
+            let src: RecorderSource
+            switch recorderSource(cam, t, zone: zone, lighter: light) {
+            case .failure(let why): _ = emit(2, Data(why.message.utf8)); return
+            case .success(let s): src = s
+            }
+            defer { if let b = src.borrowed { StreamRelay.remove(host: b.host, name: b.name) } }
+            // the opening's three pieces are the format (kind 1), the moment the footage starts (kind 3) and the video's
+            // own opening (kind 0); every piece after them is video
+            var n = 0, viewerGone = false
+            let sent = forward(src.url, src.creds, limit: 7300, patience: light ? 8 : 10, opening: { tr in
+                [Data(tr.mime.utf8), Data("\(t)".utf8), FMP4.initSegment(tr)]
+            }, write: { d in
+                // (the lighter stream sent nothing and the full one plays: this recorder keeps no lighter stream, and the
+                // tiles waiting their turn need not ask for it)
+                if n == 0 { if !light && sd { self.lighterIsMissing(host) }; turn.started(host); letGo() }
+                let kind: UInt8 = n == 0 ? 1 : n == 1 ? 3 : 0
+                n += 1
+                if !emit(kind, d) { viewerGone = true; return false }
+                return true
+            })
+            if viewerGone { return }
+            if sent { _ = emit(2, Data()); return }
+            // other tiles of this wall are playing its lighter stream: the recorder keeps one, and the full-quality
+            // stream would fare no better
+            if light, before.playing > 0 { break }
+        }
+        turn.missed(host)
+        _ = emit(2, Data(Server.recorderQuietWords(turn.state(host).playing).utf8))
     }
 
     /// Every camera on the wall down one connection. A browser opens at most six connections to a site, so a wall of
@@ -1789,6 +1883,8 @@ final class Server {
         guard room else { fail(r, "503 Service Unavailable", "Too many cameras are being watched at once."); return }
         defer { lock.lock(); muxBusy -= ids.count; lock.unlock() }
         let t = moment(r), rate = speed(r), full = r.query["q"] == "full"
+        // the viewer's offset from GMT, for recorders that take the moment in their own local time
+        let zone = Int(r.query["tz"] ?? "").flatMap { TimeZone(secondsFromGMT: $0) } ?? .current
         guard tcpWrite(r.fd, Data("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n".utf8)) else { return }
         let wl = NSLock()
         var dead = false
@@ -1800,13 +1896,18 @@ final class Server {
             if !tcpWrite(r.fd, o) { dead = true }
             return !dead
         }
-        let g = DispatchGroup()
+        let g = DispatchGroup(), turn = RecorderTurn()
+        // (looking back: the tiles that ask a recorder do so in the order they have on the wall)
+        if t != nil {
+            let all = store.all()
+            for (i, id) in ids.enumerated() { if let c = all.first(where: { $0.id == id }), c.liveOnly == true, let host = c.nvrHost { turn.enlist(host, i) } }
+        }
         for (i, id) in ids.enumerated() {
             guard known.contains(id) else { _ = emit(4, i, Data("This camera is not on this server any more.".utf8)); continue }
             g.enter()
             Thread.detachNewThread { [self] in
                 defer { g.leave() }
-                if let t { playTo(id, t, rate, full: full) { emit($0, i, $1) } } else { liveTo(id) { emit($0, i, $1) } }
+                if let t { playTo(id, t, rate, full: full, zone: zone, turn: turn, place: i) { emit($0, i, $1) } } else { liveTo(id) { emit($0, i, $1) } }
             }
         }
         // the only way to learn that a quiet browser has gone is to write to it now and then
@@ -1849,7 +1950,11 @@ final class Server {
         }
     }
 
-    private func playTo(_ id: String, _ t: Double, _ rate: Double, full: Bool = false, _ emit: (UInt8, Data) -> Bool) {
+    private func playTo(_ id: String, _ t: Double, _ rate: Double, full: Bool = false, zone: TimeZone = .current, turn: RecorderTurn = RecorderTurn(), place: Int = 0, _ emit: @escaping (UInt8, Data) -> Bool) {
+        // a view-only camera is not recorded here: its own recorder is asked, as when the camera is opened on its own
+        if let cam = store.all().first(where: { $0.id == id }), cam.liveOnly == true, cam.nvrHost != nil {
+            recorderPlayTo(cam, t, zone: zone, turn: turn, place: place, emit); return
+        }
         let small = rec?.keyframe(id, atOrBefore: t).map({ t - $0.t <= 15 }) == true
         var other: FootageCursor? = full || !small ? fullAt(id, t) : nil
         // just inside a break (cameras come back seconds apart after a restart): start from what was recorded next

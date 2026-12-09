@@ -32,11 +32,25 @@ select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--
 #banner{background:var(--warn);color:#000;padding:7px 14px;font-size:14px}
 .pad{display:inline-grid;grid-template-columns:repeat(3,44px);gap:4px;vertical-align:middle}.pad button,.zoom button{width:44px;height:44px;padding:0;font-size:17px}.zoom{display:inline-flex;flex-direction:column;gap:4px;vertical-align:middle;margin:0 10px}
 .field{display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap}.field>span:first-child,.field>label:first-child{width:120px;color:var(--dim)}h3{margin:18px 0 4px;font-size:15px}
-#scrubwrap{flex:1 1 140px;min-width:60px;position:relative;display:flex}#marks{position:absolute;left:8px;right:8px;top:-7px;height:5px;pointer-events:none}#marks i{position:absolute;top:0;height:5px;min-width:2px;border-radius:2px;background:var(--warn);opacity:.85}#marks i.k{background:var(--accent);opacity:1}#have{position:absolute;left:8px;right:8px;bottom:-5px;height:3px;pointer-events:none}#clipw{display:inline-flex;gap:6px;flex-wrap:wrap}@media(max-width:760px){#grid{padding-bottom:130px}}#have i{position:absolute;top:0;height:3px;min-width:1px;border-radius:2px;background:var(--accent);opacity:.55}
+#scrubwrap{flex:1 1 220px;min-width:120px;position:relative;display:flex}
+#strip{position:relative;flex:1;height:30px;cursor:pointer;touch-action:none;border-radius:6px;outline-offset:2px;user-select:none;-webkit-user-select:none}
+#strip .track{position:absolute;left:0;right:0;top:12px;height:6px;border-radius:3px;background:var(--line)}
+#fill{position:absolute;left:0;top:12px;height:6px;overflow:hidden;pointer-events:none;border-radius:3px}
+#fill.plain{background:var(--accent);opacity:.6}
+#fillIn{position:absolute;left:0;top:0;height:6px}
+#fillIn i{position:absolute;top:0;height:6px;min-width:1px;background:var(--accent)}
+#hrs{position:absolute;left:0;right:0;top:8px;height:14px;pointer-events:none}
+#hrs i{position:absolute;top:0;width:1px;height:14px;background:var(--dim);opacity:.45}
+#knob{position:absolute;top:6px;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #000a;pointer-events:none}
+#knob.live{background:var(--ok)}
+#tip{position:absolute;bottom:32px;transform:translateX(-50%);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:2px 7px;font-size:12px;white-space:nowrap;pointer-events:none;display:none;font-variant-numeric:tabular-nums}
+#stepw,#rangew{display:inline-flex;gap:4px}
+#bar #stepw button,#bar #rangew button{padding:6px 9px;font-size:13px}
+#rangew button.on{border-color:var(--accent);color:var(--accent);font-weight:600}#marks{position:absolute;left:0;right:0;top:3px;height:5px;pointer-events:none}#marks i{position:absolute;top:0;height:5px;min-width:2px;border-radius:2px;background:var(--warn);opacity:.85}#marks i.k{background:var(--accent);opacity:1}#have{position:absolute;left:0;right:0;top:12px;height:6px;pointer-events:none}#clipw{display:inline-flex;gap:6px;flex-wrap:wrap}@media(max-width:760px){#grid{padding-bottom:130px}}#have i{position:absolute;top:0;height:6px;min-width:1px;background:var(--dim);opacity:.7}
 .ev{display:flex;gap:12px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}.ev:last-child{border:0}.ev:hover{background:#ffffff0d}.ev img,.ev .noimg{width:128px;height:72px;object-fit:cover;border-radius:6px;background:#000;flex:none}.ev small{color:var(--dim);display:block}
 .tag{display:inline-block;background:var(--accent);color:#0b0c0e;border-radius:99px;padding:0 8px;font-size:12px;font-weight:600;margin-right:4px}.tag.m{background:var(--warn)}.src{color:var(--dim);font-size:11px}
 @media(max-width:620px){header{flex-wrap:wrap;gap:8px;padding:8px 10px}header .sp{display:none}header b{margin-right:auto}header button{padding:6px 10px;font-size:14px}header>span{display:none}
-  #bar{gap:6px;padding:8px}#bar #b10{display:none}#big .bar{flex-wrap:wrap;gap:6px;padding:8px}#big .bar button{padding:6px 9px}#bigRate{font-size:12px}#bigName{max-width:100%}#bigInfo{display:none}dialog{padding:14px}.field>span:first-child,.field>label:first-child{width:100%}.ev img,.ev .noimg{width:96px;height:54px}}
+  #bar{gap:6px;padding:8px}#bar #b10{display:none}#scrubwrap{flex:1 1 100%;order:-1}#bar #sBegin,#bar #sEnd{display:none}#big .bar{flex-wrap:wrap;gap:6px;padding:8px}#big .bar button{padding:6px 9px}#bigRate{font-size:12px}#bigName{max-width:100%}#bigInfo{display:none}dialog{padding:14px}.field>span:first-child,.field>label:first-child{width:100%}.ev img,.ev .noimg{width:96px;height:54px}}
 dialog.wide{width:min(1180px,96vw)}.tbl{max-height:58vh}.tbl table{border-collapse:collapse;width:100%;font-size:14px}.tbl th,.tbl td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 .tbl th{position:sticky;top:0;background:var(--card);color:var(--dim);font-weight:600;z-index:1}.tbl th button{font-weight:600}.tbl .n{text-align:right;font-variant-numeric:tabular-nums}.tbl tbody tr:last-child td{border-bottom:0}.tbl tbody tr:hover{background:#ffffff0d}
 .tbl td.act{text-align:right;position:sticky;right:0;background:var(--card)}.tbl thead th:last-child{right:0;z-index:2}.tbl td.act button{padding:3px 10px;margin-left:6px}.tbl small{color:var(--dim)}
@@ -60,11 +74,14 @@ function drop(v,ms,url){try{if(ms&&ms.readyState==='open')ms.endOfStream()}catch
 let state={cameras:[]},players={},bigPlayer=null,clock=null,listTimer=null,devices=[],curWall=localStorage.getItem('wall')||'Home';
 
 // ---- playing a camera: the server sends the camera's own video in pieces a browser can play
-let mode={past:false,t:0,rate:1,paused:false};   // what every tile is showing: now, or the recording from a moment on
+let mode={past:false,t:0,rate:1,paused:false};
+let wallHeld=false;   // the wall's streams wait while one camera is open on the past
+// this browser's offset from GMT at the moment shown: some recorders take the moment in their own local time
+const tzq=()=>'&tz='+(-new Date(mode.t*1000).getTimezoneOffset()*60);   // what every tile is showing: now, or the recording from a moment on
 // `big`: the one camera filling the page. It is asked for in the quality chosen there, and `big.info` is told every
 // second what is arriving: which stream the server says it is, and how many bits a second.
 function play(video,cam,onState,big){
-  const past=mode.past, src=past?'/play/'+cam.id+'.mp4?t='+mode.t+'&rate='+mode.rate+(big&&wantQ?'&q='+wantQ:''):'/live/'+cam.id+'.mp4'+(big&&wantQ==='hd'&&cam.hd&&!big.sd?'?q=hd':'');
+  const past=mode.past, src=past?'/play/'+cam.id+'.mp4?t='+mode.t+'&rate='+mode.rate+tzq()+(big&&wantQ?'&q='+wantQ:''):'/live/'+cam.id+'.mp4'+(big&&wantQ==='hd'&&cam.hd&&!big.sd?'?q=hd':'');
   const MS=window.ManagedMediaSource||window.MediaSource; let stop=false,ctl=new AbortController();
   // a camera whose format is not known yet (one that connects only when watched) is asked for all the same: the answer names the format
   if(!MS||(!past&&cam.mime&&!MS.isTypeSupported(cam.mime))){onState(MS?'This browser cannot play this camera\'s video format ('+cam.mime.replace(/.*codecs="|"/g,'')+'). Try Safari, Chrome or Edge.':'This browser cannot play live video.');return{stop(){}}}
@@ -93,12 +110,12 @@ function play(video,cam,onState,big){
     // one camera filling the page and its footage ran out: on to what was recorded next
     if(!stop&&past&&bigCam)setTimeout(()=>{if(stop)return;if(video._start){mode.t=Math.max(mode.t,video._start+video.currentTime);video._start=0}skipOn()},1500)
   },{once:true});
-  return{stop(){stop=true;ctl.abort();drop(video,ms,url)}}
+  return{stop(){stop=true;ctl.abort();drop(video,ms,url);video._start=0}}
 }
 // The wall: every camera down one connection (a browser allows only six to a site), split up again here.
 function muxPlay(tiles){
   const past=mode.past, MS=window.ManagedMediaSource||window.MediaSource; let stop=false,ctl=new AbortController(),timer=null;
-  const url='/mux?ids='+tiles.map(t=>encodeURIComponent(t.cam.id)).join(',')+(past?'&t='+mode.t+'&rate='+mode.rate:''), st=tiles.map(()=>({ms:null,sb:null,q:[],bad:false,url:null})), text=p=>new TextDecoder().decode(p);
+  const url='/mux?ids='+tiles.map(t=>encodeURIComponent(t.cam.id)).join(',')+(past?'&t='+mode.t+'&rate='+mode.rate+tzq():''), st=tiles.map(()=>({ms:null,sb:null,q:[],bad:false,url:null})), text=p=>new TextDecoder().decode(p);
   const end=i=>{const s=st[i],ms=s.ms,u=s.url;s.q=[];s.sb=null;s.ms=null;s.url=null;drop(tiles[i].video,ms,u)};
   const pump=i=>{const s=st[i];if(stop||!s.sb||s.sb.updating||!s.q.length)return;try{s.sb.appendBuffer(s.q.shift())}catch(e){s.q.length=0}const v=tiles[i].video;if(v.paused)v.play().catch(()=>{})};
   const begin=(i,mime)=>{end(i);const t=tiles[i],s=st[i],v=t.video;
@@ -116,7 +133,7 @@ function muxPlay(tiles){
       let o=0;while(buf.length-o>=6){const len=(buf[o+2]<<24|buf[o+3]<<16|buf[o+4]<<8|buf[o+5])>>>0;if(buf.length-o<6+len)break;const kind=buf[o],i=buf[o+1],p=buf.slice(o+6,o+6+len);o+=6+len;
         if(kind===9||!tiles[i])continue;
         if(kind===1){st[i].over=false;begin(i,text(p))}else if(kind===0){const s=st[i];if(!s.bad&&s.ms){s.q.push(p);if(s.q.length>400)s.q.splice(0,s.q.length-50);pump(i)}}
-        else if(kind===2){if(past){const v=tiles[i].video;if(v._start){mode.t=Math.max(mode.t,v._start+v.currentTime);v._start=0}st[i].over=true;if(st.every(x=>x.over)){clearTimeout(timer);timer=setTimeout(()=>{if(!stop)skipOn()},1500)}}end(i);tiles[i].msg.textContent=past&&tiles[i].cam.liveOnly?'View only: this camera is not recorded here':(text(p)||(past?'':'Reconnecting…'))}else if(kind===3)tiles[i].video._start=parseFloat(text(p));else if(kind===4){end(i);tiles[i].msg.textContent=text(p);gone=true}}
+        else if(kind===2){if(past){const v=tiles[i].video;if(v._start){mode.t=Math.max(mode.t,v._start+v.currentTime);v._start=0}st[i].over=true;if(st.every(x=>x.over)){clearTimeout(timer);timer=setTimeout(()=>{if(!stop)skipOn()},1500)}}end(i);tiles[i].msg.textContent=past&&tiles[i].cam.liveOnly&&!tiles[i].cam.lookBack?'View only: this camera is not recorded here':(text(p)||(past?'':'Reconnecting…'))}else if(kind===3)tiles[i].video._start=parseFloat(text(p));else if(kind===4){end(i);tiles[i].msg.textContent=text(p);gone=true}}
       buf=buf.subarray(o);if(gone){gone=false;checkList()}}}catch(e){}
     retry()};
   run(); return{stop(){stop=true;clearTimeout(timer);ctl.abort();tiles.forEach((t,i)=>end(i))}}
@@ -169,11 +186,13 @@ function wall(){
     mov.onclick=e=>{e.stopPropagation();cameraMovement(cam)};
     ren.onclick=async e=>{e.stopPropagation();const name=prompt('A name for this camera',cam.name);if(name){try{await api('/api/rename',{id:cam.id,name})}catch(x){toast('Could not rename: '+x.message)}refresh()}};
     rem.onclick=async e=>{e.stopPropagation();if(confirm('Remove '+cam.name+' from Camdwell? The camera itself is not changed.')){try{await api('/api/remove',{id:cam.id})}catch(x){toast('Could not remove: '+x.message)}refresh()}};
-    t.onclick=()=>openBig(cam); t.onkeydown=e=>{if(e.target===t&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openBig(cam)}};
+    t.onclick=()=>openFrom(cam); t.onkeydown=e=>{if(e.target===t&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openFrom(cam)}};
     grid.append(t); shown.push({cam,video:t.querySelector('video'),msg:t.querySelector('.msg')});
   }
   // a browser keeps six connections to a site: the wall's cameras go down a few, sixty-four at the most to each
-  if(!mode.paused)for(let k=0;k*64<shown.length;k++)players['wall'+k]=muxPlay(shown.slice(k*64,k*64+64));
+  // (while one camera is open on the past, the wall behind it waits: a recorder plays only a few cameras at once)
+  wallHeld=mode.past&&!!bigCam;
+  if(!mode.paused&&!wallHeld)for(let k=0;k*64<shown.length;k++)players['wall'+k]=muxPlay(shown.slice(k*64,k*64+64));
   timeline();
 }
 // The camera list as the tiles depend on it: when this changes, the wall is built again.
@@ -184,7 +203,16 @@ async function checkList(){if(checking||dlg.open)return;checking=true;
 // ---- the timeline: one clock for every camera
 let recInfo=null,tlSeq=0;
 const hm=t=>new Date(t*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}), hms=t=>new Date(t*1000).toLocaleTimeString();
-function nowShown(){if(!mode.past)return Date.now()/1000;const v=[...document.querySelectorAll('.tile video')].find(v=>v._start);return v&&!mode.paused?v._start+v.currentTime:mode.t}
+function nowShown(){if(!mode.past)return Date.now()/1000;const b=bigCam&&$('#bigVideo'),v=b&&b._start?b:[...document.querySelectorAll('.tile video')].find(v=>v._start);return v&&!mode.paused?v._start+v.currentTime:mode.t}
+// ---- looking back, as in the iPhone app: a strip of the last hours around the moment shown, dragged to a moment and let go
+let lookHours=[1,6,24].includes(+localStorage.getItem('lookRange'))?+localStorage.getItem('lookRange'):6, stripHold=null, stripKeys=false;
+// the cameras the timeline is for: the one filling the page, or the wall's
+const shownCams=()=>bigCam?[bigCam]:wallCams();
+// a camera kept by its own recorder is looked back through it, as far back as the recorder keeps
+const viaRecorder=()=>shownCams().some(c=>c.liveOnly&&c.lookBack);
+function lookFloor(){const now=Date.now()/1000;return viaRecorder()?now-400*86400:(recInfo?Math.min(recInfo.start,recInfo.now-60):now)}
+function lookAt(t){const now=Date.now()/1000;if(!isFinite(t))return;stripKeys=!!document.activeElement&&document.activeElement.id==='strip';if(t>now-5){mode={past:false,t:0,rate:1,paused:false};wall();return}mode={past:true,t:Math.max(lookFloor(),t),rate:mode.rate||1,paused:false};wall()}
+const clockWords=t=>dayKey(t)===dayKey(Date.now()/1000)?hms(t):new Date(t*1000).toLocaleString([], {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
 // The footage ran out under every tile (a break in the recording): on to what was recorded next, or back to live.
 let footage=[];
 function skipOn(){if(!mode.past||mode.paused)return;const t=mode.t,now=Date.now()/1000,n=footage.find(x=>x[1]>t+3);
@@ -198,28 +226,70 @@ async function timeline(){
   if(!live())return;
   const b=$('#banner'); if(b){const n=recInfo&&recInfo.on&&recInfo.notice;b.style.display=n?'block':'none';b.textContent=n||''}
   // full-quality footage can reach further back than the small recording, and can be there when that is switched off
-  let have=[],haveCams=[],fullFrom=Infinity; try{const f=await api('/api/footage?from='+(Date.now()/1000-400*86400));haveCams=f.cameras.filter(c=>c.full).map(c=>c.id);const big=bigCam&&f.cameras.find(c=>c.id===bigCam.id);fullFrom=Math.min(...[].concat(...f.cameras.map(c=>c.full||[])).map(x=>x[0]));[].concat(...(big?[big]:f.cameras).map(c=>(c.full||[]).concat(c.small||[]))).sort((a,b)=>a[0]-b[0]).forEach(x=>{const l=have[have.length-1];if(l&&x[0]<=l[1]+2)l[1]=Math.max(l[1],x[1]);else have.push([x[0],x[1]])});if(recInfo&&!recInfo.now)recInfo.now=f.now}catch(e){}
+  // (the band shows the footage of the cameras on screen, not of every camera the server has)
+  const ids=shownCams().map(c=>c.id), via=viaRecorder();
+  let have=[],haveCams=[],fullFrom=Infinity; try{const f=await api('/api/footage?from='+(Date.now()/1000-400*86400));haveCams=f.cameras.filter(c=>c.full).map(c=>c.id);fullFrom=Math.min(...[].concat(...f.cameras.map(c=>c.full||[])).map(x=>x[0]));[].concat(...f.cameras.filter(c=>ids.includes(c.id)).map(c=>(c.full||[]).concat(c.small||[]))).sort((a,b)=>a[0]-b[0]).forEach(x=>{const l=have[have.length-1];if(l&&x[0]<=l[1]+2)l[1]=Math.max(l[1],x[1]);else have.push([x[0],x[1]])});if(recInfo&&!recInfo.now)recInfo.now=f.now}catch(e){}
   if(!live())return;
   footage=have;
-  if(!recInfo||(!recInfo.on&&!isFinite(fullFrom))){bar.innerHTML='<span class="t">Recording is switched off, so there is nothing to look back at. Turn it on in Settings.</span>';return}
+  // cameras kept by their own recorder can be looked back at whatever this server records itself
+  if(!via&&(!recInfo||(!recInfo.on&&!isFinite(fullFrom)))){bar.innerHTML='<span class="t">Recording is switched off, so there is nothing to look back at. Turn it on in Settings.</span>';return}
+  if(!recInfo)recInfo={on:false,start:Date.now()/1000,now:Date.now()/1000};
   if(isFinite(fullFrom))recInfo.start=Math.min(recInfo.on?recInfo.start:fullFrom,fullFrom);
-  const start=Math.min(recInfo.start,recInfo.now-60);
-  bar.innerHTML='<button id="pp" title="Pause or play">'+(mode.paused?'▶':'❚❚')+'</button><button id="b10" title="Back 10 seconds">−10 s</button><span class="t">'+stamp(start)+'</span>'+
-    '<span id="scrubwrap"><span id="marks"></span><span id="have" title="Where there is recorded footage"></span><input type="range" id="scrub" style="flex:1" min="'+start+'" max="'+recInfo.now+'" step="1" value="'+(mode.past?mode.t:recInfo.now)+'"></span>'+
-    '<button id="whenB" title="Go to a date and time">'+(mode.past?dayWords(mode.t):'Go to…')+'</button>'+
-    (mode.past?'<span class="t" id="clk"></span><select id="rate"><option value="1">1×</option><option value="4">4×</option><option value="16">16×</option></select>'+(haveCams.length?'<span id="clipw"><select id="clipCam" title="Save a clip of this camera, in full quality, from the moment shown">'+haveCams.map(i=>'<option value="'+esc(i)+'">'+esc(camName(i))+'</option>').join('')+'</select><select id="clipLen"><option value="60">1 min</option><option value="300">5 min</option><option value="900">15 min</option></select><button id="clip">Save Clip</button></span>':'')+'<button id="golive" class="primary">Live</button>':'<span class="live">● LIVE</span>');
+  const past=mode.past, everyRec=shownCams().length>0&&shownCams().every(c=>c.liveOnly), hadFocus=stripKeys;stripKeys=false;
+  const stepB=(dt,l,t)=>'<button data-dt="'+dt+'" title="'+t+'" aria-label="'+t+'">'+l+'</button>';
+  bar.innerHTML='<button id="pp" title="Pause or play">'+(mode.paused?'▶':'❚❚')+'</button>'+
+    '<span id="stepw">'+stepB(-600,'−10 min','Back 10 minutes')+stepB(-60,'−1 min','Back 1 minute')+'<button id="b10" title="Back 10 seconds">−10 s</button>'+(past?stepB(60,'+1 min','Forward 1 minute')+stepB(600,'+10 min','Forward 10 minutes'):'')+'</span>'+
+    '<span class="t" id="sBegin"></span>'+
+    '<span id="scrubwrap"><span id="strip" role="slider" tabindex="0" aria-label="Recording timeline" title="Drag to a moment and let go to see it. Brighter where there is a recording."><span class="track"></span><span id="have"></span><span id="fill"><span id="fillIn"></span></span><span id="hrs"></span><span id="marks"></span><span id="knob"></span><span id="tip"></span></span></span>'+
+    '<span class="t" id="sEnd"></span>'+
+    // each of these does two things: the strip shows that much time, and the picture goes back that far and plays
+    '<span id="rangew">'+[[1,'1 hour'],[6,'6 hours'],[24,'24 hours']].map(r=>'<button data-h="'+r[0]+'" class="'+(lookHours===r[0]?'on':'')+'" aria-pressed="'+(lookHours===r[0])+'" title="Show '+r[1]+' on the timeline, and look back that far">'+r[1]+'</button>').join('')+'</span>'+
+    '<button id="whenB" title="Go to a date and time">'+(past?dayWords(mode.t):'Go to…')+'</button>'+
+    (past?'<span class="t" id="clk"></span>'+(everyRec?'':'<select id="rate"><option value="1">1×</option><option value="4">4×</option><option value="16">16×</option></select>')+(haveCams.length?'<span id="clipw"><select id="clipCam" title="Save a clip of this camera, in full quality, from the moment shown">'+haveCams.map(i=>'<option value="'+esc(i)+'">'+esc(camName(i))+'</option>').join('')+'</select><select id="clipLen"><option value="60">1 min</option><option value="300">5 min</option><option value="900">15 min</option></select><button id="clip">Save Clip</button></span>':'')+'<button id="golive" class="primary">Live</button>':'<span class="live">● LIVE</span>');
   $('#whenB').onclick=goWhen;
-  const go=(t)=>{mode={past:true,t:Math.max(start,Math.min(t,Date.now()/1000-3)),rate:mode.rate||1,paused:false};wall()};
-  $('#scrub').onchange=e=>go(parseFloat(e.target.value));
-  $('#scrub').oninput=e=>{const c=$('#clk');if(c)c.textContent=hms(parseFloat(e.target.value))};
-  $('#b10').onclick=()=>go(nowShown()-10);
-  $('#pp').onclick=()=>{if(!mode.past){go(Date.now()/1000-10);return} if(mode.paused){mode.paused=false;wall()}else{mode.t=nowShown();mode.paused=true;Object.values(players).forEach(p=>p.stop());players={};timeline()}};
-  if(mode.past){$('#rate').value=String(mode.rate);$('#rate').onchange=e=>{mode.t=nowShown();mode.rate=parseFloat(e.target.value);wall()};$('#golive').onclick=()=>{mode={past:false,t:0,rate:1,paused:false};wall()};
+  bar.querySelectorAll('#stepw button[data-dt]').forEach(b=>b.onclick=()=>lookAt(nowShown()+(+b.dataset.dt)));
+  $('#b10').onclick=()=>lookAt(nowShown()-10);
+  // it starts a little inside the range (a recorder set to keep a day has often just let the far end go)
+  bar.querySelectorAll('#rangew button').forEach(b=>b.onclick=()=>{lookHours=+b.dataset.h;localStorage.setItem('lookRange',lookHours);const span=lookHours*3600;lookAt(Date.now()/1000-span+Math.min(600,span/50))});
+  $('#pp').onclick=()=>{if(!mode.past){lookAt(Date.now()/1000-10);return} if(mode.paused){mode.paused=false;wall()}else{mode.t=nowShown();mode.paused=true;Object.values(players).forEach(p=>p.stop());players={};bigPlayer&&bigPlayer.stop();timeline()}};
+  if(past){if($('#rate')){$('#rate').value=String(mode.rate);$('#rate').onchange=e=>{mode.t=nowShown();mode.rate=parseFloat(e.target.value);wall()}}$('#golive').onclick=()=>{mode={past:false,t:0,rate:1,paused:false};wall()};
     if($('#clip')){if(bigCam&&haveCams.includes(bigCam.id))$('#clipCam').value=bigCam.id;$('#clip').onclick=()=>saveClip($('#clip'),'/export/'+encodeURIComponent($('#clipCam').value)+'.mp4?from='+nowShown()+'&to='+(nowShown()+parseFloat($('#clipLen').value)))}}
-  {const h=$('#have'),span=recInfo.now-start;if(h&&span>0)h.innerHTML=have.filter(x=>x[1]>start).map(x=>{const a=Math.max(x[0],start);return '<i style="left:'+(100*(a-start)/span).toFixed(3)+'%;width:'+Math.max(100*(Math.min(x[1],recInfo.now)-a)/span,.1).toFixed(3)+'%"></i>'}).join('')}
-  api('/api/events?from='+start+'&to='+recInfo.now).then(r=>{const m=$('#marks');if(!m||!live())return;const span=recInfo.now-start;if(span<=0)return;
-    m.innerHTML=r.events.map(e=>'<i class="'+(Object.keys(e.labels).length?'k':'')+'" style="left:'+(100*(e.start-start)/span).toFixed(3)+'%;width:'+Math.max(100*(e.end-e.start)/span,.15).toFixed(3)+'%"></i>').join('')}).catch(()=>{});
-  clearInterval(clock); clock=setInterval(()=>{const c=$('#clk'),s=$('#scrub');if(!mode.past||!c)return;const t=nowShown();c.textContent=hms(t);{const w=$('#whenB'),x=dayWords(t);if(w&&w.textContent!==x)w.textContent=x}if(s&&document.activeElement!==s)s.value=t;if(t>Date.now()/1000-4){mode={past:false,t:0,rate:1,paused:false};wall()}},500);
+  // ---- the strip: `lookHours` long, with the moment shown in the middle so the handle can be dragged either way, and never past now
+  const strip=$('#strip'); stripHold=null; if(hadFocus)strip.focus();
+  let scrubT=null,hoverT=null,drawn='',events=[];
+  const win=()=>{if(stripHold)return stripHold;const now=Date.now()/1000,span=lookHours*3600,mid=mode.past?nowShown():now,end=Math.min(mid+span/2,now);return{begin:end-span,end,span}};
+  const tAt=(e,w)=>{const r=strip.getBoundingClientRect();return w.begin+w.span*Math.min(Math.max((e.clientX-r.left)/Math.max(r.width,1),0),1)};
+  const pct=x=>(100*x).toFixed(3)+'%';
+  const draw=()=>{if(!strip.isConnected)return;
+    const w=win(),now=Date.now()/1000,at=scrubT!=null?scrubT:(mode.past?nowShown():now),fr=Math.min(Math.max((at-w.begin)/w.span,0),1),isLive=scrubT==null&&!mode.past;
+    // the band, the hour marks and the ends are drawn again only when the stretch shown has moved by a pixel or so
+    const key=Math.round(w.begin/(w.span/2000))+' '+lookHours+' '+strip.clientWidth+' '+events.length;
+    if(key!==drawn){drawn=key;
+      const parts=have.filter(x=>x[1]>w.begin&&x[0]<w.end).map(x=>{const a=Math.max(x[0],w.begin),b=Math.min(x[1],w.end);return '<i style="left:'+pct((a-w.begin)/w.span)+';width:'+pct(Math.max((b-a)/w.span,.001))+'"></i>'}).join('');
+      // where the server says what it has, the colour up to the handle lies over the recorded stretches only; a
+      // recorder does not say, and then the strip is coloured right up to the handle
+      $('#have').innerHTML=parts;$('#fillIn').innerHTML=parts;$('#fillIn').style.width=strip.clientWidth+'px';$('#fill').classList.toggle('plain',!parts);
+      // an hour mark for a short span, three-hourly for a long one
+      const every=lookHours>6?3:1,d=new Date(w.begin*1000);d.setMinutes(0,0,0);d.setHours(Math.floor(d.getHours()/every)*every);let h='';
+      for(let t=d.getTime()/1000;t<=w.end;t+=every*3600)if(t>=w.begin)h+='<i style="left:'+pct((t-w.begin)/w.span)+'"></i>';
+      $('#hrs').innerHTML=h;
+      $('#marks').innerHTML=events.filter(e=>e.end>w.begin&&e.start<w.end).map(e=>'<i class="'+(Object.keys(e.labels).length?'k':'')+'" style="left:'+pct(Math.max(e.start-w.begin,0)/w.span)+';width:'+pct(Math.max((e.end-e.start)/w.span,.0015))+'"></i>').join('');
+      $('#sBegin').textContent=stamp(w.begin);$('#sEnd').textContent=w.end>now-60?'Now':stamp(w.end)}
+    $('#fill').style.width=pct(fr);$('#knob').style.left=pct(fr);$('#knob').classList.toggle('live',isLive);
+    strip.setAttribute('aria-valuetext',isLive?'Live':clockWords(at));
+    const tip=$('#tip'),show=scrubT!=null?scrubT:hoverT;
+    if(show==null)tip.style.display='none';else{tip.style.display='block';tip.style.left=pct(Math.min(Math.max((show-w.begin)/w.span,.06),.94));tip.textContent=clockWords(show)+(scrubT!=null?' · let go to see it':'')}};
+  // while the handle is held the strip stays where it was when the drag began, so the moment under the pointer is the moment it goes to
+  strip.onpointerdown=e=>{if(e.button)return;e.preventDefault();strip.focus();stripHold=win();scrubT=tAt(e,stripHold);try{strip.setPointerCapture(e.pointerId)}catch(x){}draw()};
+  strip.onpointermove=e=>{if(scrubT!=null){scrubT=tAt(e,stripHold);draw()}else if(e.pointerType==='mouse'){hoverT=tAt(e,win());draw()}};
+  strip.onpointerup=()=>{if(scrubT==null)return;const t=scrubT;scrubT=null;stripHold=null;lookAt(t)};
+  strip.onpointercancel=()=>{scrubT=null;stripHold=null;draw()};
+  strip.onpointerleave=()=>{hoverT=null;if(scrubT==null)draw()};
+  strip.onkeydown=e=>{const d={ArrowLeft:-60,ArrowDown:-60,ArrowRight:60,ArrowUp:60,PageDown:-600,PageUp:600}[e.key];
+    if(d){e.preventDefault();e.stopPropagation();lookAt(nowShown()+d)}else if(e.key==='End'){e.preventDefault();e.stopPropagation();lookAt(Date.now()/1000)}else if(e.key==='Home'){e.preventDefault();e.stopPropagation();lookAt(win().begin)}};
+  {const w=win();api('/api/events?from='+Math.floor(w.begin-w.span)+'&to='+Math.ceil(w.end+60)).then(r=>{if(!live())return;events=(r.events||[]).filter(e=>ids.includes(e.camera)||!e.camera);draw()}).catch(()=>{})}
+  draw();
+  clearInterval(clock); clock=setInterval(()=>{draw();const c=$('#clk');if(!mode.past||!c)return;const t=nowShown();c.textContent=hms(t);{const w=$('#whenB'),x=dayWords(t);if(w&&w.textContent!==x)w.textContent=x}if(scrubT==null&&t>Date.now()/1000-4){mode={past:false,t:0,rate:1,paused:false};wall()}},500);
 }
 
 // A clip is asked for first, and only a good answer is handed to the browser to save: a refusal (no recording of that time)
@@ -236,17 +306,18 @@ const dayWords=t=>new Date(t*1000).toLocaleDateString([], {weekday:'short',day:'
 const stamp=t=>(dayKey(t)===dayKey(Date.now()/1000)?'':new Date(t*1000).toLocaleDateString([], {day:'numeric',month:'short'})+' ')+hm(t);
 const localStamp=t=>{const d=new Date(t*1000);return dayKey(t)+'T'+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds())};
 function goWhen(){
-  if(!recInfo)return; openDlg();
+  const via=viaRecorder(); if(!recInfo&&!via)return; openDlg();
   // (the recording's start is given to the ten minutes: what there is footage of says when it truly began)
-  const now=Date.now()/1000, from=Math.min(recInfo.start,recInfo.now-60), start=footage.length?Math.max(from,Math.floor(footage[0][0])):from, cur=mode.past?nowShown():now-3600;
-  const quick=[[3600,'1 hour ago'],[21600,'6 hours ago'],[86400,'24 hours ago']].filter(q=>now-q[0]>=start);
-  dlg.innerHTML='<h2>Go to a date and time</h2><p>The recording goes back to '+dayWords(start)+' at '+hm(start)+'. The picture plays from the moment you choose.</p>'+
-    '<div class="field"><label for="when">Date and time</label><input type="datetime-local" id="when" step="1" min="'+localStamp(start)+'" max="'+localStamp(now)+'" value="'+localStamp(Math.min(now-3,Math.max(start,cur)))+'"></div>'+
+  // (a recorder does not say how far back it keeps: any moment may be asked of it)
+  const now=Date.now()/1000, from=lookFloor(), start=via?from:(footage.length?Math.max(from,Math.floor(footage[0][0])):from), cur=mode.past?nowShown():now-3600;
+  const quick=[[60,'1 min ago'],[900,'15 min ago'],[3600,'1 hour ago'],[86400,'1 day ago']].filter(q=>now-q[0]>=start);
+  dlg.innerHTML='<h2>Go to a date and time</h2><p>'+(via?(shownCams().length>1?'These cameras are':'This camera is')+' kept by a recorder, and the footage comes from it: as far back as the recorder keeps.':'The recording goes back to '+dayWords(start)+' at '+hm(start)+'.')+' The picture plays from the moment you choose.</p>'+
+    '<div class="field"><label for="when">Date and time</label><input type="datetime-local" id="when" step="1" '+(via?'':'min="'+localStamp(start)+'" ')+'max="'+localStamp(now)+'" value="'+localStamp(Math.min(now-3,Math.max(start,cur)))+'"></div>'+
     (quick.length?'<div class="line">'+quick.map(q=>'<button data-s="'+q[0]+'">'+q[1]+'</button>').join('')+'</div>':'')+
     '<p class="note" id="whenNote"></p><div class="line"><span class="sp"></span><button id="close">Cancel</button><button class="primary" id="whenGo">Go</button></div>';
   const say=m=>{$('#whenNote').textContent=m};
   const go=t=>{if(!isFinite(t)){say('Choose a date and a time.');return}
-    if(t<start-60){say('There is no recording from before '+dayWords(start)+' at '+hm(start)+'.');return}
+    if(!via&&t<start-60){say('There is no recording from before '+dayWords(start)+' at '+hm(start)+'.');return}
     if(t>Date.now()/1000-3){say('That moment has not happened yet.');return}
     dlg.close();goTo(t)};
   const typed=()=>new Date($('#when').value).getTime()/1000;
@@ -329,7 +400,7 @@ function recogniseSection(d){
         all.map(v=>'<option value="'+v+'" '+(v===pc?'selected':'')+'>at least '+v+'% tall</option>').join('')+'</select></div>'}).join('')+'</div>':'')+
     '<p>Optional, and needs no other program: Camdwell itself tells people, vehicles, cats and dogs apart, on this machine. It looks only at pictures in which something moved, on the cameras ticked here, and marks what it finds on the timeline and in Events as <i>built-in</i>. The first time it is switched on it fetches what it needs (ONNX Runtime and a YOLOX model, a few tens of megabytes) into Camdwell\'s folder.</p>';
 }
-function goTo(t){const start=recInfo?Math.min(recInfo.start,recInfo.now-60):0;mode={past:true,t:Math.max(start,Math.min(t,Date.now()/1000-3)),rate:1,paused:false};wall()}
+function goTo(t){mode.rate=1;lookAt(Math.min(t,Date.now()/1000-6))}
 const words=e=>{const k=Object.keys(e.labels).sort((a,b)=>e.labels[b]-e.labels[a]);return k.length?k.map(l=>'<span class="tag">'+esc(l)+'</span>').join('')+(e.source&&e.source!=='movement'?'<small class="src">'+esc(e.source)+'</small>':''):'<span class="tag m">movement</span>'};
 let evFilter={camera:'',known:false};
 async function eventsList(){
@@ -575,7 +646,11 @@ let bigCam=null,sound=null,soundWanted=false,bigTurn=0,wantQ=['hd','sd'].include
 // what is said about the stream now playing: "HD · 1920×1080 · 3.2 Mbit/s"
 function rateWords(i){const v=$('#bigVideo'),b=i.bps;return[i.quality?i.quality.toUpperCase():'',v.readyState&&v.videoWidth?v.videoWidth+'×'+v.videoHeight:'',b<0?'':b>=1e6?(b/1e6).toFixed(1)+' Mbit/s':Math.round(b/1e3)+' kbit/s'].filter(Boolean).join(' · ')}
 function bigMsg(t){$('#bigMsg').textContent=t}
+function holdWall(){Object.keys(players).filter(k=>k.startsWith('wall')).forEach(k=>{players[k].stop();delete players[k]});wallHeld=true}
+// opened by hand while looking back: the camera goes on from the moment the picture had reached
+function openFrom(cam){if(mode.past&&!mode.paused)mode.t=nowShown();openBig(cam)}
 function openBig(cam){
+  if(mode.past)holdWall();
   bigPlayer&&bigPlayer.stop(); soundOff(); bigCam=cam; bigMsg(mode.paused?'Paused':'');
   $('#big').style.display='flex';$('#bigName').textContent=cam.name;{const many=wallCams().length>1;$('#bigPrev').style.display=$('#bigNext').style.display=many?'':'none'}$('#bigInfo').textContent=[cam.maker,cam.model,cam.ip].filter(Boolean).join(' · ');
   // a full-quality stream that never arrives gives way to the lighter one, and the words beside the name say so
@@ -613,8 +688,10 @@ function openBig(cam){
 }
 // the arrow keys (and the two buttons) move to the camera before or after this one on the wall; past the last comes the first
 function wallCams(){return state.cameras.filter(c=>(c.group||'Home')===curWall)}
-function stepBig(by){if(!bigCam)return;const l=wallCams(),i=l.findIndex(c=>c.id===bigCam.id);if(i<0||l.length<2)return;openBig(l[((i+by)%l.length+l.length)%l.length])}
-function closeBig(){bigTurn++;ptzRelease&&ptzRelease();bigMsg('');$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null;bigCam=null;soundOff();$('#bigCtl').innerHTML=''}
+function stepBig(by){if(!bigCam)return;const l=wallCams(),i=l.findIndex(c=>c.id===bigCam.id);if(i<0||l.length<2)return;openFrom(l[((i+by)%l.length+l.length)%l.length])}
+function closeBig(){if(wallHeld&&mode.past&&!mode.paused)mode.t=nowShown();bigTurn++;ptzRelease&&ptzRelease();bigMsg('');$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null;bigCam=null;soundOff();$('#bigCtl').innerHTML='';
+  // the wall that waited behind the camera goes on again (after whatever closed it has finished)
+  if(wallHeld){wallHeld=false;setTimeout(()=>{if(!bigCam&&!Object.keys(players).some(k=>k.startsWith('wall')))wall()},0)}}
 // ---- sound: G.711 arrives as plain samples and is played through Web Audio; AAC goes to the browser's own player
 // Phones only allow sound that starts inside a tap. The tap on the speaker button therefore creates the audio
 // output once and wakes it; everything played later goes through it. "playback" keeps an iPhone's silent switch from muting it.
