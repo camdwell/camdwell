@@ -333,6 +333,9 @@ struct WallView: View {
             }
             #endif
         }
+        #if DEVTOOLS
+        .onReceive(NotificationCenter.default.publisher(for: DevTest.recordingsNote)) { _ in showRecordings = true }
+        #endif
         .onChange(of: enlarged) { _, cam in WallCommands.shared.open = cam }
         .onDisappear { WallCommands.shared.shown = false; WallCommands.shared.open = nil }
         .confirmationDialog("Remove \(removing?.name ?? "this camera") from Camdwell?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { cam in
@@ -607,7 +610,8 @@ struct EnlargedView: View {
                      waiting: recorded ? "Asking the recorder for this time… If nothing appears, it has no footage from then, or cannot be reached." : nil)
                 .padding(.horizontal, 10)
                 .onTapGesture(count: 2) { close() }
-            if lib.canLookBack(cam) {
+            // (not while the wall's own clock is looking back through this Mac's recording: its bar is the one in charge then)
+            if lib.canLookBack(cam), pb.live || recorded {
                 // the recorder's or server's footage, looked back through as on the iPhone
                 LookBackStrip(cam: cam, recorded: recorded, position: position(at:),
                               play: { lookWhen = $0; playRecorded() }, live: { playLive() })
@@ -916,6 +920,7 @@ enum DevTest {
     }
 
     static let lookBackNote = Notification.Name("devLookBack")
+    static let recordingsNote = Notification.Name("devRecordings")
     static func arg(_ n: String) -> String? {
         let a = CommandLine.arguments
         return a.firstIndex(of: n).flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
@@ -1021,6 +1026,8 @@ enum DevTest {
                 print("dev: server ok=\(said.ok) \(said.text)"); fflush(stdout)
             }
         }
+        // `--dev-recordings`: opens the Recordings window (it says what it listed)
+        if args.contains("--dev-recordings") { DispatchQueue.main.asyncAfter(deadline: .now() + 10) { NotificationCenter.default.post(name: recordingsNote, object: nil) } }
         if let ago = arg("--dev-lookback-ui").flatMap({ Double($0) }) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 12) { NotificationCenter.default.post(name: lookBackNote, object: ago) }
         }

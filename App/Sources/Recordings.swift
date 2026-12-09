@@ -166,6 +166,11 @@ struct RecordingsView: View {
         }
     }
 
+    #if DEVTOOLS
+    static var devPlayed = false
+    static var devSaved = false
+    #endif
+
     private func watch(_ r: RecordingRow) {
         guard let cam = lib.cameras.first(where: { $0.id == r.camera }) else { return }
         play(cam, r)
@@ -260,6 +265,25 @@ struct RecordingsView: View {
                                 events: RecordingsView.firstAtOrAfter(l, r.end) - RecordingsView.firstAtOrAfter(l, r.start), place: place)
         }
         rows = out.sorted(using: sortOrder)
+        #if DEVTOOLS
+        print("dev: recordings rows=\(rows.count) mac=\(rows.filter { $0.kind == "mac" }.count) full=\(rows.filter { $0.kind == "full" }.count) small=\(rows.filter { $0.kind == "small" }.count) events=\(rows.reduce(0) { $0 + $1.events }) notes=\(notes)"); fflush(stdout)
+        // `--dev-recordings-save <file>`: saves the newest full-quality row (an hour or less) to that file, once, as Save does
+        if let path = DevTest.arg("--dev-recordings-save"), !RecordingsView.devSaved, let r = rows.filter(\.canSave).max(by: { $0.start < $1.start }),
+           let base = r.base, let sid = r.serverID?.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
+            RecordingsView.devSaved = true
+            DispatchQueue.global(qos: .userInitiated).async {
+                let why = ServerLink.shared.download(base, "/export/\(sid).mp4?from=\(r.start)&to=\(r.end)", to: URL(fileURLWithPath: path))
+                let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
+                print("dev: recordings save \(why ?? "ok") bytes=\(size) span=\(Int(r.end - r.start))"); fflush(stdout)
+            }
+        }
+        // `--dev-recordings-play <full|small|mac>`: presses Play on the newest row of that recording, once
+        if let k = DevTest.arg("--dev-recordings-play"), !RecordingsView.devPlayed, let r = rows.filter({ $0.kind == k }).max(by: { $0.start < $1.start }) {
+            RecordingsView.devPlayed = true
+            print("dev: recordings play \(r.kind) \(r.name) from \(Int(r.start))"); fflush(stdout)
+            watch(r)
+        }
+        #endif
         if let s = selection, !rows.contains(where: { $0.id == s }) { selection = nil }
     }
 

@@ -60,7 +60,13 @@ struct DeviceSecret: Codable {
 
 /// Passwords live in the Mac's Keychain, never in a file.
 enum Keychain {
+    #if DEVTOOLS
+    /// A test copy run beside the real app keeps its logins apart (CAMDWELL_TEST_KEYCHAIN_SERVICE), so it neither reads
+    /// nor changes the real ones, and the system never asks the user to let it.
+    static let service = ProcessInfo.processInfo.environment["CAMDWELL_TEST_KEYCHAIN_SERVICE"].flatMap { $0.isEmpty ? nil : $0 } ?? "Camdwell"
+    #else
     static let service = "Camdwell"
+    #endif
 
     static func save(_ account: String, _ data: Data) -> Bool {
         let q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
