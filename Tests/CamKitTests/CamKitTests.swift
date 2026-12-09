@@ -61,5 +61,37 @@ final class CamKitTests: XCTestCase {
         let t = "RTSP/1.0 401 Unauthorized\r\nCSeq: 1\r\nWWW-Authenticate: Digest realm=\"a\", nonce=\"b\"\r\nwww-authenticate: Basic realm=\"a\"\r\n"
         XCTAssertEqual(headerValues("WWW-Authenticate", t).count, 2)
     }
+
+    func testSqueezedPicturesSayTheirTrueShape() {
+        func shape(_ w: Int, _ h: Int) -> String { FMP4.pixelShape(width: w, height: h).map { "\($0.wide):\($0.high)" } ?? "square" }
+        // a recorder's half-width pictures, and the analogue sizes
+        XCTAssertEqual(shape(960, 1080), "2:1")
+        XCTAssertEqual(shape(1280, 1440), "2:1")
+        XCTAssertEqual(shape(960, 480), "8:9")
+        XCTAssertEqual(shape(960, 576), "16:15")
+        XCTAssertEqual(shape(704, 576), "12:11")
+        XCTAssertEqual(shape(720, 480), "8:9")
+        // ordinary pictures, and cameras turned on their side, are left as they are
+        for (w, h) in [(1920, 1080), (2688, 1520), (1280, 720), (640, 480), (2560, 1920), (1080, 1920), (1520, 2688), (1536, 2048), (1944, 2592), (1080, 1080), (0, 0)] {
+            XCTAssertEqual(shape(w, h), "square", "\(w)x\(h)")
+        }
+        // the stream's header carries it: the pixel's shape beside the codec's settings, the shown width in the track
+        func header(_ w: Int, _ h: Int) -> [UInt8] {
+            let sps = Data([0x67, 0x64, 0x00, 0x1f, 0xac]), pps = Data([0x68, 0xee, 0x3c, 0x80])
+            return [UInt8](FMP4.initSegment(VideoTrack(codec: .h264, width: w, height: h, sets: [sps, pps], codecString: "avc1.64001f", ptl: [], chroma: 1, lumaDepth: 0, chromaDepth: 0)))
+        }
+        func find(_ name: String, _ b: [UInt8]) -> Int? { let n = Array(name.utf8); return (0...(b.count - 4)).first { Array(b[$0..<$0 + 4]) == n } }
+        let squeezed = header(960, 1080), plain = header(1920, 1080)
+        XCTAssertNil(find("pasp", plain))
+        guard let p = find("pasp", squeezed), let k = find("tkhd", squeezed), let kp = find("tkhd", plain) else { return XCTFail("no pasp or tkhd box") }
+        XCTAssertEqual(Array(squeezed[p + 4..<p + 12]), [0, 0, 0, 2, 0, 0, 0, 1])
+        // tkhd: 4 name, 4 version and flags, 20 times and ids, 16 layer to reserved, 36 matrix, then width and height as 16.16
+        XCTAssertEqual(Array(squeezed[k + 80..<k + 88]), [0x07, 0x80, 0, 0, 0x04, 0x38, 0, 0])
+        XCTAssertEqual(Array(plain[kp + 80..<kp + 88]), [0x07, 0x80, 0, 0, 0x04, 0x38, 0, 0])
+        // the sample entry still says the pixels that are really sent
+        guard let e = find("avc1", Array(squeezed[(find("stsd", squeezed) ?? 0)...])) else { return XCTFail("no avc1 entry") }
+        let at = (find("stsd", squeezed) ?? 0) + e
+        XCTAssertEqual(Array(squeezed[at + 28..<at + 32]), [0x03, 0xc0, 0x04, 0x38])
+    }
 }
 #endif

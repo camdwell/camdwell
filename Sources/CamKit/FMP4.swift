@@ -167,6 +167,26 @@ public enum FMP4 {
     }
     private static let matrix: [UInt8] = u32(0x10000) + u32(0) + u32(0) + u32(0) + u32(0x10000) + u32(0) + u32(0) + u32(0) + u32(0x4000_0000)
 
+    /// The shape of one pixel (wide to high) when a picture is sent squeezed and meant to be shown wider or narrower than
+    /// its pixel count: a recorder's half-width picture of a 16:9 camera (960×1080, 1280×1440), half of a 4:3 one
+    /// (1280×1944), and the old analogue sizes (960×480 and 960×576 are 16:9; 704 and 720 wide by 480 or 576 are 4:3).
+    /// Nil when the pixels are square, which is nearly always. A camera turned on its side (1080×1920) is left alone.
+    public static func pixelShape(width w: Int, height h: Int) -> (wide: Int, high: Int)? {
+        guard w > 0, h > 0 else { return nil }
+        var shown: (Int, Int)?
+        if w == 960, h == 480 || h == 576 { shown = (16, 9) }
+        else if w == 704 || w == 720, h == 480 || h == 576 { shown = (4, 3) }
+        else if w < h, w * 10 > h * 6 {
+            let doubled = Double(2 * w) / Double(h)
+            if abs(doubled - 16.0 / 9) < 0.03 { shown = (16, 9) } else if abs(doubled - 4.0 / 3) < 0.03 { shown = (4, 3) }
+        }
+        guard let (a, b) = shown else { return nil }
+        var n = a * h, d = b * w, x = n, y = d
+        while y != 0 { (x, y) = (y, x % y) }
+        n /= x; d /= x
+        return n == d ? nil : (n, d)
+    }
+
     /// The header a browser needs once, before any pictures.
     public static func initSegment(_ t: VideoTrack) -> Data {
         var config: [UInt8]
@@ -182,6 +202,13 @@ public enum FMP4 {
             }
             config = box("hvcC", body)
         }
+        // a squeezed picture says so twice, for the players that read one or the other: the pixel's shape beside the
+        // codec's settings, and the width to show it at in the track's header
+        var shownWidth = t.width
+        if let px = pixelShape(width: t.width, height: t.height) {
+            config += box("pasp", u32(UInt32(px.wide)), u32(UInt32(px.high)))
+            shownWidth = (t.width * px.wide + px.high / 2) / px.high
+        }
         let entry = box(t.codec == .h264 ? "avc1" : "hvc1",
                         [0, 0, 0, 0, 0, 0], u16(1), [UInt8](repeating: 0, count: 16), u16(t.width), u16(t.height),
                         u32(0x0048_0000), u32(0x0048_0000), u32(0), u16(1), [UInt8](repeating: 0, count: 32), u16(0x18), [0xff, 0xff], config)
@@ -190,7 +217,7 @@ public enum FMP4 {
         let mdia = box("mdia", full("mdhd", u32(0), u32(0), u32(timescale), u32(0), [0x55, 0xc4, 0, 0]),
                        full("hdlr", u32(0), Array("vide".utf8), u32(0), u32(0), u32(0), Array("Camdwell\0".utf8)), minf)
         let trak = box("trak", full("tkhd", flags: 3, u32(0), u32(0), u32(1), u32(0), u32(0), u32(0), u32(0), [0, 0, 0, 0], [0, 0, 0, 0], matrix,
-                                    u32(UInt32(t.width) << 16), u32(UInt32(t.height) << 16)), mdia)
+                                    u32(UInt32(shownWidth) << 16), u32(UInt32(t.height) << 16)), mdia)
         let mvhd = full("mvhd", u32(0), u32(0), u32(timescale), u32(0), u32(0x10000), [1, 0, 0, 0], u32(0), u32(0), matrix, [UInt8](repeating: 0, count: 24), u32(2))
         let moov = box("moov", mvhd, trak, box("mvex", full("trex", u32(1), u32(1), u32(0), u32(0), u32(0))))
         let ftyp = box("ftyp", Array("isom".utf8), u32(0x200), Array("isomiso6mp41".utf8), Array((t.codec == .h264 ? "avc1" : "hvc1").utf8))
