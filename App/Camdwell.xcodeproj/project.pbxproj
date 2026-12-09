@@ -15,11 +15,13 @@
 		486E255A639F3929F659E858 /* ServerLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C21C346A394A17EA10E768F /* ServerLink.swift */; };
 		50E185A03C4823F29BF05873 /* Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21F3872D79D909DAB47DD7CC /* Setup.swift */; };
 		56F378F2A0F3CF3EEDCF057B /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81909ADDC0900070A157826 /* App.swift */; };
+		585C3FA2BBDF64BF083461EF /* LookBack.swift in Sources */ = {isa = PBXBuildFile; fileRef = F94F6AA82EB13C9B06071271 /* LookBack.swift */; };
 		6BBE01B2C896E08264F98BD3 /* SetupModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E0E8DAAF2271D58C519AA5F /* SetupModel.swift */; };
 		7CB5E23C7DF9821065A36A35 /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59B00916D726E01815034BB8 /* Remote.swift */; };
 		7E0EDA160594C20C3BCE2AD5 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EDA5842410CB6ACF19552FE /* Recorder.swift */; };
 		9CAB912EA886B97CBBD4F6F3 /* PTZ.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B3F41CC091A7A0C5BD94E28 /* PTZ.swift */; };
 		A8ED2655CE703F434D3944ED /* Snapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8953D5F9C5C53BB470B5F3CB /* Snapshot.swift */; };
+		AB51BFBEFCFB6566FC11407D /* Recordings.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFFAA1D1E40DB759307215B4 /* Recordings.swift */; };
 		B217778756414859303DB03C /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43FEF972C84909BC2486EB2 /* Store.swift */; };
 		B42AF15A3586B09B78C95344 /* WebServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DC17CF2F81C107E4A58A58E /* WebServer.swift */; };
 		DD686EFDD84567C6CC8B0AE4 /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E82DBB43600B103C1B62E0D /* Timeline.swift */; };
@@ -46,7 +48,9 @@
 		B43FEF972C84909BC2486EB2 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
 		DD1F049EC92E37175CAC6705 /* Sound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sound.swift; sourceTree = "<group>"; };
 		E81909ADDC0900070A157826 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		F94F6AA82EB13C9B06071271 /* LookBack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookBack.swift; sourceTree = "<group>"; };
 		FA96F37AAD16F369D1B5BCF6 /* Detection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Detection.swift; sourceTree = "<group>"; };
+		FFFAA1D1E40DB759307215B4 /* Recordings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recordings.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -91,8 +95,10 @@
 				E81909ADDC0900070A157826 /* App.swift */,
 				FA96F37AAD16F369D1B5BCF6 /* Detection.swift */,
 				5E0B9552897CCA97598FBA50 /* LivePlayer.swift */,
+				F94F6AA82EB13C9B06071271 /* LookBack.swift */,
 				2B3F41CC091A7A0C5BD94E28 /* PTZ.swift */,
 				8EDA5842410CB6ACF19552FE /* Recorder.swift */,
+				FFFAA1D1E40DB759307215B4 /* Recordings.swift */,
 				59B00916D726E01815034BB8 /* Remote.swift */,
 				7C21C346A394A17EA10E768F /* ServerLink.swift */,
 				51FF7D185A563CA41E38A497 /* ServerSettings.swift */,
@@ -148,7 +154,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					06F6A94DA78DED85356220A3 = {
 						DevelopmentTeam = 264RG4C7C6;
@@ -197,8 +203,10 @@
 				56F378F2A0F3CF3EEDCF057B /* App.swift in Sources */,
 				EF3FE4A83709631805CBE957 /* Detection.swift in Sources */,
 				05EB60000B8F71C5DEBF6FFB /* LivePlayer.swift in Sources */,
+				585C3FA2BBDF64BF083461EF /* LookBack.swift in Sources */,
 				9CAB912EA886B97CBBD4F6F3 /* PTZ.swift in Sources */,
 				7E0EDA160594C20C3BCE2AD5 /* Recorder.swift in Sources */,
+				AB51BFBEFCFB6566FC11407D /* Recordings.swift in Sources */,
 				7CB5E23C7DF9821065A36A35 /* Remote.swift in Sources */,
 				486E255A639F3929F659E858 /* ServerLink.swift in Sources */,
 				1BF4EBBBF5B2782DB4C18788 /* ServerSettings.swift in Sources */,

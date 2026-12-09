@@ -98,6 +98,47 @@ final class ServerLink {
         return out
     }
 
+    /// Saves what the server sends at `path` into a file, signing in first when it asks. A clip can be large, so it
+    /// goes to disk as it comes rather than into memory. Waits on the network: never call it on the main thread.
+    /// Returns nil when the file was saved, else why not, in words for the user.
+    func download(_ base: String, _ path: String, to dest: URL) -> String? {
+        guard let u = URL(string: base + path) else { return "That is not an address." }
+        let fm = FileManager.default
+        for attempt in 0..<2 {
+            let done = DispatchSemaphore(value: 0)
+            var file: URL?, status = 0, error = ""
+            session.downloadTask(with: request(u)) { tmp, resp, e in
+                // the system deletes its own copy as soon as this returns, so it is moved aside first
+                if let tmp {
+                    let kept = fm.temporaryDirectory.appendingPathComponent("camdwell-download-" + UUID().uuidString)
+                    if (try? fm.moveItem(at: tmp, to: kept)) != nil { file = kept }
+                }
+                status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                error = e?.localizedDescription ?? ""
+                done.signal()
+            }.resume()
+            done.wait()
+            if status == 401, attempt == 0, signIn(base) == .ok { if let file { try? fm.removeItem(at: file) }; continue }
+            guard status == 200, let file else {
+                // the server says why in a line of its own (no footage of that time, too long a clip)
+                var why = status == 0 ? (error.isEmpty ? "The server did not answer." : error) : "The server answered \(status)."
+                if let file, let d = try? Data(contentsOf: file), d.count < 10_000,
+                   let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let e = j["error"] as? String { why = e }
+                if let file { try? fm.removeItem(at: file) }
+                return why
+            }
+            do {
+                if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+                try fm.moveItem(at: file, to: dest)
+                return nil
+            } catch {
+                try? fm.removeItem(at: file)
+                return error.localizedDescription
+            }
+        }
+        return "The server did not keep the sign-in."
+    }
+
     /// What the server said when it refused the saved password, if it has; nil when nothing is remembered.
     /// A lock-out is forgotten after five minutes, as the server forgets it; a wrong password only by saving a new one.
     func refusal(_ base: String) -> Outcome? {

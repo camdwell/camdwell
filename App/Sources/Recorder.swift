@@ -65,6 +65,8 @@ final class Recorder: ObservableObject {
     func paramSet(_ id: String, _ pv: Int16) -> (RTSPClient.Codec, [Data])? { core.paramSet(id, pv) }
     func url(_ id: String, _ chunk: Int32) -> URL { core.url(id, chunk) }
     func start() -> Double { core.start() }
+    /// A camera's recording between two moments, in the ten-minute pieces it is kept in (for the Recordings window).
+    func pieces(_ id: String, from: Double, to: Double) -> [(start: Double, end: Double, bytes: Int64)] { core.pieces(id, from: from, to: to) }
     func wipe() { core.wipe() }
     func appendAudio(_ id: String, _ f: AudioFormat, _ d: Data) { core.appendAudio(id, f, d) }
     func soundReader(_ id: String, from t: Double) -> Recording.SoundReader { core.soundReader(id, from: t) }

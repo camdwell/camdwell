@@ -184,6 +184,7 @@ struct WallView: View {
     @AppStorage("tilesAcross") private var across = 0
     @State private var newWall = ""
     @State private var showEvents = false
+    @State private var showRecordings = false
     @State private var removing: SavedCamera?
     @State private var renamingWall = false
     @State private var newWallName = ""
@@ -280,6 +281,10 @@ struct WallView: View {
                     .keyboardShortcut("e", modifiers: .command).help("What your cameras saw (⌘E)")
             }
             ToolbarItem(placement: .primaryAction) {
+                Button { showRecordings = true } label: { Label("Recordings", systemImage: "list.bullet.rectangle").labelStyle(.titleAndIcon) }
+                    .keyboardShortcut("r", modifiers: .command).help("Everything that is recorded, as a list (⌘R)")
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button { addCameras() } label: { Label("Add Cameras", systemImage: "plus").labelStyle(.titleAndIcon) }.help("Look for more cameras on your network")
             }
         }
@@ -289,6 +294,21 @@ struct WallView: View {
                 enlarged = cam
                 pb.scrub(to: e.start - 3, final: true); pb.playing = true
             }, close: { showEvents = false }).environmentObject(lib)
+        }
+        .sheet(isPresented: $showRecordings) {
+            RecordingsView(play: { cam, row in
+                showRecordings = false
+                // the camera is shown on its own wall, large
+                if lib.group(of: cam) != lib.wall { lib.show(wall: lib.group(of: cam)) }
+                enlarged = cam
+                let at = row.start + 0.5
+                if row.kind == "mac" {
+                    // this Mac's own recording: the wall's clock goes there, and every tile follows
+                    pb.scrub(to: at, final: true); pb.playing = true
+                } else {
+                    LookBackRequest.ask(cam.id, Date(timeIntervalSince1970: at))
+                }
+            }, close: { showRecordings = false }).environmentObject(lib)
         }
         .navigationTitle(title)
         .onAppear {
@@ -588,19 +608,10 @@ struct EnlargedView: View {
                 .padding(.horizontal, 10)
                 .onTapGesture(count: 2) { close() }
             if lib.canLookBack(cam) {
-                HStack(spacing: 10) {
-                    if recorded {
-                        Button { playLive() } label: { Label("Live", systemImage: "dot.radiowaves.left.and.right") }.buttonStyle(.borderedProminent)
-                        Text("Playing from " + lookWhen.formatted(date: .abbreviated, time: .shortened)).font(.callout).foregroundStyle(.secondary)
-                    } else {
-                        Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
-                        DatePicker("", selection: $lookWhen, in: ...Date()).labelsHidden().datePickerStyle(.field)
-                        Button("Play Recording") { playRecorded() }
-                        ForEach([("−1 min", -60.0), ("−15 min", -900.0), ("−1 hour", -3600.0), ("−1 day", -86400.0)], id: \.0) { label, dt in
-                            Button(label) { lookWhen = Date().addingTimeInterval(dt); playRecorded() }.buttonStyle(.bordered)
-                        }
-                    }
-                }.padding(.vertical, 6)
+                // the recorder's or server's footage, looked back through as on the iPhone
+                LookBackStrip(cam: cam, recorded: recorded, position: position(at:),
+                              play: { lookWhen = $0; playRecorded() }, live: { playLive() })
+                    .padding(.horizontal, 14).padding(.vertical, 4)
             }
             if cam.ptzProfile != nil, cam.ptzService != nil {
                 if pb.live { PTZPad(cam: cam) }
@@ -617,6 +628,11 @@ struct EnlargedView: View {
             if let (url, c) = lib.stream(cam, main: wantHD) { player.play(url, c); pb.join(player) }
             else { player.status = "This camera's login is missing from the Keychain. Remove it and add it again." }
             waitForHD()
+            // opened from the Recordings window to play a moment of the recorder's or server's footage
+            if let at = LookBackRequest.take(cam.id) { lookWhen = at; playRecorded() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: LookBackRequest.note)) { _ in
+            if let at = LookBackRequest.take(cam.id) { lookWhen = at; playRecorded() }
         }
         .onChange(of: player.live) { _, live in if live, recorded { askedAt = Date() } }      // the recording's clock runs from its first picture
         .onChange(of: sound) { _, _ in hear() }
@@ -670,6 +686,12 @@ struct EnlargedView: View {
         recorded = false; lighter = false; fuller = false
         if let (url, c) = lib.stream(cam, main: wantHD) { player.play(url, c) }
         waitForHD()
+    }
+    /// Where in the recorder's footage the picture is at a given moment: the present while live. (The footage's clock
+    /// runs from its first picture, see `askedAt`.)
+    private func position(at now: Date) -> Date {
+        guard recorded else { return now }
+        return player.live ? lookWhen.addingTimeInterval(now.timeIntervalSince(askedAt)) : lookWhen
     }
     /// A camera on a slow link may never get a complete full-quality picture through: after a fair wait, show its lighter one.
     private func waitForHD() {
