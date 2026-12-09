@@ -2,6 +2,9 @@
 // swift-testing suites (Tests/FakeCameraTests) can still build and run.
 #if canImport(XCTest)
 import XCTest
+#if canImport(CoreMedia)
+import CoreMedia
+#endif
 @testable import CamKit
 
 final class CamKitTests: XCTestCase {
@@ -75,6 +78,26 @@ final class CamKitTests: XCTestCase {
         for (w, h) in [(1920, 1080), (2688, 1520), (1280, 720), (640, 480), (2560, 1920), (1080, 1920), (1520, 2688), (1536, 2048), (1944, 2592), (1080, 1080), (0, 0)] {
             XCTAssertEqual(shape(w, h), "square", "\(w)x\(h)")
         }
+        // the size such a picture is shown at (the apps' snapshots are drawn at it)
+        func shown(_ w: Int, _ h: Int) -> String { let s = FMP4.shownSize(width: w, height: h); return "\(s.width)x\(s.height)" }
+        XCTAssertEqual(shown(960, 1080), "1920x1080")
+        XCTAssertEqual(shown(960, 480), "960x540")
+        XCTAssertEqual(shown(704, 576), "768x576")
+        XCTAssertEqual(shown(1920, 1080), "1920x1080")
+        XCTAssertEqual(shown(1080, 1920), "1080x1920")
+        #if canImport(CoreMedia)
+        // Apple's players are told through the picture format: 960x1080 is presented as 1920x1080, an ordinary picture as it is
+        func presented(_ w: Int32, _ h: Int32) -> String {
+            var f: CMVideoFormatDescription?
+            CMVideoFormatDescriptionCreate(allocator: nil, codecType: kCMVideoCodecType_HEVC, width: w, height: h, extensions: nil, formatDescriptionOut: &f)
+            guard let f else { return "no format" }
+            let s = CMVideoFormatDescriptionGetPresentationDimensions(FMP4.shaped(f), usePixelAspectRatio: true, useCleanAperture: false)
+            return "\(Int(s.width))x\(Int(s.height))"
+        }
+        XCTAssertEqual(presented(960, 1080), "1920x1080")
+        XCTAssertEqual(presented(1920, 1080), "1920x1080")
+        XCTAssertEqual(presented(2688, 1520), "2688x1520")
+        #endif
         // the stream's header carries it: the pixel's shape beside the codec's settings, the shown width in the track
         func header(_ w: Int, _ h: Int) -> [UInt8] {
             let sps = Data([0x67, 0x64, 0x00, 0x1f, 0xac]), pps = Data([0x68, 0xee, 0x3c, 0x80])

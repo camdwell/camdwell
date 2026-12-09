@@ -505,7 +505,8 @@ final class LivePlayer: ObservableObject {
             CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: nil, parameterSetCount: sets.count, parameterSetPointers: cptrs,
                                                                 parameterSetSizes: sizes, nalUnitHeaderLength: 4, formatDescriptionOut: &fmt)
         }
-        return fmt
+        // a recorder's squeezed picture (960×1080 of a 16:9 camera) is marked with its true shape
+        return fmt.map { FMP4.shaped($0) }
     }
 
     /// One compressed frame wrapped for the video layer, marked to be shown as soon as it is decoded.

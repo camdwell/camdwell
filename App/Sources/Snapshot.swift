@@ -39,7 +39,7 @@ final class Snapshotter {
         guard let pb = image else { cams[id] = e; return e.jpeg[width]?.0 }
         var cg: CGImage?
         VTCreateCGImageFromCVPixelBuffer(pb, options: nil, imageOut: &cg)
-        guard var img = cg else { cams[id] = e; return nil }
+        guard var img = cg.map({ FMP4.unsqueezed($0) }) else { cams[id] = e; return nil }
         if img.width > width {
             let w = width, hgt = max(1, img.height * width / img.width)
             if let ctx = CGContext(data: nil, width: w, height: hgt, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
