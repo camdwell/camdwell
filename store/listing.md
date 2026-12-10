@@ -89,14 +89,13 @@ Camdwell shows video from IP cameras on the user's own network, which a reviewer
 4. Camdwell Plus is under Settings (the gear), Camdwell Plus. Demonstration cameras do not count towards the free limit of four.
 The Local Network permission is used to find cameras on the user's network. The Photos permission is add-only and is asked for when a snapshot or video is first saved. The app collects no data and has no account.
 
-## Update 1.0.12: ready to submit once 1.0 is approved
+## Update 1.0.19: the first update after 1.0
 
-Build: 1.0.12 (19) is on TestFlight. Build 20, in the code but NOT yet uploaded, adds the full-camera handling
-(the wall tile gives its place to the large view). Submit whichever is the newest uploaded build. Steps in App
-Store Connect: add version 1.0.12, choose the build, paste the
-What's New text, replace the description with the one above (it gains one line, the sound enhancer), add
-`iphone-6-enhancer.jpg` (1320×2868, the 6.9" size) and `ipad-6-enhancer.jpg` (2064×2752, the 13" size) after the
-existing screenshots, leave "Sign-in required" unticked, keep the Notes for App Review, submit.
+Build: 1.0.19 (29). Steps in App Store Connect: add version 1.0.19, choose the build, paste the What's New text,
+replace the description with the one above (it gains one line, the sound enhancer), add the sound enhancer
+screenshots after the existing ones (`iphone-6-enhancer.jpg` resized to 1206×2622 for the iPhone 6.3" set, and
+`ipad-6-enhancer.jpg` at 2064×2752 for the iPad 13" set), leave "Sign-in required" unticked, use the Notes for
+App Review above with the added line below, submit. For a later update, write a new What's New here first.
 
 ### What's New in This Version (4000)
 SOUND ENHANCER
@@ -108,7 +107,18 @@ A live picture that arrives in bursts, as it does over a slow or busy connection
 ONE CAMERA, LARGE
 • Swipe sideways to the next camera on the wall
 • Choose HD or SD for the camera on screen, and see the picture size and data rate as it plays
-• Turn and zoom can be set up from the large view
+• Turn and zoom can be set up from the large view, and works for cameras connected to a Hikvision recorder
+• Pictures that a recorder sends squeezed are shown at their true shape
+• Cameras that send a full picture only now and then start faster through a Hikvision recorder
+
+LOOKING BACK
+• The timeline shows where your Camdwell server has recordings
+• It centres on the moment playing, so a time picked days ago can be scrubbed backwards or forwards
+
+ALSO NEW
+• Rename walls, reorder tiles and change a camera's login in place
+• An optional Face ID lock, and Shortcuts
+• Signing in to a Camdwell server remembers this device
 
 FIXES
 • With the picture zoomed in, the buttons above and below it take their taps again
@@ -117,6 +127,7 @@ FIXES
 • A login that a camera refused is not tried again by itself, so the camera does not lock the account
 • Live sound stays close behind the picture
 • A paused recording can be saved as a snapshot, and a video being saved shows a REC mark
+• Turning the phone with a camera shown large no longer leaves the picture black
 
 ### Notes for App Review, added line for this update
 To hear the sound enhancer without a camera: add the demonstration cameras, open Demo Camera 1 (the only one with sound), tap the speaker, then tap the waveform button beside it to switch the enhancer on and off. "Adjust Sound" opens its sliders. The voice in the clip is synthetic.
