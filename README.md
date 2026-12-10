@@ -4,6 +4,7 @@
 [![Latest release](https://img.shields.io/github/v/release/camdwell/camdwell?label=release)](https://github.com/camdwell/camdwell/releases/latest)
 [![Licence: AGPL v3](https://img.shields.io/github/license/camdwell/camdwell?label=licence)](LICENSE)
 [![Mac, Linux, Proxmox, iPhone, iPad](https://img.shields.io/badge/runs%20on-Mac%20%C2%B7%20Linux%20%C2%B7%20Proxmox%20%C2%B7%20iPhone%20%C2%B7%20iPad-0f6b5c)](#ways-to-run-it)
+[![iPhone and iPad on the App Store](https://img.shields.io/badge/App%20Store-iPhone%20%C2%B7%20iPad-0d96f6?logo=apple)](https://apps.apple.com/app/id6840964698)
 [![iPhone and iPad beta on TestFlight](https://img.shields.io/badge/TestFlight-join%20the%20beta-0d96f6?logo=apple)](https://testflight.apple.com/join/R3EPhBHa)
 [![Guide](https://img.shields.io/badge/guide-wiki-555)](https://github.com/camdwell/camdwell/wiki)
 
@@ -81,7 +82,7 @@ report what does not work, especially from other brands.
 | You use it through | The app | A web page, from any device on your network |
 | Needs | macOS 14 or later, Apple silicon | Debian 13 or Ubuntu 24.04, or Docker; 64-bit Intel/AMD |
 
-There is also an [iPhone and iPad app](#iphone-and-ipad-public-beta), in public beta.
+There is also an [iPhone and iPad app](#iphone-and-ipad), on the App Store.
 
 More help is in the [wiki](https://github.com/camdwell/camdwell/wiki): camera settings, a
 [disk calculator](https://camdwell.com/calculator.html) and troubleshooting.
@@ -170,11 +171,11 @@ watch its load. Models with an ARM processor cannot run the image yet.
 Download the disk image from the [releases page](https://github.com/camdwell/camdwell/releases), open it and drag Camdwell to Applications. The first time
 it runs, macOS asks to let it find devices on your local network: choose Allow.
 
-### iPhone and iPad (public beta)
+### iPhone and iPad
 
-The iPhone and iPad app is in public beta through Apple's TestFlight, and its App Store version is waiting for
-Apple's review. To try it, install Apple's TestFlight app, then open this link on the device or point its camera at
-the code:
+The iPhone and iPad app is on the [App Store](https://apps.apple.com/app/id6840964698). New versions go to a public
+beta first, through Apple's TestFlight; the beta also works where the App Store does not list Camdwell yet. To join
+it, install Apple's TestFlight app, then open this link on the device or point its camera at the code:
 
 **[testflight.apple.com/join/R3EPhBHa](https://testflight.apple.com/join/R3EPhBHa)**
 

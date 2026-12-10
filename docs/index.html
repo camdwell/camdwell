@@ -118,12 +118,22 @@ sudo sh install.sh</pre>
       <pre>bash -c "$(curl -fsSL https://raw.githubusercontent.com/camdwell/camdwell/main/proxmox/ct/camdwell.sh)"</pre>
     </div>
     <div class="card">
+      <h3>Docker and Synology</h3>
+      <p>The Linux server as an image, for Docker, Podman or Synology Container Manager on 64-bit Intel or AMD. Use the host's network, so Camdwell can find your cameras:</p>
+      <pre>docker run -d --name camdwell --restart unless-stopped \
+  --network host -e TZ=Europe/London \
+  -v ./camdwell:/var/lib/camdwell \
+  ghcr.io/camdwell/camdwell:latest</pre>
+      <p class="small" style="margin-top:10px">Or use the <a href="https://github.com/camdwell/camdwell/blob/main/packaging/docker/compose.yaml">compose file</a>. To update: pull the image and recreate the container; your settings and recordings stay in the folder.</p>
+    </div>
+    <div class="card">
       <h3>Mac</h3>
       <p>macOS 14 or later on Apple silicon. Download the disk image from the <a href="https://github.com/camdwell/camdwell/releases/latest">latest release</a>, open it and drag Camdwell to Applications. Allow it to find devices on your local network when macOS asks.</p>
     </div>
     <div class="card">
       <h3>iPhone and iPad</h3>
-      <p>In public beta. Install Apple's TestFlight app, then <a href="https://testflight.apple.com/join/R3EPhBHa">join the Camdwell beta</a>, or point your camera at the code. iOS 17 or later; free for up to four cameras, and Camdwell Plus, a single purchase, shows as many as you have.</p>
+      <p>On the <a href="https://apps.apple.com/app/id6840964698">App Store</a>. iOS 17 or later; free for up to four cameras, and Camdwell Plus, a single purchase, shows as many as you have.</p>
+      <p class="small" style="margin-top:10px">New versions come to a public beta first. To join it, install Apple's TestFlight app, then <a href="https://testflight.apple.com/join/R3EPhBHa">join the Camdwell beta</a> or point your camera at the code. The beta also works where the App Store does not list Camdwell yet.</p>
       <p style="margin-top:12px"><a href="https://testflight.apple.com/join/R3EPhBHa"><img src="/testflight-qr.png" width="150" height="150" alt="QR code for the Camdwell TestFlight beta" style="border-radius:8px;display:block"></a></p>
     </div>
   </div>
