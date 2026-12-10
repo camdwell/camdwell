@@ -37,7 +37,7 @@ SAVE AND SHARE
 • Share either one anywhere your device can send it
 
 AWAY FROM HOME
-• Works over your own private network or VPN as it does at home
+• Works away from home over any private connection you already have to your home network
 • Or run the free Camdwell server at home and watch through your own web address, with live video, sound, look-back and turn and zoom
 
 PRIVATE BY DESIGN
