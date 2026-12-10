@@ -241,18 +241,21 @@ final class LivePlayer: ObservableObject {
         }
         self.pacer.reset()
         c.onFrame = { [weak self] nals, key, ts in
-            guard let self, g == self.gen, let fmt = self.format else { return }
-            self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
-            if let id = self.recordAs { Recorder.shared.append(id, nals, key: key) }
-            if key { self.lock.lock(); self.keyNals = nals; let sets = self.keySets, codec = self.keyCodec; self.lock.unlock()
-                if let id = self.recordAs { Detection.shared.keyframe(id, codec: codec, sets: sets, nals: nals) } }
+            guard let self, g == self.gen else { return }
             // A recorder that sends a full picture only every twelve seconds leaves a viewer who joins in the middle, or
-            // whose picture broke, with nothing to show until the next: it is asked to send one now.
+            // whose picture broke, with nothing to show until the next: it is asked to send one now. This comes before
+            // anything that needs the picture's settings: a relay may pass those on only with a full picture, so a
+            // viewer who joins in the middle has none yet, and that is the very viewer who must ask.
             let ask = self.keys.arrived(key: key, waiting: self.waitKey && !self.replaying, now: CACurrentMediaTime())
             if ask, let a = self.askKey {
                 LivePlayer.log.notice("\(url.host ?? "", privacy: .public): waiting for a full picture, asking the recorder for one")
                 a()
             }
+            guard let fmt = self.format else { return }
+            self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
+            if let id = self.recordAs { Recorder.shared.append(id, nals, key: key) }
+            if key { self.lock.lock(); self.keyNals = nals; let sets = self.keySets, codec = self.keyCodec; self.lock.unlock()
+                if let id = self.recordAs { Detection.shared.keyframe(id, codec: codec, sets: sets, nals: nals) } }
             if key, self.keys.gap > 0 { let t = self.keys.note; DispatchQueue.main.async { if self.trouble != t { self.trouble = t } } }
             self.lock.lock(); self.count += 1; let first = self.count == 1; self.lock.unlock()
             if first || !self.live { self.failures = 0; LivePlayer.clearRefused(loginKey); self.say("Live", live: true); DispatchQueue.main.async { if self.full { self.full = false } } }

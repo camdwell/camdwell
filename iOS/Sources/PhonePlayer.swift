@@ -273,11 +273,14 @@ final class LivePlayer: ObservableObject {
         }
         self.pacer.reset()
         c.onFrame = { [weak self] nals, key, ts in
-            guard let self, g == self.gen, let fmt = self.format else { return }
-            self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
+            guard let self, g == self.gen else { return }
             // A recorder that sends a full picture only every twelve seconds leaves a viewer who joins in the middle, or
-            // whose picture broke, with nothing to show until the next: it is asked to send one now.
+            // whose picture broke, with nothing to show until the next: it is asked to send one now. This comes before
+            // anything that needs the picture's settings: a relay may pass those on only with a full picture, so a
+            // viewer who joins in the middle has none yet, and that is the very viewer who must ask.
             if self.keys.arrived(key: key, waiting: self.waitKey, now: CACurrentMediaTime()), let a = self.askKey { a() }
+            guard let fmt = self.format else { return }
+            self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
             if key, self.keys.gap > 0 {
                 let t = KeyWatch.note(gap: self.keys.gap, waited: self.keys.waited, sentence: true)
                 DispatchQueue.main.async { if self.trouble != t { self.trouble = t } }
