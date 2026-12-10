@@ -46,7 +46,7 @@ final class AlertPost {
 }
 
 extension Server {
-    static let version = "0.5.4"
+    static let version = "0.5.5"
     /// For tests only: CAMDWELL_HEALTH_HURRY=60 looks every half second and counts a second as a minute of waiting.
     static let hurry: Double = { let v = Double(ProcessInfo.processInfo.environment["CAMDWELL_HEALTH_HURRY"] ?? "") ?? 1; return v.isFinite ? min(max(v, 1), 600) : 1 }()
     static var healthEvery: Double { max(0.25, 30 / hurry) }
