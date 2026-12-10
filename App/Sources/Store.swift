@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Security
 import CamKit
 
@@ -567,6 +568,21 @@ final class Library: ObservableObject {
         }
         guard let s = secret(cam.ip), cam.picture < s.streams.count, let u = URL(string: s.streams[cam.picture][main ? 0 : 1]) else { return nil }
         return (u, Credentials(user: s.user, password: s.password, allowPlain: s.allowPlain ?? false))
+    }
+
+    /// For a camera on a Hikvision recorder whose login is saved here: what asks that recorder to send a complete
+    /// picture on the stream being watched, now rather than at its next turn (see `KeyWatch`). nil for any other camera.
+    func keyAsk(_ cam: SavedCamera, main: Bool) -> (() -> Void)? {
+        guard cam.server == nil, cam.nvrVendor == "hik", let host = cam.nvrHost, let full = cam.nvrTrack, let s = nvrSecret(host),
+              let track = main ? full : RecorderPlayback.lighterTrack(vendor: cam.nvrVendor, track: full),
+              let key = RecorderKey(host: host, track: track, Credentials(user: s.user, password: s.password, allowPlain: s.allowPlain ?? false)) else { return nil }
+        return {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let status = key.status()
+                // kept in the system log (no logins in it), so that whether a recorder honours the request can be seen
+                Logger(subsystem: "com.stephentemkin.camdwell", category: "stream").notice("\(host, privacy: .public) stream \(track, privacy: .public): asked for a full picture, recorder answered \(status)")
+            }
+        }
     }
 
     /// Whether a camera has a full-quality stream and a lighter one to choose between.

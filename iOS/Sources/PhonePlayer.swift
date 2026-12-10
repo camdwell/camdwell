@@ -57,7 +57,9 @@ final class LivePlayer: ObservableObject {
     private let lock = NSLock()
     private var drawnCount = 0
     private var failures = 0
-    private var lastKeyAt = 0.0
+    private var keys = KeyWatch()
+    /// Asks this stream's recorder to send a complete picture now; nil for a stream that has nobody to ask.
+    private var askKey: (() -> Void)?
 
     init() {
         // the layer keeps the host clock's time, so a frame stamped with a moment on that clock is shown then
@@ -110,8 +112,10 @@ final class LivePlayer: ObservableObject {
     /// When the last picture arrived (player's queue).
     private var lastPicture = 0.0
 
-    func play(_ url: URL, _ creds: Credentials?) {
+    /// `askKey`: for a camera on a recorder that can be asked for a complete picture (see `KeyWatch`).
+    func play(_ url: URL, _ creds: Credentials?, askKey: (() -> Void)? = nil) {
         q.async {
+            self.askKey = askKey
             // the same stream with a changed login is a new request: that is how Change Login takes effect
             let same = url == self.url && creds == self.creds
             // a login that was refused is not offered again by itself: only a changed one, or Try Again
@@ -229,7 +233,7 @@ final class LivePlayer: ObservableObject {
         server?.stop(); server = nil
         serverAudio?.stop(); serverAudio = nil
         demo?.stop(); demo = nil
-        format = nil; waitKey = true; lastKeyAt = 0
+        format = nil; waitKey = true; keys.reset()
         lock.lock(); drawnCount = 0; lock.unlock()
         meter.reset()
         DispatchQueue.main.async { self.kbps = 0; self.served = ""; if self.ended { self.ended = false } }
@@ -271,13 +275,12 @@ final class LivePlayer: ObservableObject {
         c.onFrame = { [weak self] nals, key, ts in
             guard let self, g == self.gen, let fmt = self.format else { return }
             self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
-            if key {
-                // a camera that sends a full picture only every ten seconds takes that long to start and to recover
-                let now = CACurrentMediaTime()
-                let gap = self.lastKeyAt > 0 ? now - self.lastKeyAt : 0
-                self.lastKeyAt = now
-                let t = gap > 8 ? String(format: "Slow to start: this camera sends a full picture only every %.0f s.", gap) : ""
-                if gap > 0 { DispatchQueue.main.async { if self.trouble != t { self.trouble = t } } }
+            // A recorder that sends a full picture only every twelve seconds leaves a viewer who joins in the middle, or
+            // whose picture broke, with nothing to show until the next: it is asked to send one now.
+            if self.keys.arrived(key: key, waiting: self.waitKey, now: CACurrentMediaTime()), let a = self.askKey { a() }
+            if key, self.keys.gap > 0 {
+                let t = KeyWatch.note(gap: self.keys.gap, waited: self.keys.waited, sentence: true)
+                DispatchQueue.main.async { if self.trouble != t { self.trouble = t } }
             }
             if self.waitKey { if !key { return }; self.waitKey = false }
             // shown at the camera's own pace, a moment behind, so frames that arrive in clumps do not freeze and rush

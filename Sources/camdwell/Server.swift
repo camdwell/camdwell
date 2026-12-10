@@ -174,6 +174,7 @@ final class Feed {
         return keyNals.isEmpty || sets.isEmpty || now - keyAt > 30 || now < keyAt ? nil : (codec, sets, keyNals)
     }
     private var keyGap = 0.0
+    private var keys = KeyWatch()                      // this connection's wait for its first complete picture
     private(set) var status = "Connecting…"
     /// Where everything this camera sends is kept, when recording is on.
     private let rec: Recording?
@@ -200,7 +201,7 @@ final class Feed {
         let live = track != nil && now - lastFrameAt < 5
         // a camera that sends a complete picture only every ten seconds takes that long to start and to recover
         let gap = lastKeyAt > 0 ? max(keyGap, now - lastKeyAt) : 0
-        let trouble = live && gap > 8 ? "slow to start: full pictures \(Int(gap)) s apart" : ""
+        let trouble = live ? KeyWatch.note(gap: gap.rounded(.down), waited: keys.waited) : ""
         return Info(live: live, status: live ? "Live" : status, mime: track?.mime, width: track?.width ?? 0, height: track?.height ?? 0, frames: frames, trouble: trouble,
                     audio: live ? audio : nil)
     }
@@ -242,6 +243,7 @@ final class Feed {
         connectedAt = Date().timeIntervalSince1970
         waiting = false
         client?.stop()
+        lock.lock(); keys.reset(); lock.unlock()
         let c = RTSPClient(url: url, credentials: cam.user.isEmpty ? nil : Credentials(user: cam.user, password: cam.password), queue: q)
         c.onParams = { [weak self] codec, sets in
             guard let self, g == self.gen else { return }
@@ -272,6 +274,7 @@ final class Feed {
             self.rec?.append(self.cam.id, nals, key: key)
             self.lock.lock()
             self.lastDataAt = Date().timeIntervalSince1970
+            _ = self.keys.arrived(key: key, waiting: self.gop.isEmpty, now: self.lastDataAt)
             if key, let w = self.watcher, let t = self.track {
                 w.keyframe(codec: self.codec, sets: self.sets, nals: nals, width: t.width, height: t.height)
             }

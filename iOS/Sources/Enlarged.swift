@@ -692,7 +692,7 @@ struct EnlargedScreen: View {
 
     private func playLive() {
         recorded = false; pausedAt = nil; lighter = false; fuller = false; asked += 1
-        if let (url, c) = lib.stream(current, main: wantHD) { player.play(url, c) }
+        if let (url, c) = lib.stream(current, main: wantHD) { player.play(url, c, askKey: lib.keyAsk(current, main: wantHD)) }
         else { player.halt("This camera's login is not saved on this device. Change its login to type it again.") }
         // A camera on a slow link may never get a complete full-quality picture through: after a fair wait, stay on its lighter one.
         let mine = asked

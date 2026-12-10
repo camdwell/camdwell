@@ -629,7 +629,7 @@ struct EnlargedView: View {
             player.replayAs = cam.id.uuidString; player.enhanceFor = cam.id.uuidString
             player.replaySound = pb.rate == 1; hear()
             Players.enlarged = { [weak player] in player }
-            if let (url, c) = lib.stream(cam, main: wantHD) { player.play(url, c); pb.join(player) }
+            if let (url, c) = lib.stream(cam, main: wantHD) { player.play(url, c, askKey: lib.keyAsk(cam, main: wantHD)); pb.join(player) }
             else { player.status = "This camera's login is missing from the Keychain. Remove it and add it again." }
             waitForHD()
             // opened from the Recordings window to play a moment of the recorder's or server's footage
@@ -688,7 +688,7 @@ struct EnlargedView: View {
     }
     private func playLive() {
         recorded = false; lighter = false; fuller = false
-        if let (url, c) = lib.stream(cam, main: wantHD) { player.play(url, c) }
+        if let (url, c) = lib.stream(cam, main: wantHD) { player.play(url, c, askKey: lib.keyAsk(cam, main: wantHD)) }
         waitForHD()
     }
     /// Where in the recorder's footage the picture is at a given moment: the present while live. (The footage's clock

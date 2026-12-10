@@ -15,7 +15,9 @@ final class LivePlayer: ObservableObject {
     @Published var trouble = ""
     /// The camera refused this player because it has no room for another viewer; cleared when a picture arrives.
     @Published var full = false
-    private var lastKeyAt = 0.0
+    private var keys = KeyWatch()
+    /// Asks this stream's recorder to send a complete picture now; nil for a stream that has nobody to ask.
+    private var askKey: (() -> Void)?
     // the newest complete picture as the camera sent it, kept for still images (remote viewing)
     private var keyCodec = RTSPClient.Codec.h264
     private var keySets = [Data]()
@@ -137,8 +139,10 @@ final class LivePlayer: ObservableObject {
     }
     private static func clearRefused(_ k: String) { refusedLock.lock(); refused[k] = nil; refusedLock.unlock() }
 
-    func play(_ url: URL, _ creds: Credentials?) {
+    /// `askKey`: for a camera on a recorder that can be asked for a complete picture (see `KeyWatch`).
+    func play(_ url: URL, _ creds: Credentials?, askKey: (() -> Void)? = nil) {
         q.async {
+            self.askKey = askKey
             // the same stream with a changed login is a new request
             guard url != self.url || creds != self.creds || (self.client == nil && self.server == nil) else { return }
             // what another stream sent says nothing about this one (a new try at the same stream keeps what is known,
@@ -197,7 +201,7 @@ final class LivePlayer: ObservableObject {
         client?.stop(); client = nil
         server?.stop(); server = nil
         serverAudio?.stop(); serverAudio = nil
-        format = nil; waitKey = true; lastKeyAt = 0
+        format = nil; waitKey = true; keys.reset()
         lock.lock(); drawnCount = 0; lock.unlock()
         meter.reset()
         // what the last address served, and what it said about sound, are not carried over to the next
@@ -242,14 +246,14 @@ final class LivePlayer: ObservableObject {
             if let id = self.recordAs { Recorder.shared.append(id, nals, key: key) }
             if key { self.lock.lock(); self.keyNals = nals; let sets = self.keySets, codec = self.keyCodec; self.lock.unlock()
                 if let id = self.recordAs { Detection.shared.keyframe(id, codec: codec, sets: sets, nals: nals) } }
-            if key {
-                // a camera that sends a full picture only every ten seconds takes that long to start and to recover
-                let now = CACurrentMediaTime()
-                let gap = self.lastKeyAt > 0 ? now - self.lastKeyAt : 0
-                self.lastKeyAt = now
-                let t = gap > 8 ? String(format: "slow to start: full pictures %.0f s apart", gap) : ""
-                if gap > 0 { DispatchQueue.main.async { if self.trouble != t { self.trouble = t } } }
+            // A recorder that sends a full picture only every twelve seconds leaves a viewer who joins in the middle, or
+            // whose picture broke, with nothing to show until the next: it is asked to send one now.
+            let ask = self.keys.arrived(key: key, waiting: self.waitKey && !self.replaying, now: CACurrentMediaTime())
+            if ask, let a = self.askKey {
+                LivePlayer.log.notice("\(url.host ?? "", privacy: .public): waiting for a full picture, asking the recorder for one")
+                a()
             }
+            if key, self.keys.gap > 0 { let t = self.keys.note; DispatchQueue.main.async { if self.trouble != t { self.trouble = t } } }
             self.lock.lock(); self.count += 1; let first = self.count == 1; self.lock.unlock()
             if first || !self.live { self.failures = 0; LivePlayer.clearRefused(loginKey); self.say("Live", live: true); DispatchQueue.main.async { if self.full { self.full = false } } }
             if self.replaying { return }
