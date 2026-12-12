@@ -6,7 +6,7 @@ Draft text for App Store Connect. Character limits are Apple's; counts are given
 Camdwell
 
 ## Subtitle (30)
-Your cameras, on your network        (28)
+CCTV, NVR & IP camera viewer        (28)   [for 1.0.20, Stephen's yes 12 Dec; live 1.0 has "Your cameras, on your network"]
 
 ## Promotional text (170, can change without review)
 Every camera on one screen, straight from the camera. No account, no cloud, no subscription. Free for four cameras; one purchase shows them all.
@@ -54,7 +54,7 @@ No cameras to hand? Try the demonstration cameras that come with the app.
 Camdwell also runs on Mac and on Linux as a recorder. See camdwell.com.
 
 ## Keywords (100, comma separated, no spaces needed)
-ip camera,cctv,nvr,rtsp,onvif,security camera,hikvision,ptz,viewer,surveillance,reolink,dahua,tapo        (97)
+ipcam,ipcams,rtsp,onvif,security,surveillance,ptz,dvr,recorder,monitor,webcam,home,shop,live,cam        (96)   [for 1.0.20, Stephen's yes 12 Dec; live 1.0 has: ip camera,cctv,nvr,rtsp,onvif,security camera,hikvision,ptz,viewer,surveillance,reolink,dahua,tapo]
 
 ## URLs
 Support URL: https://camdwell.com/support.html
@@ -138,3 +138,42 @@ Add your own cameras (Find Cameras), or try the demonstration cameras. Please te
 ## Screenshots and preview videos
 In `store/screenshots/` and `store/previews/`: taken from the Simulator on a wall of twelve shop cameras (no cash office, server room or office cameras). Apple asks for iPhone 6.3" screenshots (1206×2622; the 6.9" Simulator pictures are resized to that) and iPad 13" (2064×2752). Previews are 886×1920 (iPhone) and 1200×1600 (iPad), about 24 seconds: live wall, large view with turn and zoom, look-back. `iphone-6-enhancer.jpg` and `ipad-6-enhancer.jpg`
 show the sound enhancer's panel.
+
+## App preview rules (read from Apple 11 Dec 2026; READ THIS BEFORE EVERY SUBMISSION THAT HAS PREVIEWS)
+Why: 1.0.19 (29) was rejected 11 Dec under 2.3.4 ("includes device images and/or device frames"). Apple's own text does not list frames anywhere, so the safe reading is: nothing in the picture may be anything but the app. Apple's two attached screenshots show the 30 Nov previews that are live on the store (iPad status bar date "Mon 30 Nov", the iPadOS window-resize handle bottom-right, the status bar). We replied asking for approval now and promised new previews in the NEXT update.
+- Guideline 2.3.4: previews may only use video screen captures of the app itself; narration and video or text overlays allowed. 2.3.3: show the app in use, not just title art, login or splash. 2.3.7/2.3.14: no prices or discounts. 2.3.8: suitable for 4+ whatever the app's rating. 2.3.9: you hold the rights to everything shown; show fictional account data, not a real person's. 2.3.10: nothing of other platforms.
+- Preview page: only content within the app; no filming people or fingers; no objectionable content; only material we may legally show (cameras of the shop are ours; avoid faces and number plates, no customers close up); avoid dates and seasonal or timely references; no specific prices; touch hotspots and fades are fine, do not zoom in on the view; text legible and on screen long enough; say so if a feature needs login or purchase (our Camdwell server needs the user's own server; say it in an end frame or the description). Muted by default; audio optional.
+- Technical: 15 to 30 seconds (we use ~29), up to 3 per size and language, max 500 MB, H.264 High up to level 4.0, 30 fps maximum, 10-12 Mbps target (ours 3-4 Mbps is accepted), AAC 256 kbps stereo 44.1 or 48 kHz if there is sound, .mp4/.mov/.m4v. iPhone 886x1920 portrait (the 6.9/6.3 inch sets), iPad 13 inch 1200x1600. Provide only the highest size and it scales down. Poster frame default 5 s; changing the poster of an approved preview needs a new version. Processing takes up to 24 h.
+- Things to remove from every frame (Simulator): the iPadOS window-resize handle (small grey arc bottom-right of the iPad frame), the status bar date and the app name beside the clock on iPad ("Thu 03 Dec Camdwell"), anything of a device edge or bezel. A clean status bar (9:41, full battery) may stay; if in doubt, black out. Do not let a hand, a second device, or the Simulator window show.
+- Check: `store/claude-check-preview.sh <file.mp4>` tests every number above and writes corner crops + a contact sheet; LOOK at them. Candidate already prepared: `store/previews/claude-ipad-preview-clean.mp4` (the 3 Dec iPad preview with the date/app name and resize handle blacked out; verified black in that corner at 5 moments, spec checks pass; made on CT 103). The iPhone 3 Dec preview shows only the clock, signal and battery in the status bar and passes the spec checks. These are NOT yet uploaded: previews can only change with a new version.
+- Upload: App Store Connect > the new version > App Previews and Screenshots > per device size ("View All Sizes in Media Manager" to see them all). Submitting is Stephen's word each time.
+
+### Retake 11 Dec 2026 (for the next submission)
+- store/previews/claude-iphone-preview-v2.mp4 (886x1920, 27.6 s) and claude-ipad-preview-v2.mp4 (1200x1600, 27.4 s): Simulator screen recordings of the app only (home outdoor cameras Garden, Solar, Front Door, Kitchen Alley; wall, large view, HD/SD, back). Both pass claude-check-preview.sh.
+- iPad: record with the Simulator's Settings > Multitasking & Gestures set to Full-Screen Apps. In Windowed Apps mode iPadOS draws the app name in the status bar and a resize handle in the corner, which is what App Review flagged on 11 Dec as "device frames". The iPad status bar still shows its normal date.
+- Solar (Tapo C220) large view shows "Try Again" under a live picture, so it is left out of the previews.
+
+### Search proposal (12 Dec 2026): APPROVED by Stephen for 1.0.20, not yet in App Store Connect
+Checked 12 Dec: live 1.0 is in Utilities / Photo & Video and carries the keywords above. Apple's public search (itunes.apple.com/search, top 200) finds Camdwell for "camdwell" (#1), "onvif" (ZA #34, US #140) and "rtsp" (ZA #64), but NOT in the top 200 for "cctv", "ip camera", "ipcam" or "nvr": live since 9 Dec, 0 ratings, and those terms have hundreds of older apps.
+- Title and subtitle weigh most in Apple search, and the current subtitle has no search words. Proposed subtitle: `CCTV, NVR & IP camera viewer` (28).
+- Apple combines words across title, subtitle and keywords, so do not repeat subtitle words. Brand names (hikvision, reolink, dahua, tapo) are other companies' trademarks; guideline 2.3.7 says not to put them in keywords (it passed once, but it is a rejection risk). Proposed keywords: `ipcam,ipcams,rtsp,onvif,security,surveillance,ptz,dvr,recorder,monitor,webcam,home,shop,live,cam` (96).
+- Subtitle and keywords can only change with a new version submission.
+
+### Other visibility options (12 Dec 2026, checked in App Store Connect + Apple docs; nothing applied)
+App Store Connect shows for Camdwell: In-App Events, Custom Product Pages, Asset Library (new), Product Page Optimization, Promo Codes, Featuring > Nominations, and "Header and Search Results" assets (Apple news 5 Oct 2026). Only localization: English (U.K.).
+1. Rating prompt: DONE 12 Dec in 1.0.20 (30), commit b6d9f4d (ReviewAsk: after a camera shown large, 4 days of use, once per version, 120 days apart). Ratings count in search ranking; Apple allows the prompt 3 times a year. Needs a code change in 1.0.20.
+2. Custom Product Pages with their own keywords (Apple: a CPP can be assigned keywords and then shows in search instead of the default page). Up to 70; reviewed without a new version. Ideas: "CCTV / NVR viewer", "Hikvision & Dahua" (as compatibility wording on the page, not keywords), "Tapo / Reolink".
+3. Featuring nomination: free, no new version, 2-3 weeks lead time. Good fit with 1.0.20 ("App Enhancements") or the Mac app.
+4. Header + search-results assets (Asset Library): new creative for the product page header and the search result tile; submitted for approval.
+5. More localizations (e.g. English (U.S.), Afrikaans) give extra keyword sets per market; Apple says localize keywords per market but does not document which storefront reads which language.
+6. Promote the in-app purchase "Camdwell Plus": promoted IAPs can appear in search results. Needs the app to handle purchases started from the App Store (no such handling in the code yet).
+7. Product Page Optimization: A/B test screenshots/previews once there is traffic; not useful with few views.
+8. In-App Events: for real events only (e.g. a launch of a new feature); cards show in search to people who already have the app.
+Promotional text does NOT affect search (Apple); description is not a ranking field.
+
+### Retake 12 Dec 2026 with the outside cameras (ON 1.0.19, resubmitted 12 Dec 13:02)
+- store/previews/claude-iphone-preview-v3.mp4 (886x1920, 28.0 s) and claude-ipad-preview-v3.mp4 (1600x1200 landscape, 27.5 s): wall of the 3 outside cameras (Front Gate PTZ, Car Park PTZ, Car Park), Car Park PTZ large view with HD and the turn pad, look-back jump to 11 Dec 23:32 at night, Find Cameras, recorder sign-in. 0.5 s fades. Both pass claude-check-preview.sh.
+- Cleaned: readable plates blurred, camera-burned dates blurred (Apple: avoid dates), iPad status-bar date blacked out, iPad sheets' background camera wall blurred. Windows picked where the patrolling PTZs show no ATM sign, vehicle graphics or people close up. Moving cars' plates checked at 2x zoom: unreadable.
+- Recipe: scratchpad claude-rec.sh (simctl recordVideo after a launch with DEVTOOLS hooks), claude-cut.py + json (segments, blur boxes, optional timed boxes, soft band, black boxes). iPad recorded in landscape (Simulator rotate).
+- 12 Dec: camera-printed dates also blurred on the iPhone and iPad screenshots (1-4 of each; 5-6 show no camera date). Pre-blur copies in scratchpad shots/osd/backup.
+- 12 Dec 13:02: uploaded to the rejected 1.0.19 (iPhone 6.3" + iPad 13": old shop-interior sets removed with "Remove All", which leaves them in the Asset Library), note sent to App Review, resubmitted; status Waiting for Review. The previews went up as the -small copies (2.5 Mbps, under the browser's 10 MB upload limit; same checks passed); use the full-quality v3 files for 1.0.20.
