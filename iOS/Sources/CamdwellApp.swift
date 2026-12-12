@@ -1,4 +1,5 @@
 import SwiftUI
+import StoreKit
 import CamKit
 
 @main
@@ -61,6 +62,9 @@ struct RootView: View {
     @State private var tick = 0
     @State private var renamingWall = false
     @State private var text = ""
+    /// The camera last shown large, so closing it can count as a time Camdwell was used.
+    @State private var lastLarge: SavedCamera?
+    @Environment(\.requestReview) private var requestReview
 
     @AppStorage("tilesAcross") private var across = 0
     /// A phone's screen is too narrow for more than four tiles side by side to be read.
@@ -122,7 +126,7 @@ struct RootView: View {
             case .settings: SettingsScreen().lockCovered()
             }
         }
-        .fullScreenCover(item: $enlarged, onDismiss: { tick += 1 }) { cam in
+        .fullScreenCover(item: $enlarged, onDismiss: { tick += 1; maybeAskForRating() }) { cam in
             EnlargedPager(cam: lib.cameras.first { $0.id == cam.id } ?? cam)
         }
         .alert("Rename this wall", isPresented: $renamingWall) {
@@ -131,6 +135,7 @@ struct RootView: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text("Giving it the name of another wall joins the two.") }
         // Siri and Shortcuts: "open a wall", "show a camera"
+        .onChange(of: enlarged) { _, c in if let c { lastLarge = c } }
         .onChange(of: router.wall) { _, _ in takeRoute() }
         .onChange(of: router.camera) { _, _ in takeRoute() }
         .onAppear {
@@ -159,6 +164,23 @@ struct RootView: View {
             guard Plus.shared.open || !lib.beyondFree(cam, free: Plus.freeCameras) else { return }
             if busy { DispatchQueue.main.async { enlarged = cam } } else { enlarged = cam }
         }
+    }
+
+    /// After one of the person's own cameras was watched large, asks for an App Store rating when ReviewAsk says it is
+    /// the moment: a few different days of use, once per version, months apart. Demonstration cameras do not count.
+    private func maybeAskForRating() {
+        guard let cam = lastLarge, !Library.isDemo(cam) else { return }
+        lastLarge = nil
+        #if DEVTOOLS
+        if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--dev") }) { return }
+        #endif
+        let key = "reviewAsk"
+        var ask = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(ReviewAsk.self, from: $0) } ?? ReviewAsk()
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let now = ask.watched(day: ReviewAsk.day(Date()), version: version)
+        if let d = try? JSONEncoder().encode(ask) { UserDefaults.standard.set(d, forKey: key) }
+        // a moment after the wall is back, not while the large view is still closing
+        if now { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { requestReview() } }
     }
 
     /// The walls are brought into step with each server: new cameras, removed ones, changed names.
