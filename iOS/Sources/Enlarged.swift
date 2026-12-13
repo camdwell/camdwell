@@ -200,6 +200,7 @@ struct EnlargedScreen: View {
         .onAppear {
             player.soundOn = sound; player.enhanceFor = cam.id.uuidString
             Players.enlarged = { [weak player] in player }
+            Players.enlargedCamera = cam.id
             playLive()
             // with Lock Camdwell on a camera never floats by itself: only the button puts one in view while locked
             pip.attach(player.layer, auto: FloatState.byItself(setting: pipAuto, locks: lockOnOpen))
@@ -222,7 +223,7 @@ struct EnlargedScreen: View {
         // when a swipe brings the next camera, its view may already have put its own player here
         .onDisappear {
             pip.detach()
-            player.stop(); if Players.enlarged?() === player { Players.enlarged = nil }
+            player.stop(); if Players.enlarged?() === player { Players.enlarged = nil; Players.enlargedCamera = nil }
             if yielded { Players.wall[cam.id]?.resume() }        // the tile takes its place at the camera back
         }
         // A camera with no room for another viewer: the tile behind this view gives up its place (it cannot be seen

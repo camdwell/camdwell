@@ -387,7 +387,7 @@ struct SettingsScreen: View {
                     Link(destination: URL(string: "https://camdwell.com/support.html")!) { Label("Help and Support", systemImage: "questionmark.circle") }
                     Link(destination: URL(string: "https://camdwell.com/privacy.html")!) { Label("Privacy", systemImage: "hand.raised") }
                     Link(destination: URL(string: "https://camdwell.com")!) { Label("camdwell.com", systemImage: "safari") }
-                } footer: { Text("Camdwell talks only to your cameras and recorders, and to your own Camdwell server if you set one up. No account, and nothing is sent to anyone else. Nothing is recorded on this device.") }
+                } footer: { Text("Camdwell talks only to your cameras and recorders, and to your own Camdwell server if you set one up. No account, and nothing is sent to anyone else. Nothing is recorded on this device. A camera with a Home Screen widget keeps its one last picture here for that widget, and none while Lock Camdwell is on.") }
             }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $buying) { PlusScreen().lockCovered() }

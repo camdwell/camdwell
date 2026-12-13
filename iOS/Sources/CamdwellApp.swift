@@ -31,7 +31,9 @@ struct CamdwellApp: App {
             if now == .background, lockOnOpen { gate.locked = true }
             if now == .active, lockOnOpen, gate.locked { gate.unlock() }
             // Away from the front every picture lets go of its camera, except one floating in its own window.
-            if now == .background { Away.left() }
+            // (first, while they still have them, the pictures for the Home Screen widgets are taken)
+            if now == .background { WidgetFeed.shared.left(); Away.left() }
+            if now == .active { WidgetFeed.shared.sync() }
             if now == .active { Away.back() }
             // iOS cuts an app's connections while it is in the background: ask every picture on screen again on return
             if now == .active { for p in Players.wall.values { p.wake() }; Players.enlarged?()?.wake() }
@@ -147,6 +149,8 @@ struct RootView: View {
         } message: { Text("Giving it the name of another wall joins the two.") }
         // Siri and Shortcuts: "open a wall", "show a camera"
         .onChange(of: enlarged) { _, c in if let c { lastLarge = c } }
+        // a tap on a camera's Home Screen widget
+        .onOpenURL { url in if let id = WidgetShelf.camera(from: url) { router.camera = id } }
         .onChange(of: router.wall) { _, _ in takeRoute() }
         .onChange(of: router.camera) { _, _ in takeRoute() }
         // monitor mode leaves the wall as it is while something is open over it, and gives each wall its full turn
@@ -156,6 +160,7 @@ struct RootView: View {
             Monitor.shared.start(lib: lib)
             takeRoute()          // a request that came before this view was there (the app was started by it) has no change to wait for
             Plus.shared.start()
+            WidgetFeed.shared.start(lib: lib)
             RootView.syncServers(lib)
             #if DEVTOOLS
             DevTest.start(lib: lib, setup: setup, panel: { panel = $0 }, enlarge: { enlarged = $0 })

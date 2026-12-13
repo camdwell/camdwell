@@ -601,6 +601,8 @@ final class LivePlayer: ObservableObject {
 enum Players {
     static var wall = [UUID: LivePlayer]()
     static var enlarged: (() -> LivePlayer?)?
+    /// The camera the large view shows, while one is open.
+    static var enlargedCamera: UUID?
 }
 
 /// Movement detection belongs to the editions that record; the shared camera list tells it when a camera goes.

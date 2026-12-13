@@ -17,6 +17,8 @@ targets:
         buildPhase: resources
       - path: Demo
         buildPhase: resources
+      # shared with the widgets
+      - path: Shared
       # shared with the Mac app
       - path: ../App/Sources/Store.swift
         group: Shared
@@ -33,6 +35,12 @@ targets:
     dependencies:
       - package: CamKit
         product: CamKit
+      - target: CamdwellWidgets
+    # the folder the app and its widgets share: camera names and last-seen pictures, never a login
+    entitlements:
+      path: Camdwell.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.stephentemkin.camdwell]
     info:
       path: Info.plist
       properties:
@@ -43,6 +51,10 @@ targets:
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIRequiresFullScreen: false
+        # a tap on a camera's Home Screen widget: camdwell://camera/<id>
+        CFBundleURLTypes:
+          - CFBundleURLName: com.stephentemkin.camdwell
+            CFBundleURLSchemes: [camdwell]
         # a camera floating in its own window (picture in picture) plays on while another app is in front
         UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
@@ -68,6 +80,36 @@ targets:
         Debug:
           # test hooks (--dev-...); a release build has none
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEVTOOLS DEBUG
+  # Home Screen widgets: a camera's last-seen picture (not live)
+  CamdwellWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widgets
+      - path: Shared
+    dependencies:
+      - package: CamKit
+        product: CamKit
+    entitlements:
+      path: Widgets/CamdwellWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.stephentemkin.camdwell]
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Camdwell
+        CFBundleShortVersionString: "1.0.20"
+        CFBundleVersion: "30"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.stephentemkin.camdwell.widgets
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        DEVELOPMENT_TEAM: 264RG4C7C6
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
   # touches on the large view, made the way a finger makes them (scheme CamdwellUI)
   CamdwellUITests:
     type: bundle.ui-testing
