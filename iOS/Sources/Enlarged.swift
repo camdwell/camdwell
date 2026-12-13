@@ -299,13 +299,14 @@ struct EnlargedScreen: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        // a narrow screen can have five round buttons here: they sit closer, so the camera's name keeps its room
+        HStack(spacing: horizontal == .compact ? 8 : 12) {
             if !filling {
                 Button { dismiss() } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)).frame(width: 44, height: 44).background(.white.opacity(0.12), in: .circle) }
                     .accessibilityLabel("Back to all cameras").keyboardShortcut(.cancelAction)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(cam.name).font(.headline).lineLimit(2).minimumScaleFactor(0.75)
+                Text(cam.name).font(.headline).lineLimit(2).minimumScaleFactor(0.7)
                 let a = EnlargedScreen.about(cam)
                 if !a.isEmpty { Text(a).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                 if !streamWords.isEmpty {
@@ -343,6 +344,7 @@ struct EnlargedScreen: View {
                 }
                 .disabled(!player.live && !pip.state.floating)
                 .accessibilityLabel(pip.state.floating ? "The camera is floating. Bring it back" : "Float the camera over other apps")
+                .accessibilityHint(player.live || pip.state.floating ? "" : "Available once the camera is playing.")
             }
             if !filling {
                 Button { withAnimation { full = true; bare = false } } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.title3).frame(width: 44, height: 44).background(.white.opacity(0.12), in: .circle) }
@@ -557,6 +559,9 @@ struct EnlargedScreen: View {
             while !Task.isCancelled { askFootage(); try? await Task.sleep(nanoseconds: 60_000_000_000) }
         }
         .task(id: clipPlaying) { if let job = clipPlaying { await keepAsItPlays(job) } }
+        // a clip saved as it plays can take ten minutes: the screen must not lock under it, which would end it early
+        .onChange(of: clipPlaying != nil || clipFetching) { _, busy in holdScreen(busy) }
+        .onDisappear { holdScreen(false) }
     }
 
     // MARK: saving a stretch of the recording
@@ -567,9 +572,9 @@ struct EnlargedScreen: View {
         let busy = clipFetching || clipSaving || clipPlaying != nil
         return VStack(alignment: .leading, spacing: 8) {
             LazyVGrid(columns: flow, spacing: 8) {
-                Button { mark(start: true) } label: { clipLabel("Start Here", "arrow.right.to.line") }
+                Button { mark(start: true) } label: { clipLabel("Start Here", "arrow.left.to.line") }
                     .accessibilityLabel("Start the clip here").accessibilityHint("Marks the moment now playing as the start of a clip to save")
-                Button { mark(start: false) } label: { clipLabel("End Here", "arrow.left.to.line") }
+                Button { mark(start: false) } label: { clipLabel("End Here", "arrow.right.to.line") }
                     .accessibilityLabel("End the clip here").accessibilityHint("Marks the moment now playing as the end of a clip to save")
                 if marks.length != nil {
                     Button { saveClip() } label: { clipLabel("Save Clip", "square.and.arrow.down") }.tint(.accentColor)
@@ -582,15 +587,24 @@ struct EnlargedScreen: View {
             .buttonStyle(.bordered).font(.footnote).disabled(busy)
             if !clipWords.isEmpty { Text(clipWords).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
             if clipFetching {
-                HStack(spacing: 8) { ProgressView(); Text("Fetching the clip from the server…").font(.footnote).foregroundStyle(.secondary) }
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Fetching the clip from your Camdwell server…").font(.footnote).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button("Cancel") { ServerLink.shared.cancelDownload() }.font(.footnote).buttonStyle(.bordered).accessibilityLabel("Cancel fetching the clip")
+                }
             }
             if !clipNote.isEmpty { Text(clipNote).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+            // nothing marked and nothing to say: what the two buttons are for
+            if marks.isEmpty, clipNote.isEmpty, clipFile == nil, !busy {
+                Text("Mark a start and an end to save a clip.").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let f = clipFile, !busy { ShareLink(item: f) { Label("Share the Clip", systemImage: "square.and.arrow.up") }.font(.footnote).buttonStyle(.bordered) }
         }
     }
 
     private func clipLabel(_ title: String, _ icon: String) -> some View {
-        Label(title, systemImage: icon).lineLimit(1).fixedSize().frame(maxWidth: .infinity, minHeight: 34)
+        Label(title, systemImage: icon).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, minHeight: 34)
     }
 
     /// What is marked, in words: "Clip: 14:32:05 to 14:34:15 · 2 min 10 s".
@@ -598,8 +612,8 @@ struct EnlargedScreen: View {
         let now = Date()
         func when(_ t: Double) -> String { EnlargedScreen.clock(Date(timeIntervalSince1970: t), now: now) }
         if let f = marks.from, let t = marks.to { return "Clip: \(when(f)) to \(when(t)) · \(ClipMarks.words(t - f))" }
-        if let f = marks.from { return "The clip starts at \(when(f)). Go to where it should end and press End Here." }
-        if let t = marks.to { return "The clip ends at \(when(t)). Go to where it should start and press Start Here." }
+        if let f = marks.from { return "The clip starts at \(when(f)). Go to where it should end and touch End Here." }
+        if let t = marks.to { return "The clip ends at \(when(t)). Go to where it should start and touch Start Here." }
         return ""
     }
 
@@ -608,6 +622,8 @@ struct EnlargedScreen: View {
         if start { marks.markStart(t) } else { marks.markEnd(t) }
         clipNote = ""
         Haptic.tap()
+        // said aloud too: the line under the buttons is all that otherwise shows a mark was made
+        UIAccessibility.post(notification: .announcement, argument: clipWords)
     }
 
     /// Saves the marked stretch to Photos. A Camdwell server that has it in full quality hands it over as a file, which
@@ -622,6 +638,9 @@ struct EnlargedScreen: View {
             keepPlayed(from: f, to: t); return
         }
         clipFetching = true
+        // a little time to finish if the app is left while the clip is on its way
+        let grace = UIApplication.shared.beginBackgroundTask(withName: "clip", expirationHandler: nil)
+        let finished = { UIApplication.shared.endBackgroundTask(grace) }
         let name = current.name.replacingOccurrences(of: "/", with: "-")
         DispatchQueue.global(qos: .userInitiated).async {
             // a server hands over its full-quality recording only; where it has none of this stretch, it is kept as it plays
@@ -631,15 +650,18 @@ struct EnlargedScreen: View {
                 // nothing at all where the clip starts: said now, rather than after waiting for a picture that cannot come
                 let nothing = r.status == 200 && !FootageBand.spans(r.json, camera: s.id).contains { $0.lowerBound <= f + 2 && $0.upperBound >= f - 2 }
                 DispatchQueue.main.async {
-                    clipFetching = false
-                    if nothing { clipNote = "Nothing was recorded at the start mark. Move it to where the timeline is brighter." } else { keepPlayed(from: f, to: t) }
+                    clipFetching = false; finished()
+                    if nothing { clipNote = "Nothing was recorded at the start mark. Move it to a time that has a recording." } else { keepPlayed(from: f, to: t) }
                 }
                 return
             }
             let tmp = FileManager.default.temporaryDirectory
             let raw = tmp.appendingPathComponent("camdwell-clip-\(UUID().uuidString).mp4")
             if let why = ServerLink.shared.download(s.base, String(format: "/export/%@.mp4?from=%.3f&to=%.3f", id, f, t), to: raw) {
-                DispatchQueue.main.async { clipFetching = false; clipNote = "The clip could not be fetched. " + why }
+                DispatchQueue.main.async {
+                    clipFetching = false; finished()
+                    clipNote = why == ServerLink.calledOffWords ? "The clip was not fetched." : "The clip could not be fetched. " + why
+                }
                 return
             }
             let stamp = DateFormatter(); stamp.dateFormat = "yyyy-MM-dd HH.mm.ss"
@@ -651,8 +673,7 @@ struct EnlargedScreen: View {
                 let file = tidy ? dest : raw
                 await MainActor.run {
                     clipFetching = false; clipFile = file; clipSaving = true
-                    Haptic.success()
-                    PhotoShelf.save(video: file) { clipSaving = false; clipNote = "\(ClipMarks.words(t - f)), in full quality. " + $0 }
+                    PhotoShelf.save(video: file) { clipSaving = false; finished(); if $0.hasPrefix("Saved") { Haptic.success() }; clipNote = "The clip is \(ClipMarks.words(t - f)) long, in full quality. " + $0 }
                     #if DEVTOOLS
                     DevTest.say("clip fetched \(file.lastPathComponent) bytes=\((try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0) tidy=\(file == dest)")
                     #endif
@@ -661,15 +682,22 @@ struct EnlargedScreen: View {
         }
     }
 
+    /// Keeps the screen on while a clip is being saved, whatever "Keep the Screen On" says, and puts that back after.
+    private func holdScreen(_ busy: Bool) {
+        let d = UserDefaults.standard
+        let usual = (d.object(forKey: "keepAwake") as? Bool ?? true) || d.bool(forKey: "monitorMode")
+        UIApplication.shared.isIdleTimerDisabled = busy || usual
+    }
+
     /// Plays the recording from the start mark and keeps it as it arrives; `keepAsItPlays` stops it at the end mark.
     private func keepPlayed(from f: Double, to t: Double) {
         if let p = marks.problem(.played) { clipNote = p; return }
-        if player.clipSeconds != nil { clipNote = "A video is being saved already. Stop it first."; return }
+        if player.clipSeconds != nil { clipNote = "A video is being saved already. Touch Stop to end it first."; return }
         lookWhen = Date(timeIntervalSince1970: f - 2)      // a little early: a file starts at the next complete picture
         playRecorded()
         guard lookNote.isEmpty else { return }
         clipPlaying = PlayedClip(from: Date(timeIntervalSince1970: f), to: Date(timeIntervalSince1970: t), asked: asked, again: false)
-        clipNote = "Saving the clip as it plays, which takes about \(ClipMarks.words(t - f)). It stops by itself at the end mark."
+        clipNote = "Saving the clip as it plays. This takes about \(ClipMarks.words(t - f)) and stops by itself at the end mark. Touch Stop to end it sooner."
     }
 
     /// Keeps a stretch as it plays: starts once its first picture is on screen and stops at the end mark.
@@ -716,8 +744,7 @@ struct EnlargedScreen: View {
         player.stopClip { url in
             guard let url else { clipNote = note + "Nothing was saved."; return }
             clipFile = url; clipSaving = true
-            Haptic.success()
-            PhotoShelf.save(video: url) { clipSaving = false; clipNote = note + $0 }
+            PhotoShelf.save(video: url) { clipSaving = false; if $0.hasPrefix("Saved") { Haptic.success() }; clipNote = note + $0 }
             #if DEVTOOLS
             DevTest.say("clip played \(url.lastPathComponent) bytes=\((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0) note=\(note)")
             #endif
@@ -813,7 +840,7 @@ struct EnlargedScreen: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Recording timeline")
+            .accessibilityLabel(marks.length != nil ? "Recording timeline. " + clipWords : "Recording timeline")
             .accessibilityValue(isLive ? "Live" : EnlargedScreen.clock(at, now: t.date))
             .accessibilityHint("Swipe up or down to go forward or back a minute")
             .accessibilityAdjustableAction { dir in skip(dir == .increment ? 60 : -60) }

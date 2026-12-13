@@ -318,6 +318,15 @@ struct WallScreen: View {
         .refreshable { for p in Players.wall.values { p.wake() }; RootView.syncServers(lib); try? await Task.sleep(nanoseconds: 800_000_000) }
         .scrollIndicators(watch.hidden ? .hidden : .automatic)
         .onChange(of: busy) { _, b in watch.wallBusy = b }
+        // this wall is going (its last camera was removed with a question still open): it is busy no more
+        .onDisappear { watch.wallBusy = false }
+        .overlay(alignment: .bottom) {
+            if watch.hint {
+                Text("Touch the screen to bring the buttons back.").font(.footnote).padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.black.opacity(0.6), in: .capsule).foregroundStyle(.white).padding(.bottom, 24)
+                    .allowsHitTesting(false).transition(.opacity)
+            }
+        }
         .sheet(item: $steering) { cam in PTZSetupForm(cam: cam) { steering = nil }.environmentObject(lib).lockCovered() }
         .sheet(item: $signing) { cam in ChangeLoginForm(cam: cam).environmentObject(lib).lockCovered() }
         .sheet(isPresented: $buying) { PlusScreen().lockCovered() }

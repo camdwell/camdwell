@@ -43,8 +43,29 @@ public struct WidgetShelf: Sendable {
     }
 
     private func write(_ index: Index) {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        makeFolder()
         if let d = try? JSONEncoder().encode(index) { try? d.write(to: indexFile, options: .atomic) }
+    }
+
+    /// The folder, made if it is not there, and kept out of the device's backups: a camera's picture stays on the
+    /// device it was taken on.
+    private func makeFolder() {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #if canImport(Darwin)
+        var f = folder
+        var v = URLResourceValues()
+        v.isExcludedFromBackup = true
+        try? f.setResourceValues(v)
+        #endif
+    }
+
+    /// Removes any picture in the folder that the index does not know of: one left by a write that was cut short,
+    /// or by an index that could not be read. Such a picture is never shown, and is not left lying either.
+    private func tidy(_ index: Index) {
+        let fm = FileManager.default
+        for f in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where f.pathExtension == "jpg" {
+            if index.taken[f.deletingPathExtension().lastPathComponent] == nil { try? fm.removeItem(at: f) }
+        }
     }
 
     /// The camera list and the lock, as they stand now. Pictures of cameras that have gone, or that can no longer be
@@ -56,6 +77,7 @@ public struct WidgetShelf: Sendable {
         index.locks = locks
         let open = Set(cameras.filter(\.open).map(\.id))
         for id in index.taken.keys where locks || !open.contains(id) { forget(id, in: &index) }
+        tidy(index)
         guard index != before else { return false }
         write(index)
         return true
@@ -66,7 +88,7 @@ public struct WidgetShelf: Sendable {
     @discardableResult public func keep(_ jpeg: Data, of id: String, at when: Date) -> Bool {
         var index = read()
         guard !index.locks, index.cameras.contains(where: { $0.id == id && $0.open }) else { return false }
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        makeFolder()
         guard (try? jpeg.write(to: picture(id), options: .atomic)) != nil else { return false }
         index.taken[id] = when.timeIntervalSince1970
         write(index)
@@ -77,8 +99,9 @@ public struct WidgetShelf: Sendable {
     @discardableResult public func drop(except wanted: Set<String>) -> Bool {
         var index = read()
         let gone = index.taken.keys.filter { !wanted.contains($0) }
-        guard !gone.isEmpty else { return false }
+        guard !gone.isEmpty else { tidy(index); return false }
         for id in gone { forget(id, in: &index) }
+        tidy(index)
         write(index)
         return true
     }
@@ -117,7 +140,8 @@ public struct WidgetShelf: Sendable {
         case plus
         /// Lock Camdwell is on.
         case locked
-        /// The app has not seen this camera since the widget was added.
+        /// The app has not seen this camera since the widget was added. Only cameras on the wall in front, or shown
+        /// large, are seen, so the words ask for the camera itself: a touch on the widget opens it.
         case noPicture
 
         /// The words under the name. Short: a small widget has room for two lines.
@@ -126,8 +150,8 @@ public struct WidgetShelf: Sendable {
             case .unset: return "Touch and hold to choose a camera."
             case .gone: return "This camera is no longer in Camdwell."
             case .plus: return "Needs Camdwell Plus."
-            case .locked: return "Lock Camdwell is on. Tap to open."
-            case .noPicture: return "Open Camdwell to show its picture."
+            case .locked: return "Lock Camdwell is on. Touch to open."
+            case .noPicture: return "Open this camera once to show its picture."
             }
         }
     }
@@ -162,6 +186,20 @@ public struct WidgetShelf: Sendable {
         let parts = url.pathComponents.filter { $0 != "/" }
         guard parts.count == 1 else { return nil }
         return UUID(uuidString: parts[0])
+    }
+
+    /// How many whole hours old one of today's pictures is, from one hour on; nil when it is newer, or not today's
+    /// (the weekday or date then says it).
+    public static func hoursOld(taken: Date, now: Date, calendar: Calendar = .current) -> Int? {
+        guard age(taken: taken, now: now, calendar: calendar) == .today else { return nil }
+        let h = Int(now.timeIntervalSince(taken) / 3600)
+        return h >= 1 ? h : nil
+    }
+
+    /// The moments after `now` at which a picture's age in hours changes, for a day from when it was taken: a
+    /// widget is drawn again at each, so "2 h ago" does not stay on a picture that is five hours old.
+    public static func ageSteps(taken: Date, now: Date) -> [Date] {
+        (1...24).map { taken.addingTimeInterval(Double($0) * 3600 + 1) }.filter { $0 > now }
     }
 
     /// How the time a picture was taken is written, given the time now: the clock time for today, with the weekday

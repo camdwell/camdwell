@@ -44,7 +44,7 @@ public struct ClipMarks: Equatable {
     /// Why the stretch cannot be saved that way, in words for the person; nil when it can.
     public func problem(_ way: Way) -> String? {
         guard let n = length else { return from == nil ? "Mark where the clip starts." : "Mark where the clip ends." }
-        if n < Self.shortest { return "The two marks are at the same moment. Move one of them." }
+        if n < Self.shortest { return "The two marks are too close together. Move one of them." }
         switch way {
         case .fetched:
             return n > Self.longestFetched ? "A clip can be an hour long at most. Move a mark closer to the other." : nil
@@ -78,12 +78,12 @@ public struct ClipMarks: Equatable {
         spans.contains { $0.lowerBound <= from + slack && $0.upperBound >= to - slack }
     }
 
-    /// A length of time in a few words: "45 seconds", "2 min 10 s", "1 hour".
+    /// A length of time in words: "45 seconds", "2 minutes 10 seconds", "1 hour 5 minutes".
     public static func words(_ seconds: Double) -> String {
-        let s = Int(seconds.rounded())
-        if s < 60 { return s == 1 ? "1 second" : "\(max(s, 0)) seconds" }
-        if s == 3600 { return "1 hour" }
-        if s > 3600 { return "\(s / 3600) h \(s % 3600 / 60) min" }
-        return s % 60 == 0 ? (s == 60 ? "1 minute" : "\(s / 60) minutes") : "\(s / 60) min \(s % 60) s"
+        let s = max(Int(seconds.rounded()), 0)
+        func some(_ n: Int, _ one: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(one)s" }
+        if s < 60 { return some(s, "second") }
+        if s >= 3600 { return s % 3600 / 60 == 0 ? some(s / 3600, "hour") : some(s / 3600, "hour") + " " + some(s % 3600 / 60, "minute") }
+        return s % 60 == 0 ? some(s / 60, "minute") : some(s / 60, "minute") + " " + some(s % 60, "second")
     }
 }

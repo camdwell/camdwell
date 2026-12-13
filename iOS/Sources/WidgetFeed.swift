@@ -57,8 +57,16 @@ final class WidgetFeed: @unchecked Sendable {
         let plus = Plus.shared.open
         let list = lib.cameras.map { WidgetShelf.Camera(id: $0.id.uuidString, name: $0.name, wall: lib.group(of: $0), open: plus || !lib.beyondFree($0, free: Plus.freeCameras)) }
         let locks = self.locks
+        // the list and the lock are written at once, before the system is asked anything: Lock Camdwell switched on
+        // removes every picture now, not when the system has answered
+        files.async { [weak self] in
+            guard shelf.set(cameras: list, locks: locks) else { return }
+            DispatchQueue.main.async { self?.reload() }
+        }
         WidgetCenter.shared.getCurrentConfigurations { [weak self] result in
-            var ids = Set(((try? result.get()) ?? []).filter { $0.kind == WidgetShelf.kind }
+            // the system could not say which cameras have a widget: nothing is removed on a guess
+            guard let found = try? result.get() else { return }
+            var ids = Set(found.filter { $0.kind == WidgetShelf.kind }
                 .compactMap { $0.widgetConfigurationIntent(of: CameraWidgetIntent.self)?.camera?.id })
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -67,13 +75,12 @@ final class WidgetFeed: @unchecked Sendable {
                 #endif
                 self.wanted = ids
                 self.files.async {
-                    let listChanged = shelf.set(cameras: list, locks: locks)
                     let dropped = shelf.drop(except: ids)
                     DispatchQueue.main.async {
                         #if DEVTOOLS
-                        DevTest.say("widget: list \(list.count) cameras · locks=\(locks) · with a widget \(ids.count) · changed=\(listChanged || dropped)")
+                        DevTest.say("widget: list \(list.count) cameras · locks=\(locks) · with a widget \(ids.count) · dropped=\(dropped)")
                         #endif
-                        if listChanged || dropped { self.reload() }
+                        if dropped { self.reload() }
                         if thenSweep { self.sweep() }
                     }
                 }

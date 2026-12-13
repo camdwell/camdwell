@@ -22,6 +22,7 @@
 		6072C65EDCF2B7290AB4D881 /* DemoStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89578FA49DE4501643516C9A /* DemoStream.swift */; };
 		6E2789A2C0893A4E046372FA /* WidgetCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BF37DC364AA0ACF40262768 /* WidgetCamera.swift */; };
 		71254BF903DAA1FEA655E3C3 /* demo4.h264 in Resources */ = {isa = PBXBuildFile; fileRef = 3E9493946CF0019D32BFE468 /* demo4.h264 */; };
+		773CB17B5F6A901491CD3E4A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 60A2E946AA7E83C36AAAA8D4 /* PrivacyInfo.xcprivacy */; };
 		7BE95E388F1C687228675D71 /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ECA6030271E923540E629C7 /* Intents.swift */; };
 		83174E3C80E942C203C462D2 /* demo1.ulaw in Resources */ = {isa = PBXBuildFile; fileRef = 2DDCA51A7E06D003FF0CC5EF /* demo1.ulaw */; };
 		84628F0C77F164E8498B500A /* DevTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2BCFC91C4E2FD64E2EE6068 /* DevTest.swift */; };
@@ -94,6 +95,7 @@
 		3E9493946CF0019D32BFE468 /* demo4.h264 */ = {isa = PBXFileReference; path = demo4.h264; sourceTree = "<group>"; };
 		3FB1F26DB7C7F0531836CDDF /* CamdwellWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CamdwellWidgets.entitlements; sourceTree = "<group>"; };
 		446D7024B983A883065E1C1C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		60A2E946AA7E83C36AAAA8D4 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		6200515CD5B8AE885BDA0E85 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		628CFDAD3337B6ED95A31D3A /* Capture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Capture.swift; sourceTree = "<group>"; };
 		6ECA6030271E923540E629C7 /* Intents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Intents.swift; sourceTree = "<group>"; };
@@ -165,6 +167,7 @@
 				3FB1F26DB7C7F0531836CDDF /* CamdwellWidgets.entitlements */,
 				78FC780E57DEC66CAE26928A /* CameraWidget.swift */,
 				6200515CD5B8AE885BDA0E85 /* Info.plist */,
+				60A2E946AA7E83C36AAAA8D4 /* PrivacyInfo.xcprivacy */,
 			);
 			path = Widgets;
 			sourceTree = "<group>";
@@ -245,6 +248,7 @@
 			buildConfigurationList = 389800BD6DEA3FA9CEDD8125 /* Build configuration list for PBXNativeTarget "CamdwellWidgets" */;
 			buildPhases = (
 				4265B3CD947797E5C70ACF4D /* Sources */,
+				DE24FC73CFBB6223EEB1990C /* Resources */,
 				5314A911F696B3C34C940B1A /* Frameworks */,
 			);
 			buildRules = (
@@ -360,6 +364,14 @@
 				71254BF903DAA1FEA655E3C3 /* demo4.h264 in Resources */,
 				4F427A71EF9820997BFD1D65 /* demo5.h264 in Resources */,
 				5B0C53E798B7E513B703417C /* demo6.h264 in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DE24FC73CFBB6223EEB1990C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				773CB17B5F6A901491CD3E4A /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

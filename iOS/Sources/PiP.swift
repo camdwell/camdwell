@@ -103,7 +103,7 @@ final class PiP: NSObject, ObservableObject, AVPictureInPictureControllerDelegat
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self, self.asked == mine, self.wanted else { return }
-            self.note = "The picture cannot float yet. Try again once it is playing."
+            self.note = "The camera cannot float yet. Try again once it is playing."
             self.wanted = false
             self.settle()
         }
@@ -113,6 +113,8 @@ final class PiP: NSObject, ObservableObject, AVPictureInPictureControllerDelegat
     func detach() {
         if let c = controller, c.isPictureInPictureActive { c.stopPictureInPicture() }
         unready()
+        // what the large view asked to be told holds on to that view, which holds on to this: let it go
+        onPlaying = nil
         if state != FloatState() { state = FloatState() }
         if PiP.current === self { PiP.current = nil }
     }
@@ -148,7 +150,7 @@ final class PiP: NSObject, ObservableObject, AVPictureInPictureControllerDelegat
     func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
         state.failed()
         wanted = false
-        note = "The picture could not float: \(error.localizedDescription)"
+        note = "The camera could not float. Try again."
         settle()
         #if DEVTOOLS
         DevTest.say("pip: failed \(error.localizedDescription)")
@@ -232,13 +234,14 @@ struct PiPSettings: View {
     var body: some View {
         if PiP.supported {
             Section {
-                Toggle("Float the Camera When Leaving", isOn: $auto)
+                // with Lock Camdwell on nothing floats by itself, so the switch would do nothing
+                Toggle("Float the Camera When Leaving", isOn: $auto).disabled(lockOnOpen)
             } header: { Text("Picture in Picture") } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("A camera shown large has a button that floats it in a small window over other apps. With this on, it floats by itself when you leave Camdwell while a camera is shown large.")
+                    Text("A camera's large view has a button that floats it in a small window over other apps. With this on, it floats by itself when you leave Camdwell from a large view.")
                     Text("A floating camera stays connected and keeps using data until its window is closed.")
                     if lockOnOpen {
-                        Text("Lock Camdwell is on, so a camera does not float by itself. One you float with the button stays in view while Camdwell is locked.")
+                        Text("Lock Camdwell is on, so a camera does not float by itself. One you float with the button stays on screen while Camdwell is locked.")
                     }
                 }
             }

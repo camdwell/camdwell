@@ -24,13 +24,19 @@ struct CameraProvider: AppIntentTimelineProvider {
         return entry(intent, at: Date(), context.family)
     }
 
-    /// A widget is not live. It is drawn when the app keeps a new picture (the app asks for that), and once more
-    /// just after midnight, when the time under the picture needs its weekday.
+    /// A widget is not live. It is drawn when the app keeps a new picture (the app asks for that), at each hour of
+    /// the picture's age for a day (the line under it says how old it is), and just after midnight, when the time
+    /// needs its weekday.
     func timeline(for intent: CameraWidgetIntent, in context: Context) async -> Timeline<CameraEntry> {
         let now = Date()
         let cal = Calendar.current
         let midnight = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now)).map { $0.addingTimeInterval(5) } ?? now.addingTimeInterval(86400)
-        return Timeline(entries: [entry(intent, at: now, context.family), entry(intent, at: midnight, context.family)], policy: .after(midnight.addingTimeInterval(60)))
+        var moments = [now, midnight]
+        if context.family.isHomeScreen, let id = intent.camera?.id, let taken = WidgetStore.shelf?.taken(id) {
+            moments += WidgetShelf.ageSteps(taken: taken, now: now)
+        }
+        let last = moments.max() ?? midnight
+        return Timeline(entries: moments.sorted().map { entry(intent, at: $0, context.family) }, policy: .after(last.addingTimeInterval(60)))
     }
 
     private func entry(_ intent: CameraWidgetIntent, at date: Date, _ family: WidgetFamily) -> CameraEntry {
@@ -52,20 +58,35 @@ struct CameraWidgetView: View {
         switch entry.shows { case .picture(let n, _, _): return n; case .words(let n, _): return n }
     }
 
+    /// The Lock Screen widget's second line: the way in, or why there is none.
+    private var lockLine: String {
+        switch entry.shows {
+        case .picture: return "Open in Camdwell"
+        case .words(_, let why):
+            switch why {
+            case .unset: return entry.sample ? "Open in Camdwell" : "Choose a camera"
+            case .gone: return "Camera removed"
+            case .plus: return "Needs Camdwell Plus"
+            case .locked, .noPicture: return "Open in Camdwell"
+            }
+        }
+    }
+
     var body: some View {
         Group {
             switch family {
             case .accessoryCircular:
                 ZStack { AccessoryWidgetBackground(); Image(systemName: "video.fill").font(.title3) }
-                    .accessibilityLabel("Open \(name) in Camdwell")
+                    .accessibilityLabel(name == "Camdwell" ? lockLine : "\(name). \(lockLine)")
             case .accessoryRectangular:
                 // the Lock Screen draws in one colour, where a picture looks poor: a plain way in instead
                 // the name has the first line to itself: this widget is narrow, and a camera's name is what matters
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
-                    Label("Open in Camdwell", systemImage: "video.fill").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Label(lockLine, systemImage: "video.fill").font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
             default:
                 card
             }
@@ -75,7 +96,7 @@ struct CameraWidgetView: View {
 
     @ViewBuilder private var card: some View {
         if entry.sample {
-            words(name: "Camera", line: "Its last picture, with the time.")
+            words(name: "Camera", line: "Its latest picture, with the time.")
         } else {
             switch entry.shows {
             case .picture(let name, _, let taken):
@@ -83,8 +104,8 @@ struct CameraWidgetView: View {
                     Color.black.overlay { picture(image) }.clipped()
                         .overlay(alignment: .bottomLeading) {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(name).font(.caption.weight(.semibold)).lineLimit(1)
-                                Text(CameraWidgetView.time(taken, now: entry.date)).font(.caption2).lineLimit(1).opacity(0.85)
+                                Text(name).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                                Text(CameraWidgetView.caption(taken, now: entry.date)).font(.caption2).lineLimit(1).minimumScaleFactor(0.8).opacity(0.85)
                             }
                             .foregroundStyle(.white)
                             .padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 8)
@@ -92,7 +113,7 @@ struct CameraWidgetView: View {
                             .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
                         }
                         .accessibilityElement(children: .combine)
-                        .accessibilityLabel("\(name), picture from \(CameraWidgetView.time(taken, now: entry.date))")
+                        .accessibilityLabel("\(name), picture from \(CameraWidgetView.spoken(taken, now: entry.date))")
                 } else {
                     words(name: name, line: WidgetShelf.Why.noPicture.words)
                 }
@@ -115,12 +136,30 @@ struct CameraWidgetView: View {
     private func words(name: String, line: String, lock: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Image(systemName: lock ? "lock.fill" : "video.fill").font(.title3).foregroundStyle(Color(red: 0.42, green: 0.62, blue: 1.0))
+                .widgetAccentable().accessibilityHidden(true)
             Spacer(minLength: 0)
-            Text(name).font(.subheadline.weight(.semibold)).lineLimit(1).foregroundStyle(.white)
-            Text(line).font(.caption2).foregroundStyle(.white.opacity(0.7)).lineLimit(3).minimumScaleFactor(0.8)
+            Text(name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(.white).widgetAccentable()
+            Text(line).font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(3).minimumScaleFactor(0.8)
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Under the picture: when it was taken, and for one of today's that is an hour old or more, how old it is. A
+    /// picture on the Home Screen looks live; this is what says it is not.
+    static func caption(_ taken: Date, now: Date) -> String {
+        let t = time(taken, now: now)
+        guard let h = WidgetShelf.hoursOld(taken: taken, now: now) else { return t }
+        return "\(t) · \(h) h ago"
+    }
+
+    /// The time as VoiceOver reads it: in full once it is not today's.
+    static func spoken(_ taken: Date, now: Date) -> String {
+        switch WidgetShelf.age(taken: taken, now: now) {
+        case .today: return caption(taken, now: now)
+        case .thisWeek, .older: return taken.formatted(date: .complete, time: .shortened)
+        }
     }
 
     /// When the picture was taken: the clock time for today, with the weekday this week, with the date before that.
@@ -138,8 +177,8 @@ struct CameraWidget: Widget {
         AppIntentConfiguration(kind: WidgetShelf.kind, intent: CameraWidgetIntent.self, provider: CameraProvider()) { entry in
             CameraWidgetView(entry: entry).containerBackground(for: .widget) { Color(white: 0.07) }
         }
-        .configurationDisplayName("Camera")
-        .description("A camera's last picture, with its name and the time it was taken. Tap to open the camera.")
+        .configurationDisplayName("Camera Picture")
+        .description("A camera's latest picture, with its name and the time it was taken. Touch it to open the camera.")
         .supportedFamilies([.systemSmall, .systemMedium])
         .contentMarginsDisabled()
     }

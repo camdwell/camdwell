@@ -131,5 +131,51 @@ final class WidgetShelfTests: XCTestCase {
         XCTAssertEqual(WidgetShelf.age(taken: now.addingTimeInterval(-7 * 86400), now: now, calendar: cal), .older)
         XCTAssertEqual(WidgetShelf.age(taken: now.addingTimeInterval(2 * 86400), now: now, calendar: cal), .older)       // a clock set back
     }
+
+    /// One of today's pictures says how many hours old it is from one hour on, and the widget is drawn again at
+    /// each hour so that stays true.
+    func testAnOldPictureSaysItsAge() {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let taken = Date(timeIntervalSince1970: 1_800_000_000)            // 15 Jan 2027 08:00 UTC
+        XCTAssertNil(WidgetShelf.hoursOld(taken: taken, now: taken.addingTimeInterval(59 * 60), calendar: cal))
+        XCTAssertEqual(WidgetShelf.hoursOld(taken: taken, now: taken.addingTimeInterval(61 * 60), calendar: cal), 1)
+        XCTAssertEqual(WidgetShelf.hoursOld(taken: taken, now: taken.addingTimeInterval(5.5 * 3600), calendar: cal), 5)
+        XCTAssertNil(WidgetShelf.hoursOld(taken: taken, now: taken.addingTimeInterval(17 * 3600), calendar: cal))   // the next day
+        let steps = WidgetShelf.ageSteps(taken: taken, now: taken.addingTimeInterval(2.5 * 3600))
+        XCTAssertEqual(steps.count, 22)
+        XCTAssertEqual(steps.first, taken.addingTimeInterval(3 * 3600 + 1))
+        XCTAssertEqual(WidgetShelf.hoursOld(taken: taken, now: steps[0], calendar: cal), 3)
+    }
+
+    /// A picture the index does not know of (a write cut short, an index that could not be read) is removed the
+    /// next time the folder is brought into step, with the lock on or off.
+    func testAStrayPictureIsRemoved() throws {
+        let shelf = WidgetShelf(folder: FileManager.default.temporaryDirectory.appendingPathComponent("claude-shelf-\(UUID().uuidString)"))
+        defer { try? FileManager.default.removeItem(at: shelf.folder) }
+        let cams = [WidgetShelf.Camera(id: "A1", name: "Yard", wall: "Home", open: true)]
+        shelf.set(cameras: cams, locks: false)
+        XCTAssertTrue(shelf.keep(Data([1, 2, 3]), of: "A1", at: Date()))
+        try Data([9]).write(to: shelf.picture("ZZ"))                    // nothing in the index says this is here
+        XCTAssertFalse(shelf.set(cameras: cams, locks: false))          // nothing changed, and still it is tidied
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shelf.picture("ZZ").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: shelf.picture("A1").path))
+        try Data([9]).write(to: shelf.picture("ZZ"))
+        XCTAssertFalse(shelf.drop(except: ["A1"]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shelf.picture("ZZ").path))
+        // an index that cannot be read: every picture is a stray
+        try Data("not json".utf8).write(to: shelf.folder.appendingPathComponent("index.json"))
+        shelf.set(cameras: cams, locks: false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shelf.picture("A1").path))
+    }
+
+    #if canImport(Darwin)
+    /// The folder is kept out of the device's backups.
+    func testTheFolderIsNotBackedUp() throws {
+        let shelf = WidgetShelf(folder: FileManager.default.temporaryDirectory.appendingPathComponent("claude-shelf-\(UUID().uuidString)"))
+        defer { try? FileManager.default.removeItem(at: shelf.folder) }
+        shelf.set(cameras: [WidgetShelf.Camera(id: "A1", name: "Yard", wall: "Home", open: true)], locks: false)
+        XCTAssertEqual(try shelf.folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+    #endif
 }
 #endif

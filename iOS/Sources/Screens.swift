@@ -368,9 +368,14 @@ struct SettingsScreen: View {
                 }
                 Section {
                     Toggle("Keep the Screen On", isOn: $keepAwake)
-                } footer: { Text(monitor ? "Monitor mode is on, so the screen stays on whatever this says." : "While Camdwell is in front the screen does not dim or lock by itself.") }
+                } footer: { Text(monitor ? "Monitor mode is on, so the screen stays on whatever this is set to." : "While Camdwell is in front the screen does not dim or lock by itself.") }
                 MonitorSettings()
                 PiPSettings()
+                Section {
+                    Text("A widget on the Home Screen shows a camera's latest picture. A widget on the Lock Screen opens a camera and shows no picture.")
+                } header: { Text("Widgets") } footer: {
+                    Text("To add one, touch and hold the Home Screen or the Lock Screen and add a Camdwell widget. The picture is from when Camdwell last showed that camera, not live. It is kept on this device for the widget only, and none is kept while Lock Camdwell is on.")
+                }
                 Section {
                     Toggle("Lock Camdwell", isOn: $lockOnOpen)
                 } footer: {
@@ -387,13 +392,15 @@ struct SettingsScreen: View {
                     Link(destination: URL(string: "https://camdwell.com/support.html")!) { Label("Help and Support", systemImage: "questionmark.circle") }
                     Link(destination: URL(string: "https://camdwell.com/privacy.html")!) { Label("Privacy", systemImage: "hand.raised") }
                     Link(destination: URL(string: "https://camdwell.com")!) { Label("camdwell.com", systemImage: "safari") }
-                } footer: { Text("Camdwell talks only to your cameras and recorders, and to your own Camdwell server if you set one up. No account, and nothing is sent to anyone else. Nothing is recorded on this device. A camera with a Home Screen widget keeps its one last picture here for that widget, and none while Lock Camdwell is on.") }
+                } footer: { Text("Camdwell talks only to your cameras and recorders, and to your own Camdwell server if you set one up. No account, and nothing is sent to anyone else. Nothing is recorded on this device, except the latest picture of each camera that has a Home Screen widget.") }
             }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $buying) { PlusScreen().lockCovered() }
             // a lock that cannot be held (no passcode on this device) is not left switched on
             .onChange(of: lockOnOpen) { _, on in
                 if on, !Gate.canAsk { lockOnOpen = false; gate.noPasscode = true } else if on { gate.noPasscode = false }
+                // the widgets' pictures go the moment the lock is switched on, not when Camdwell is next left
+                WidgetFeed.shared.sync(thenSweep: false)
             }
             .navigationDestination(for: String.self) { RecorderLoginScreen(host: $0) }
             .navigationDestination(item: $openRecorder) { RecorderLoginScreen(host: $0) }

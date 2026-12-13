@@ -95,9 +95,11 @@ final class ClipMarksTests: XCTestCase {
         XCTAssertEqual(ClipMarks.words(45), "45 seconds")
         XCTAssertEqual(ClipMarks.words(60), "1 minute")
         XCTAssertEqual(ClipMarks.words(120), "2 minutes")
-        XCTAssertEqual(ClipMarks.words(130), "2 min 10 s")
+        XCTAssertEqual(ClipMarks.words(130), "2 minutes 10 seconds")
+        XCTAssertEqual(ClipMarks.words(69), "1 minute 9 seconds")
         XCTAssertEqual(ClipMarks.words(3600), "1 hour")
-        XCTAssertEqual(ClipMarks.words(3725), "1 h 2 min")
+        XCTAssertEqual(ClipMarks.words(3725), "1 hour 2 minutes")
+        XCTAssertEqual(ClipMarks.words(7200), "2 hours")
         XCTAssertEqual(ClipMarks.words(-3), "0 seconds")
     }
 

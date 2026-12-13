@@ -98,16 +98,32 @@ final class ServerLink {
         return out
     }
 
+    /// The download under way, so that it can be called off; and whether it was.
+    private var downloading: URLSessionDownloadTask?
+    private var calledOff = false
+    private let downloadLock = NSLock()
+    static let calledOffWords = "It was cancelled."
+
+    /// Calls off the download under way: `download` then answers `calledOffWords`.
+    func cancelDownload() {
+        downloadLock.lock()
+        calledOff = true
+        let t = downloading
+        downloadLock.unlock()
+        t?.cancel()
+    }
+
     /// Saves what the server sends at `path` into a file, signing in first when it asks. A clip can be large, so it
     /// goes to disk as it comes rather than into memory. Waits on the network: never call it on the main thread.
     /// Returns nil when the file was saved, else why not, in words for the user.
     func download(_ base: String, _ path: String, to dest: URL) -> String? {
         guard let u = URL(string: base + path) else { return "That is not an address." }
         let fm = FileManager.default
+        downloadLock.lock(); calledOff = false; downloadLock.unlock()
         for attempt in 0..<2 {
             let done = DispatchSemaphore(value: 0)
             var file: URL?, status = 0, error = ""
-            session.downloadTask(with: request(u)) { tmp, resp, e in
+            let task = session.downloadTask(with: request(u)) { tmp, resp, e in
                 // the system deletes its own copy as soon as this returns, so it is moved aside first
                 if let tmp {
                     let kept = fm.temporaryDirectory.appendingPathComponent("camdwell-download-" + UUID().uuidString)
@@ -116,8 +132,19 @@ final class ServerLink {
                 status = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 error = e?.localizedDescription ?? ""
                 done.signal()
-            }.resume()
+            }
+            downloadLock.lock()
+            let off = calledOff
+            if !off { downloading = task }
+            downloadLock.unlock()
+            if off { return ServerLink.calledOffWords }
+            task.resume()
             done.wait()
+            downloadLock.lock()
+            downloading = nil
+            let stopped = calledOff
+            downloadLock.unlock()
+            if stopped { if let file { try? fm.removeItem(at: file) }; return ServerLink.calledOffWords }
             if status == 401, attempt == 0, signIn(base) == .ok { if let file { try? fm.removeItem(at: file) }; continue }
             guard status == 200, let file else {
                 // the server says why in a line of its own (no footage of that time, too long a clip)

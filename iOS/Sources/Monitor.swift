@@ -9,6 +9,8 @@ import CamKit
     static let shared = Monitor()
     /// The wall's buttons are out of sight now.
     @Published private(set) var hidden = false
+    /// The first time the buttons go: a line says how to bring them back.
+    @Published private(set) var hint = false
     /// Something is open over the wall (a panel, a camera shown large, a question): the wall is left as it is.
     var rootBusy = false
     var wallBusy = false
@@ -64,6 +66,7 @@ import CamKit
     func touch() {
         touched = CACurrentMediaTime()
         if hidden { withAnimation(.easeInOut(duration: 0.2)) { hidden = false } }
+        if hint { hint = false }
         dim(false)          // someone is here: their own brightness, so that they can see what they do
     }
 
@@ -90,7 +93,14 @@ import CamKit
         // The buttons. Someone who works the screen through VoiceOver or a switch needs them to stay where they are.
         let assisted = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
         let hide = on && !busy && !assisted && MonitorMode.hidden(now: now, touched: touched)
-        if hide != hidden { withAnimation(.easeInOut(duration: 0.3)) { hidden = hide } }
+        if hide != hidden {
+            withAnimation(.easeInOut(duration: 0.3)) { hidden = hide }
+            if hide, !UserDefaults.standard.bool(forKey: "monitorHinted") {
+                UserDefaults.standard.set(true, forKey: "monitorHinted")
+                withAnimation { hint = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { withAnimation { self.hint = false } }
+            }
+        }
 
         // The walls take turns. A wall of nothing but locked tiles (past the free cameras) is passed over.
         if on, !busy, MonitorMode.due(now: now, shown: shown, touched: touched, every: Monitor.number("monitorTurn", 0)) {
@@ -198,13 +208,13 @@ struct MonitorSettings: View {
         Section {
             Toggle("Monitor Mode", isOn: $on)
             if on {
-                Picker("Change Wall", selection: $turn) {
+                Picker("Show the Next Wall", selection: $turn) {
                     ForEach(MonitorMode.turns, id: \.self) { s in Text(MonitorSettings.every(s)).tag(s) }
                 }
                 Toggle("Dim at Night", isOn: $dim)
                 if dim {
-                    DatePicker("From", selection: time($from), displayedComponents: .hourAndMinute)
-                    DatePicker("Until", selection: time($to), displayedComponents: .hourAndMinute)
+                    DatePicker("Dim From", selection: time($from), displayedComponents: .hourAndMinute)
+                    DatePicker("Dim Until", selection: time($to), displayedComponents: .hourAndMinute)
                     Picker("Brightness at Night", selection: $level) {
                         Text("Lowest").tag(0.0)
                         Text("Low").tag(0.1)
@@ -214,10 +224,12 @@ struct MonitorSettings: View {
             }
         } header: { Text("Monitor mode") } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                Text("For a device left showing your cameras, such as a spare iPad on a charger. The wall fills the screen, and its buttons go away until you touch the screen. The screen stays on while Camdwell is in front.")
+                Text("For a device left showing your cameras, such as a spare iPad on a charger. After a few seconds without a touch, the wall's buttons go away until you touch the screen. The screen stays on while Camdwell is in front.")
                 if on {
                     if turn > 0, lib.walls.count < 2 { Text("There is one wall, so it stays. Walls take turns once there are two or more.") }
-                    if dim { Text("At night the screen is turned down, never up. A touch brings your own brightness back for a minute, and it comes back by itself in the morning.") }
+                    if turn > 0, lib.walls.count > 1 { Text("A wall stays for at least 30 seconds after the screen is touched.") }
+                    Text("With VoiceOver or Switch Control on, the buttons stay where they are.")
+                    if dim { Text("At night the screen is turned down, never up. A touch brings your own brightness back for a minute. In the morning it returns by itself.") }
                     Text("To keep this device on Camdwell alone, switch on Guided Access in the Settings app, under Accessibility.")
                 }
             }
