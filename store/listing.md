@@ -6,7 +6,7 @@ Draft text for App Store Connect. Character limits are Apple's; counts are given
 Camdwell
 
 ## Subtitle (30)
-CCTV, NVR & IP camera viewer        (28)   [for 1.0.20, Stephen's yes 12 Dec; live 1.0 has "Your cameras, on your network"]
+CCTV, NVR & IP camera viewer        (28)   [entered for 1.0.20 on 13 Dec; live 1.0.19 has "Your cameras, on your network"]
 
 ## Promotional text (170, can change without review)
 Every camera on one screen, straight from the camera. No account, no cloud, no subscription. Free for four cameras; one purchase shows them all.
@@ -23,14 +23,18 @@ FIND AND WATCH
 • Swipe sideways to the next camera on the wall
 • Choose HD or SD for the camera on screen, and see the picture size and data rate as it plays
 • Pinch to zoom and drag to look around; turn the phone for a full-screen picture
+• Picture in picture: float a camera in a small window over your other apps
+• Home Screen widgets with a camera's latest picture, and a Lock Screen widget that opens a camera
 
 WALLS
 • Group cameras on named walls (Home, Shop, Yard) and switch between them
 • A wall connects only to the cameras on screen, so a long wall costs no more than a short one
+• Monitor mode for a spare iPad left showing your cameras: the buttons go away, the screen stays on, walls take turns and the screen dims at night
 
 TURN, ZOOM AND LOOK BACK
 • Turn and zoom cameras that can move, and jump to the views saved in the camera
 • Look back through the footage on your Hikvision or Uniview recorder: pick a time, then skip a minute or ten at a time
+• Mark a start and an end while looking back and save that clip to Photos
 
 SAVE AND SHARE
 • Save a snapshot or a video, with sound, to Photos, exactly as the camera sent it
@@ -54,7 +58,7 @@ No cameras to hand? Try the demonstration cameras that come with the app.
 Camdwell also runs on Mac and on Linux as a recorder. See camdwell.com.
 
 ## Keywords (100, comma separated, no spaces needed)
-ipcam,ipcams,rtsp,onvif,security,surveillance,ptz,dvr,recorder,monitor,webcam,home,shop,live,cam        (96)   [for 1.0.20, Stephen's yes 12 Dec; live 1.0 has: ip camera,cctv,nvr,rtsp,onvif,security camera,hikvision,ptz,viewer,surveillance,reolink,dahua,tapo]
+cctv,nvr,ipcam,rtsp,onvif,security,surveillance,ptz,dvr,recorder,monitor,webcam,live,cam        (88)   [entered for 1.0.20 on 13 Dec, Stephen's yes 13 Dec: keeps cctv and nvr for the custom product page; live 1.0.19 has: ip camera,cctv,nvr,rtsp,onvif,security camera,ptz,viewer,surveillance,dvr,recorder,webcam]
 
 ## URLs
 Support URL: https://camdwell.com/support.html
@@ -178,3 +182,52 @@ Promotional text does NOT affect search (Apple); description is not a ranking fi
 - 12 Dec: camera-printed dates also blurred on the iPhone and iPad screenshots (1-4 of each; 5-6 show no camera date). Pre-blur copies in scratchpad shots/osd/backup.
 - 12 Dec 13:02: uploaded to the rejected 1.0.19 (iPhone 6.3" + iPad 13": old shop-interior sets removed with "Remove All", which leaves them in the Asset Library), note sent to App Review, resubmitted; status Waiting for Review. The previews went up as the -small copies (2.5 Mbps, under the browser's 10 MB upload limit; same checks passed); use the full-quality v3 files for 1.0.20.
 - 1.0.20 TO DO (Stephen 12 Dec): on the new version page > Header and Search Results, pick claude-header-daynight-3840x1646.png (Header tab) with Browse Assets. HEADER ONLY (his choice 12 Dec): leave Search Results empty so search keeps showing the screenshots and previews. They are in the Asset Library but not used on any page yet (1.0.19 was locked in review when this was noticed).
+
+## Update 1.0.20 (build 31): monitor mode, clip, picture in picture, widgets
+
+Stephen's yes to these texts and the keyword set: 13 Dec 2026 ("Yes, send and submit"). Entered on the App Store
+Connect 1.0.20 page the same day with build 31; description above already carries the four new lines.
+
+### What's New in This Version
+MONITOR MODE
+Leave a spare iPad or iPhone showing your cameras. After a few seconds without a touch the wall's buttons go away, until you touch the screen. The screen stays on, the walls can take turns by themselves, and the screen can dim at night. Switch it on in Settings, under Monitor mode.
+
+SAVE A CLIP WHEN LOOKING BACK
+While looking back through recorded footage, mark Start Here and End Here, then Save Clip. The clip goes to Photos and can be shared. A Camdwell server hands over its full-quality recording in moments, up to an hour. Footage from a recorder is saved as it plays, up to ten minutes.
+
+PICTURE IN PICTURE
+A new button in a camera's large view floats the camera in a small window over your other apps. In Settings you can have it float by itself when you leave Camdwell.
+
+WIDGETS
+Put a camera on your Home Screen: its latest picture, its name and the time the picture was taken. Tap it to open the camera. A widget is not live. It shows the picture from when Camdwell last showed that camera, and says how old it is. A Lock Screen widget opens a camera without showing a picture.
+
+### Notes for App Review, added lines for this update (after the 1.0.19 line)
+Picture in picture and the audio background mode: a camera's large view has a picture-in-picture button at the top right. The app declares the audio background mode only so that a camera floating in picture in picture keeps playing its live video and sound while another app is in front. Nothing plays in the background otherwise: when the app leaves the front without a floating camera, every camera is disconnected. To see it: add the demonstration cameras, open Demo Camera 1 (the one with sound), tap the speaker and then the picture-in-picture button, then go to the Home Screen.
+
+Widgets: touch and hold the Home Screen, tap Edit, Add Widget, Camdwell, "Camera Picture", then touch and hold the widget and choose Edit Widget to pick a demonstration camera. Open Camdwell once after choosing the camera so that it has a picture to show. The widget shows the picture from when the app last showed that camera; it is not live. The picture is kept on the device only, in the app's shared folder.
+
+Monitor mode: Settings (the gear), Monitor mode. The wall's buttons go away after ten seconds without a touch; touch the screen to bring them back.
+
+Saving a clip needs recorded footage, which the demonstration cameras do not have; it is used with a recorder or a Camdwell server on the user's own network.
+
+### What to Test (TestFlight, build 31; in Me and Public beta since 13 Dec 15:35)
+New in this build: monitor mode (Settings, Monitor mode) for a device left showing your cameras; saving a clip while looking back (Start Here, End Here, Save Clip); picture in picture (the new button at the top right of a camera's large view); and Home Screen and Lock Screen widgets (add "Camera Picture" or "Open Camera" from Camdwell). Please tell us what happens on your device, with its model, especially: a camera that will not float or stops when floating, a widget that stays empty or shows an old picture, and a clip that does not save.
+
+### Media on the 1.0.20 page
+- Previews: the approved `-small` v3 copies carried over from 1.0.19 (the full-quality v3 files are 15 and 23 MB,
+  over the 10 MB limit of the browser upload tool).
+- Screenshots: the six of 1.0.19 plus `claude-iphone-out-7-monitor-6.3.jpg`, `-8-clip-`, `-9-widgets-` and
+  `claude-ipad-out-7-monitor-13.jpg`, `-8-clip-`, `-9-widgets-float-` (9 of 10 each). Picture in picture is shown
+  on iPad only: the iPhone simulator cannot float a camera.
+- Header picture: NOT on the 1.0.20 page. Apple refuses a version whose header picture is still waiting in another
+  submission ("1 or more header assets are already included in another submission"), so it was taken off the page
+  again on 13 Dec; the picture stays in the Asset Library.
+
+### Submission state, 13 Dec 2026 15:27
+"Add for Review" worked without the header; "Submit for Review" was refused: "You've reached the maximum number of
+submissions allowed in review for this platform." The two waiting submissions are the header and search pictures
+(13 Dec 13:43) and the custom product page "CCTV & NVR viewer" (12 Dec 13:35). 1.0.20 (31) sits in a draft
+submission, status "Ready for Review", until one of them is reviewed or removed.
+
+### Still open for 1.0.20
+- Website privacy page line about widget pictures (text in `store/claude-1.0.20-texts.md`, section 5): a deploy.
