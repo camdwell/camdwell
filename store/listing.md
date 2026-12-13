@@ -219,15 +219,20 @@ New in this build: monitor mode (Settings, Monitor mode) for a device left showi
 - Screenshots: the six of 1.0.19 plus `claude-iphone-out-7-monitor-6.3.jpg`, `-8-clip-`, `-9-widgets-` and
   `claude-ipad-out-7-monitor-13.jpg`, `-8-clip-`, `-9-widgets-float-` (9 of 10 each). Picture in picture is shown
   on iPad only: the iPhone simulator cannot float a camera.
-- Header picture: NOT on the 1.0.20 page. Apple refuses a version whose header picture is still waiting in another
-  submission ("1 or more header assets are already included in another submission"), so it was taken off the page
-  again on 13 Dec; the picture stays in the Asset Library.
+- Header picture: `claude-header-daynight-3840x1646.png` is ON the 1.0.20 page (Browse Assets), Search Results empty.
+  Apple refuses a version whose header picture is still waiting in another submission ("1 or more header assets are
+  already included in another submission"), so the pictures-only submission of 13 Dec 13:43 was cancelled first
+  (Stephen's word, 13 Dec) and the header is reviewed together with the version.
 
-### Submission state, 13 Dec 2026 15:27
-"Add for Review" worked without the header; "Submit for Review" was refused: "You've reached the maximum number of
-submissions allowed in review for this platform." The two waiting submissions are the header and search pictures
-(13 Dec 13:43) and the custom product page "CCTV & NVR viewer" (12 Dec 13:35). 1.0.20 (31) sits in a draft
-submission, status "Ready for Review", until one of them is reviewed or removed.
+### Submission, 13 Dec 2026
+- 15:27 refused twice: the header picture was in another submission, then "You've reached the maximum number of
+  submissions allowed in review for this platform" (pictures submission + custom product page were waiting).
+- 15:34 pictures submission cancelled ("Removed"); 1.0.20 taken out of its draft (the red minus in the Draft
+  Submission panel, shown on hover), header added, Add for Review, Submit for Review.
+- **15:36 SUBMITTED: iOS 1.0.20 (31), 1 item, Waiting for Review.** Release: automatic after approval, all users
+  at once. The custom product page "CCTV & NVR viewer" is still Waiting for Review. The search-results picture is
+  no longer in review (not used: header only).
+- For next time: a version page is locked while it sits in a draft submission; take it out of the draft to edit it.
 
 ### Still open for 1.0.20
 - Website privacy page line about widget pictures (text in `store/claude-1.0.20-texts.md`, section 5): a deploy.
