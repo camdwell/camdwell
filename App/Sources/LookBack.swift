@@ -48,6 +48,10 @@ struct LookBackStrip: View {
     @State private var footageFor = ""
     @State private var picking = false
     @State private var exact = Date().addingTimeInterval(-3600)
+    /// The stretch marked to be saved as a clip, what is said about it, and whether one is being fetched now.
+    @State private var marks = ClipMarks()
+    @State private var clipNote = ""
+    @State private var clipSaving = false
 
     static let ranges = [(1, "1 Hour"), (6, "6 Hours"), (24, "24 Hours")]
     static let steps = [("−10 min", -600.0), ("−1 min", -60.0), ("+1 min", 60.0), ("+10 min", 600.0)]
@@ -80,7 +84,19 @@ struct LookBackStrip: View {
                 .help("Play the recording from a date and time you choose")
                 .popover(isPresented: $picking, arrowEdge: .bottom) { exactPanel.foregroundStyle(.primary) }
             }
+            // a Camdwell server hands a stretch of its full-quality recording over as a file
+            if recorded || !marks.isEmpty, lib.lookBackServer(cam) != nil { clipRow }
         }
+        .onChange(of: cam.id) { _, _ in marks.clear(); clipNote = "" }
+        #if DEVTOOLS
+        .onReceive(NotificationCenter.default.publisher(for: DevTest.clipNote)) { n in
+            guard let path = n.object as? String, recorded else { print("dev: clip not looking back"); fflush(stdout); return }
+            let t = position(Date()).timeIntervalSince1970
+            marks.markStart(t - 20); marks.markEnd(t)
+            print("dev: clip marks \(clipWords)"); fflush(stdout)
+            fetch(to: URL(fileURLWithPath: path), reveal: false)
+        }
+        #endif
         // asked when the camera or the span shown changes, and again every minute while this is on screen
         .task(id: "\(cam.id) \(hours) \(footageFrom())") {
             while !Task.isCancelled { askFootage(); try? await Task.sleep(nanoseconds: 60_000_000_000) }
@@ -136,6 +152,12 @@ struct LookBackStrip: View {
                                 Rectangle().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(p.length), 1), height: 6).offset(x: w * CGFloat(p.start))
                             }
                         }
+                        // the stretch marked for a clip, or its one mark so far
+                        if let b = marks.band(from: begin.timeIntervalSince1970, to: end.timeIntervalSince1970) {
+                            Rectangle().fill(Color.yellow.opacity(0.75)).frame(width: max(w * CGFloat(b.length), 2), height: 10).offset(x: w * CGFloat(b.start))
+                        } else if let m = marks.lone(from: begin.timeIntervalSince1970, to: end.timeIntervalSince1970) {
+                            Rectangle().fill(Color.yellow).frame(width: 2, height: 16).offset(x: min(max(w * CGFloat(m) - 1, 0), w - 2))
+                        }
                         Circle().fill(isLive ? Color.green : Color.white).frame(width: 16, height: 16)
                             .shadow(radius: 2).offset(x: min(max(w * CGFloat(fraction) - 8, 0), w - 16))
                     }
@@ -173,6 +195,73 @@ struct LookBackStrip: View {
             .accessibilityValue(isLive ? "Live" : LookBackStrip.clock(at, now: t.date))
             .accessibilityHint("Increment or decrement to go forward or back a minute")
             .accessibilityAdjustableAction { dir in skip(dir == .increment ? 60 : -60) }
+        }
+    }
+
+    /// Start Here, End Here and Save Clip, with a line that says what is marked.
+    private var clipRow: some View {
+        HStack(spacing: 8) {
+            Button { mark(start: true) } label: { Label("Start Here", systemImage: "arrow.right.to.line") }.buttonStyle(.bordered).disabled(!recorded)
+                .help("The clip starts at the moment now on screen")
+            Button { mark(start: false) } label: { Label("End Here", systemImage: "arrow.left.to.line") }.buttonStyle(.bordered).disabled(!recorded)
+                .help("The clip ends at the moment now on screen")
+            Button { saveClip() } label: { Label("Save Clip…", systemImage: "square.and.arrow.down") }.buttonStyle(.bordered).disabled(marks.length == nil || clipSaving)
+                .help("Save the marked stretch as a video file, in full quality with its sound, up to an hour")
+            if !marks.isEmpty, !clipSaving { Button("Clear") { marks.clear(); clipNote = "" }.buttonStyle(.bordered).help("Take the marks away") }
+            if clipSaving { ProgressView().controlSize(.small) }
+            Text(clipNote.isEmpty ? (marks.isEmpty ? "Mark a start and an end to save a clip." : clipWords) : clipNote)
+                .font(.callout).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// What is marked, in words: "Clip: 14:32:05 to 14:34:15 · 2 minutes 10 seconds".
+    private var clipWords: String {
+        let now = Date()
+        func when(_ t: Double) -> String { LookBackStrip.clock(Date(timeIntervalSince1970: t), now: now) }
+        if let f = marks.from, let t = marks.to { return "Clip: \(when(f)) to \(when(t)) · \(ClipMarks.words(t - f))" }
+        if let f = marks.from { return "The clip starts at \(when(f)). Go to where it should end and click End Here." }
+        if let t = marks.to { return "The clip ends at \(when(t)). Go to where it should start and click Start Here." }
+        return ""
+    }
+
+    private func mark(start: Bool) {
+        let t = position(Date()).timeIntervalSince1970
+        if start { marks.markStart(t) } else { marks.markEnd(t) }
+        clipNote = ""
+        // said aloud too: the line beside the buttons is all that otherwise shows a mark was made
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: clipWords, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
+    /// Asks where to keep the clip, then fetches it from the server.
+    private func saveClip() {
+        if let p = marks.problem(.fetched) { clipNote = p; return }
+        guard let f = marks.from else { return }
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(cam.name.replacingOccurrences(of: "/", with: "-")) \(df.string(from: Date(timeIntervalSince1970: f))).mp4"
+        panel.allowedContentTypes = [.mpeg4Movie]
+        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        fetch(to: dest, reveal: true)
+    }
+
+    private func fetch(to dest: URL, reveal: Bool) {
+        guard let f = marks.from, let t = marks.to, let s = lib.lookBackServer(cam),
+              let id = s.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return }
+        clipSaving = true
+        clipNote = "Fetching the clip from the server…"
+        let words = ClipMarks.words(t - f)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let why = ServerLink.shared.download(s.base, "/export/\(id).mp4?from=\(String(format: "%.3f", f))&to=\(String(format: "%.3f", t))", to: dest)
+            DispatchQueue.main.async {
+                clipSaving = false
+                clipNote = why.map { "The clip could not be saved. \($0)" } ?? "The clip is saved: \(words), in \(dest.lastPathComponent)."
+                if why == nil, reveal { NSWorkspace.shared.activateFileViewerSelecting([dest]) }
+                #if DEVTOOLS
+                let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int) ?? 0
+                print("dev: clip save \(why ?? "ok") bytes=\(size) note=\(clipNote)"); fflush(stdout)
+                #endif
+            }
         }
     }
 

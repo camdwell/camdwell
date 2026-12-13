@@ -55,9 +55,11 @@ dialog.wide{width:min(1180px,96vw)}.tbl{max-height:58vh}.tbl table{border-collap
 .tbl th{position:sticky;top:0;background:var(--card);color:var(--dim);font-weight:600;z-index:1}.tbl th button{font-weight:600}.tbl .n{text-align:right;font-variant-numeric:tabular-nums}.tbl tbody tr:last-child td{border-bottom:0}.tbl tbody tr:hover{background:#ffffff0d}
 .tbl td.act{text-align:right;position:sticky;right:0;background:var(--card)}.tbl thead th:last-child{right:0;z-index:2}.tbl td.act button{padding:3px 10px;margin-left:6px}.tbl small{color:var(--dim)}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--dim);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}@keyframes s{to{transform:rotate(360deg)}}
-.viewer .menu,.viewer .owner{display:none!important}</style></head><body><div id="app"></div>
-<div id="big"><div class="bar"><button onclick="closeBig()">‹ All Cameras</button><button id="bigPrev" onclick="stepBig(-1)" title="The camera before this one on the wall (left arrow)" aria-label="Previous camera">◀</button><button id="bigNext" onclick="stepBig(1)" title="The next camera on the wall (right arrow)" aria-label="Next camera">▶</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><span id="bigRate" style="color:var(--dim);font-variant-numeric:tabular-nums" title="The stream now playing, the size of its picture, and how much data it is using"></span><span id="bigQ" role="group" aria-label="Picture quality" style="display:none"><button id="qHd" aria-pressed="false">HD</button><button id="qSd" aria-pressed="false">SD</button></span><button onclick="snap()" title="Share or save the picture as it is now">Snapshot</button><button id="bigSound" style="display:none"></button><button id="bigEnh" style="display:none" title="Make this camera's sound clearer: less noise and echo, clearer voices"></button><button id="bigEnhAdj" style="display:none" title="Adjust the sound enhancer" aria-label="Adjust the sound enhancer">🎚</button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigMsg" role="status"></div><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
-<dialog id="dlg"></dialog><div id="toast" role="status"></div>
+.viewer .menu,.viewer .owner{display:none!important}
+body.monhide header,body.monhide #bar,body.monhide #banner{display:none!important}body.monhide,body.monhide *{cursor:none!important}
+#mondim{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:50;transition:opacity 1.5s}</style></head><body><div id="app"></div>
+<div id="big"><div class="bar"><button onclick="closeBig()">‹ All Cameras</button><button id="bigPrev" onclick="stepBig(-1)" title="The camera before this one on the wall (left arrow)" aria-label="Previous camera">◀</button><button id="bigNext" onclick="stepBig(1)" title="The next camera on the wall (right arrow)" aria-label="Next camera">▶</button><b id="bigName"></b><span class="sp" style="flex:1"></span><span id="bigInfo" style="color:var(--dim)"></span><span id="bigRate" style="color:var(--dim);font-variant-numeric:tabular-nums" title="The stream now playing, the size of its picture, and how much data it is using"></span><span id="bigQ" role="group" aria-label="Picture quality" style="display:none"><button id="qHd" aria-pressed="false">HD</button><button id="qSd" aria-pressed="false">SD</button></span><button onclick="snap()" title="Share or save the picture as it is now">Snapshot</button><button id="bigFloat" onclick="floatBig()" style="display:none" title="Float this camera in a small window over your other windows">Float</button><button id="bigSound" style="display:none"></button><button id="bigEnh" style="display:none" title="Make this camera's sound clearer: less noise and echo, clearer voices"></button><button id="bigEnhAdj" style="display:none" title="Adjust the sound enhancer" aria-label="Adjust the sound enhancer">🎚</button></div><video id="bigVideo" muted autoplay playsinline></video><div id="bigMsg" role="status"></div><div id="bigCtl" style="padding:8px 14px 62px;text-align:center"></div></div>
+<dialog id="dlg"></dialog><div id="toast" role="status"></div><div id="mondim" aria-hidden="true"></div>
 <script>
 const $=s=>document.querySelector(s), app=$('#app'), dlg=$('#dlg');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -146,7 +148,7 @@ function attach(tile,cam){
 
 // ---- screens
 function snap(){const v=$('#bigVideo');if(!v.videoWidth){toast('There is no picture to save yet.');return}const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);c.toBlob(async b=>{if(!b)return;const name=($('#bigName').textContent||'camera').split('/').join('-')+' '+new Date().toISOString().slice(0,19).split(':').join('-').replace('T',' ')+'.jpg';const f=new File([b],name,{type:'image/jpeg'});if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:name});return}catch(e){if(e.name==='AbortError')return}}const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)},'image/jpeg',0.92)}
-function cols(n){const t=+(localStorage.getItem('tiles')||0);if(t>0)return t;const w=innerWidth-16,h=innerHeight-122;let best=1,bw=0;for(let c=1;c<=Math.min(n,8);c++){const r=Math.ceil(n/c),x=Math.min(w/c,h/r*16/9);if(x>bw){bw=x;best=c}}return best}
+function cols(n){const t=+(localStorage.getItem('tiles')||0);if(t>0)return t;const w=innerWidth-16,h=innerHeight-(monHidden?16:122);let best=1,bw=0;for(let c=1;c<=Math.min(n,8);c++){const r=Math.ceil(n/c),x=Math.min(w/c,h/r*16/9);if(x>bw){bw=x;best=c}}return best}
 // Every dialog shares `dlg`. Each one that opens takes a new number, and an answer that arrives for an older one (a scan that
 // finished after the person had gone on to Settings) is let go of instead of written over the newer one.
 let dlgSeq=0;
@@ -170,10 +172,10 @@ function wall(){
   const wallOf=c=>c.group||'Home', walls=['Home']; state.cameras.forEach(c=>{if(!walls.includes(wallOf(c)))walls.push(wallOf(c))});
   if(!walls.includes(curWall))curWall='Home';
   const cams=state.cameras.filter(c=>wallOf(c)===curWall), n=cams.length, total=state.cameras.length;
-  app.innerHTML='<header><b>Camdwell</b>'+(walls.length>1?'<select id="wallSel" title="Choose which wall to show">'+walls.map(w=>'<option '+(w===curWall?'selected':'')+'>'+esc(w)+'</option>').join('')+'</select>':'')+'<span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><select id="tilesSel" title="How many tiles sit side by side">'+[0,1,2,3,4,5,6,8].map(t=>'<option value="'+t+'" '+(t==+(localStorage.getItem('tiles')||0)?'selected':'')+'>'+(t?t+' across':'Fit all')+'</option>').join('')+'</select>'+(state.viewer?'<span style="color:var(--dim)" title="This sign-in can watch and look back. It cannot change anything.">Watching only</span>':'<button onclick="addCameras()">+ Add Cameras</button>')+'<button onclick="recordingsList()">Recordings</button><button onclick="eventsList()">Events</button>'+(state.viewer?'':'<button onclick="settings()">Settings</button>')+'<button onclick="signOut()">Sign Out</button></header><div id="banner" style="display:none"></div>'+
+  app.innerHTML='<header><b>Camdwell</b>'+(walls.length>1?'<select id="wallSel" title="Choose which wall to show">'+walls.map(w=>'<option '+(w===curWall?'selected':'')+'>'+esc(w)+'</option>').join('')+'</select>':'')+'<span style="color:var(--dim)">'+n+(n==1?' camera':' cameras')+'</span><span class="sp"></span><select id="tilesSel" title="How many tiles sit side by side">'+[0,1,2,3,4,5,6,8].map(t=>'<option value="'+t+'" '+(t==+(localStorage.getItem('tiles')||0)?'selected':'')+'>'+(t?t+' across':'Fit all')+'</option>').join('')+'</select>'+(state.viewer?'<span style="color:var(--dim)" title="This sign-in can watch and look back. It cannot change anything.">Watching only</span>':'<button onclick="addCameras()">+ Add Cameras</button>')+'<button onclick="monitorPanel()" title="For a screen left showing your cameras">Monitor</button><button onclick="recordingsList()">Recordings</button><button onclick="eventsList()">Events</button>'+(state.viewer?'':'<button onclick="settings()">Settings</button>')+'<button onclick="signOut()">Sign Out</button></header><div id="banner" style="display:none"></div>'+
     (total?'<div class="grid" id="grid" style="grid-template-columns:repeat('+cols(Math.max(n,1))+',1fr)"></div><div id="bar"></div>':'<div class="center"><h1>No cameras yet</h1><p>Camdwell can look for the cameras on your network.</p><button class="primary owner" onclick="addCameras()">Find My Cameras</button></div>');
   const ts=$('#tilesSel'); if(ts)ts.onchange=()=>{localStorage.setItem('tiles',ts.value);wall()};
-  const sel=$('#wallSel'); if(sel)sel.onchange=()=>{curWall=sel.value;localStorage.setItem('wall',curWall);wall()};
+  const sel=$('#wallSel'); if(sel)sel.onchange=()=>{curWall=sel.value;localStorage.setItem('wall',curWall);monShown=Date.now()/1000;wall()};
   const grid=$('#grid'); if(!grid)return; const shown=[];
   for(const cam of cams){
     const t=document.createElement('div'); t.className='tile'+(cam.trouble?' hw':''); t.tabIndex=0; t.setAttribute('role','button'); t.setAttribute('aria-label','Open '+cam.name);
@@ -689,7 +691,7 @@ function openBig(cam){
 // the arrow keys (and the two buttons) move to the camera before or after this one on the wall; past the last comes the first
 function wallCams(){return state.cameras.filter(c=>(c.group||'Home')===curWall)}
 function stepBig(by){if(!bigCam)return;const l=wallCams(),i=l.findIndex(c=>c.id===bigCam.id);if(i<0||l.length<2)return;openFrom(l[((i+by)%l.length+l.length)%l.length])}
-function closeBig(){if(wallHeld&&mode.past&&!mode.paused)mode.t=nowShown();bigTurn++;ptzRelease&&ptzRelease();bigMsg('');$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null;bigCam=null;soundOff();$('#bigCtl').innerHTML='';
+function closeBig(){if(wallHeld&&mode.past&&!mode.paused)mode.t=nowShown();if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});bigTurn++;ptzRelease&&ptzRelease();bigMsg('');$('#big').style.display='none';bigPlayer&&bigPlayer.stop();bigPlayer=null;bigCam=null;soundOff();$('#bigCtl').innerHTML='';
   // the wall that waited behind the camera goes on again (after whatever closed it has finished)
   if(wallHeld){wallHeld=false;setTimeout(()=>{if(!bigCam&&!Object.keys(players).some(k=>k.startsWith('wall')))wall()},0)}}
 // ---- sound: G.711 arrives as plain samples and is played through Web Audio; AAC goes to the browser's own player
@@ -760,7 +762,8 @@ function enhPanel(cam){
 // Escape closes the dialog that is open (the browser does that itself); only with none open does it close the large view
 addEventListener('keydown',e=>{if(e.key==='Escape'){if(!dlg.open)closeBig()}
  else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&bigCam&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!dlg.open&&!/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement&&document.activeElement.tagName||'')){e.preventDefault();stepBig(e.key==='ArrowLeft'?-1:1)}}); addEventListener('click',e=>document.querySelectorAll('.menu.open').forEach(m=>{if(!m.contains(e.target))m.classList.remove('open')}));
-addEventListener('resize',()=>{const g=$('#grid');if(g)g.style.gridTemplateColumns='repeat('+cols(state.cameras.length)+',1fr)'});
+function relayout(){const g=$('#grid');if(g)g.style.gridTemplateColumns='repeat('+cols(Math.max(wallCams().length,1))+',1fr)'}
+addEventListener('resize',relayout);
 
 function passwordScreen(first){
   stopAll();
@@ -816,6 +819,83 @@ async function scan(){const my=openDlg();tried=null;dlg.innerHTML='<h2>Looking f
 function addCameras(){scan()}
 
 function watchOnly(st){document.body.classList.toggle('viewer',!!st.viewer);if(st.viewer)(st.cameras||[]).forEach(c=>{c.ptz=false;c.ptzRecorderCan=false})}
+// ---- a floating camera: the large picture in a small window over other windows, where the browser can do that
+function floatBig(){const v=$('#bigVideo');
+  if(document.pictureInPictureElement){document.exitPictureInPicture().catch(()=>{});return}
+  if(!v.videoWidth){toast('The camera cannot float yet. Try again once it is playing.');return}
+  v.requestPictureInPicture().catch(()=>toast('The camera could not float. Try again.'))}
+{const v=$('#bigVideo'),b=$('#bigFloat');
+ if(document.pictureInPictureEnabled&&v.requestPictureInPicture){b.style.display='';
+  const set=on=>{b.textContent=on?'Floating':'Float';b.title=on?'The camera is floating. Bring it back':'Float this camera in a small window over your other windows'};
+  v.addEventListener('enterpictureinpicture',()=>set(true));v.addEventListener('leavepictureinpicture',()=>set(false))}}
+
+// ---- monitor mode: a screen left showing a wall, such as a spare tablet or a display on the wall. The wall's buttons go
+// away until someone touches the screen or moves the pointer, the walls can take turns, the screen is kept on where the
+// browser allows it, and the picture can be darkened at night. The rules are the apps' own (MonitorMode in CamKit); the
+// choices are kept in this browser, because they belong to this screen and not to the server.
+const MON={turns:[0,15,30,60,300],hideAfter:10,touchHold:30,touchLight:60,levels:[[0.85,'Lowest'],[0.7,'Low'],[0.5,'Medium']],from:1320,to:360,level:0.7};
+const monGet=(k,d)=>{const v=localStorage.getItem(k);return v===null||v===''||!isFinite(+v)?d:+v};
+const monOn=()=>localStorage.getItem('monitorMode')==='1';
+let monTouched=Date.now()/1000,monShown=Date.now()/1000,monHidden=false,monWaking=false,monLock=null,monAsking=false;
+const monNext=(cur,walls)=>{const i=walls.indexOf(cur);if(i<0)return walls.length?walls[0]:null;return walls.length>1?walls[(i+1)%walls.length]:null};
+const monDue=(now,shown,touched,every)=>every>0&&now-shown>=every&&now-touched>=Math.max(every,MON.touchHold);
+const monNight=(m,a,b)=>a===b?false:a<b?(m>=a&&m<b):(m>=a||m<b);
+const monWalls=()=>{const w=[];state.cameras.forEach(c=>{const g=c.group||'Home';if(!w.includes(g))w.push(g)});return w};
+const monEvery=s=>s<=0?'Never':s<60?'Every '+s+' seconds':s===60?'Every minute':'Every '+(s/60)+' minutes';
+const monClock=m=>pad2(Math.floor(m/60))+':'+pad2(m%60), monMinute=v=>{const p=String(v).split(':');return (+p[0]||0)*60+(+p[1]||0)};
+function monSetHidden(h){monHidden=h;document.body.classList.toggle('monhide',h);relayout()}
+function monTouch(){monTouched=Date.now()/1000;if(monHidden)monSetHidden(false);$('#mondim').style.opacity=0}
+async function monWake(want){
+  if(!('wakeLock' in navigator)||monAsking)return;
+  if(want&&!monLock){monAsking=true;try{const l=await navigator.wakeLock.request('screen');monLock=l;l.addEventListener('release',()=>{if(monLock===l)monLock=null})}catch(e){}monAsking=false}
+  else if(!want&&monLock){const l=monLock;monLock=null;try{await l.release()}catch(e){}}}
+function monLook(){
+  const on=monOn()&&!document.hidden&&!!$('#grid')&&state.cameras.length>0, now=Date.now()/1000;
+  // a dialog, a camera opened large, or looking back: someone is using the page, so it is left as it is
+  const busy=dlg.open||!!bigCam||mode.past;
+  const hide=on&&!busy&&now-monTouched>=MON.hideAfter;
+  if(hide!==monHidden){monSetHidden(hide);
+    if(hide&&!localStorage.getItem('monitorHinted')){localStorage.setItem('monitorHinted','1');toast('Touch the screen or move the pointer to bring the buttons back.')}}
+  if(on&&!busy&&monDue(now,monShown,monTouched,monGet('monitorTurn',0))){monShown=now;const n=monNext(curWall,monWalls());if(n&&n!==curWall){curWall=n;wall()}}
+  const d=new Date(), dim=on&&localStorage.getItem('monitorDim')==='1'&&monNight(d.getHours()*60+d.getMinutes(),monGet('monitorDimFrom',MON.from),monGet('monitorDimTo',MON.to))&&now-monTouched>=MON.touchLight;
+  $('#mondim').style.opacity=dim?monGet('monitorDimLevel',MON.level):0;
+  monWake(on);
+}
+setInterval(monLook,1000);
+// someone is here: a touch, a key, the wheel or a move of the pointer. The touch that brings the buttons back does that and
+// nothing else: the wall moves as they return, so what the finger came down on is not what it was aimed at.
+['pointerdown','keydown','wheel'].forEach(n=>addEventListener(n,e=>{if(monHidden&&n==='pointerdown'&&e.pointerType!=='mouse'){monWaking=true;setTimeout(()=>monWaking=false,500)}monTouch()},{capture:true,passive:true}));
+addEventListener('pointermove',e=>{if(e.pointerType==='mouse'&&!e.movementX&&!e.movementY)return;monTouch()},{capture:true,passive:true});
+addEventListener('click',e=>{if(monWaking){e.stopPropagation();e.preventDefault()}},true);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)monShown=Date.now()/1000;monLook()});
+function monitorPanel(){
+  openDlg();
+  const walls=monWalls(), secure=window.isSecureContext, canWake='wakeLock' in navigator;
+  dlg.innerHTML='<h2>Monitor mode</h2><p>For a screen left showing your cameras, such as a spare tablet or a display on the wall. After a few seconds without a touch or a move of the pointer, the wall\'s buttons go away until you touch the screen or move the pointer. These choices are kept in this browser only.</p>'+
+    '<div class="field"><label><input type="checkbox" id="mOn"> Monitor mode</label></div>'+
+    '<div id="mMore"><div class="field"><label for="mTurn">Show the next wall</label><select id="mTurn">'+MON.turns.map(t=>'<option value="'+t+'">'+monEvery(t)+'</option>').join('')+'</select></div>'+
+    '<div class="field"><label><input type="checkbox" id="mDim"> Dim at night</label></div>'+
+    '<div id="mNight"><div class="field"><label for="mFrom">Dim from</label><input type="time" id="mFrom"><label for="mTo">Dim until</label><input type="time" id="mTo"></div>'+
+    '<div class="field"><label for="mLevel">Brightness at night</label><select id="mLevel">'+MON.levels.map(l=>'<option value="'+l[0]+'">'+l[1]+'</option>').join('')+'</select></div></div>'+
+    '<p id="mWords" style="color:var(--dim)"></p></div>'+
+    '<div class="line">'+(document.fullscreenEnabled?'<button id="mFull">Fill the Screen</button>':'')+'<span class="sp"></span><button class="primary" id="close">Done</button></div>';
+  const on=$('#mOn'),turn=$('#mTurn'),dim=$('#mDim'),from=$('#mFrom'),to=$('#mTo'),level=$('#mLevel');
+  on.checked=monOn(); turn.value=String(MON.turns.includes(monGet('monitorTurn',0))?monGet('monitorTurn',0):0); dim.checked=localStorage.getItem('monitorDim')==='1';
+  from.value=monClock(monGet('monitorDimFrom',MON.from)); to.value=monClock(monGet('monitorDimTo',MON.to));
+  level.value=String(MON.levels.some(l=>l[0]===monGet('monitorDimLevel',MON.level))?monGet('monitorDimLevel',MON.level):MON.level);
+  const draw=()=>{$('#mMore').style.display=on.checked?'':'none';$('#mNight').style.display=dim.checked?'':'none';
+    const w=[];
+    if(+turn.value>0)w.push(walls.length<2?'There is one wall, so it stays. Walls take turns once there are two or more.':'A wall stays for at least 30 seconds after the screen is touched.');
+    if(dim.checked)w.push('At night the picture is darkened, because a web page cannot turn the screen itself down. A touch brings it back for a minute.');
+    w.push(canWake&&secure?'The screen is kept on while this page is in front.':'This browser does not keep the screen on for this page'+(secure?'':', which it does only at an https address')+'. Set the device itself not to sleep.');
+    $('#mWords').innerHTML=w.map(esc).join('<br>')};
+  const keep=()=>{localStorage.setItem('monitorMode',on.checked?'1':'0');localStorage.setItem('monitorTurn',turn.value);localStorage.setItem('monitorDim',dim.checked?'1':'0');
+    if(from.value)localStorage.setItem('monitorDimFrom',monMinute(from.value));if(to.value)localStorage.setItem('monitorDimTo',monMinute(to.value));localStorage.setItem('monitorDimLevel',level.value);
+    monShown=Date.now()/1000;draw();monLook()};
+  [on,turn,dim,from,to,level].forEach(e=>e.onchange=keep); draw();
+  const full=$('#mFull'); if(full)full.onclick=()=>{(document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()).catch(()=>{})};
+  $('#close').onclick=()=>dlg.close();
+}
 async function refresh(){try{state=await api('/api/state');watchOnly(state)}catch(e){app.innerHTML='<div class="center"><h1>Camdwell is not answering</h1><p>'+esc(e.message)+'</p><button onclick="refresh()">Try Again</button></div>';return}
   if(state.needsSetup)passwordScreen(true);else if(!state.signedIn)passwordScreen(false);else wall()}
 refresh();

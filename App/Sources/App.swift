@@ -64,10 +64,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !w.setFrameUsingName("CamdwellMain") { w.setContentSize(NSSize(width: 1280, height: 800)); w.center() }
             w.setFrameAutosaveName("CamdwellMain")
             window = w
+            Monitor.shared.start(lib: lib, window: w)
         }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
+
+    func applicationWillTerminate(_ n: Notification) { Monitor.shared.rest() }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { show() }
@@ -190,6 +193,12 @@ struct WallView: View {
     @State private var newWallName = ""
     /// Read here so that the strip appears and goes the moment recording is switched on or off.
     @AppStorage("record") private var recording = true
+    @ObservedObject private var monitor = Monitor.shared
+    @ObservedObject private var float = FloatWindow.shared
+    /// Something is open over the wall, so monitor mode leaves it as it is.
+    private var inUse: Bool {
+        enlarged != nil || showEvents || showRecordings || renaming != nil || moving != nil || steering != nil || removing != nil || renamingWall || !pb.live
+    }
 
     var body: some View {
         ZStack {
@@ -231,6 +240,7 @@ struct WallView: View {
                                                     }
                                                 }.pickerStyle(.inline)
                                             }
+                                            Button(float.camera == cam.id ? "Stop Floating" : "Float in a Small Window") { FloatWindow.shared.toggle(cam, lib: lib) }
                                             if cam.mainURL != nil, cam.server == nil { Button("Turn and Zoom…") { steering = cam } }
                                             if cam.mainURL == nil {
                                                 Button("Open This Camera's Own Settings Page") { if let u = URL(string: "http://\(cam.ip)") { NSWorkspace.shared.open(u) } }
@@ -247,12 +257,15 @@ struct WallView: View {
                     }
                 }
                 // the recording strip belongs only to walls that are actually recorded here, not to view-only walls from a recorder
-                if recording, lib.visible.contains(where: { lib.alwaysOn($0) }) {
+                if recording, !monitor.hidden, lib.visible.contains(where: { lib.alwaysOn($0) }) {
                     RecordingNotice()
                     TimelineBar(camOpen: enlarged != nil && lib.visible.count > 1).padding(.horizontal, 10).padding(.bottom, 10)
                 }
             }
+            // monitor mode's night: the wall is darkened, and a move of the pointer lifts it
+            if monitor.dark > 0 { Color.black.opacity(monitor.dark).ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true) }
         }
+        .onChange(of: inUse, initial: true) { _, busy in monitor.busy = busy }
         // the system's own controls over the black picture area draw their dark look whatever the window's appearance (the toolbar is not touched)
         .environment(\.colorScheme, .dark)
         .toolbar {
@@ -339,7 +352,7 @@ struct WallView: View {
         .onChange(of: enlarged) { _, cam in WallCommands.shared.open = cam }
         .onDisappear { WallCommands.shared.shown = false; WallCommands.shared.open = nil }
         .confirmationDialog("Remove \(removing?.name ?? "this camera") from Camdwell?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { cam in
-            Button("Remove", role: .destructive) { if enlarged?.id == cam.id { enlarged = nil }; lib.remove(cam); removing = nil }
+            Button("Remove", role: .destructive) { if enlarged?.id == cam.id { enlarged = nil }; FloatWindow.shared.closeIfShowing(cam.id); lib.remove(cam); removing = nil }
             Button("Cancel", role: .cancel) { removing = nil }
         } message: { _ in Text("The camera itself is not changed. Its saved login and its events are removed from this Mac.") }
         .alert("Rename This Wall", isPresented: $renamingWall) {
@@ -482,6 +495,7 @@ struct EnlargedView: View {
     /// Moves to the next camera on the wall (1) or the one before (-1).
     var step: (Int) -> Void = { _ in }
     @StateObject private var player = LivePlayer()
+    @ObservedObject private var float = FloatWindow.shared
     @AppStorage("sound") private var sound = false
     /// This camera's own Enhance switch (kept by `EnhanceSwitch`).
     @State private var enhanceOn = false
@@ -571,6 +585,11 @@ struct EnlargedView: View {
                     Button("Share a Snapshot…") { EnlargedView.snapshot(cam, standIn ?? player, share: true) }
                 } label: { Label("Snapshot", systemImage: "camera") }
                 .modifier(Tight(on: tight)).fixedSize().disabled(!pb.live || !(player.live || standIn != nil)).help("Save or share the live picture as it is now")
+                Toggle(isOn: Binding(get: { float.camera == cam.id }, set: { _ in FloatWindow.shared.toggle(cam, lib: lib) })) {
+                    Label(float.camera == cam.id ? "Floating" : "Float", systemImage: "pip")
+                }
+                .toggleStyle(.button).modifier(Tight(on: tight)).accessibilityLabel("Float").keyboardShortcut("f", modifiers: [])
+                .help("Keep this camera in a small window over your other windows, live (F)")
                 if player.full, standIn != nil {
                     Label(tight ? "Camera is full" : "This camera has no room for another viewer", systemImage: "person.2.slash").font(.callout).foregroundStyle(.yellow).lineLimit(1)
                         .help("A camera serves only so many viewers at once, and this one has refused another. Other programs are watching it: a recorder, another copy of Camdwell, the camera's own web page. Until one of them lets go, Camdwell shows the picture and plays the sound it already has for the wall, which is the lighter one.")
@@ -851,6 +870,7 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
+            MonitorSettings(lib: lib).tabItem { Label("Monitor", systemImage: "display") }
             RecordingSettings().tabItem { Label("Recording", systemImage: "record.circle") }
             DetectionSettings().tabItem { Label("Detection", systemImage: "figure.walk.motion") }
             RemoteSettings(remote: remote).tabItem { Label("Remote Access", systemImage: "globe") }
@@ -921,6 +941,7 @@ enum DevTest {
 
     static let lookBackNote = Notification.Name("devLookBack")
     static let recordingsNote = Notification.Name("devRecordings")
+    static let clipNote = Notification.Name("devClip")
     static func arg(_ n: String) -> String? {
         let a = CommandLine.arguments
         return a.firstIndex(of: n).flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
@@ -1026,6 +1047,28 @@ enum DevTest {
                 print("dev: server ok=\(said.ok) \(said.text)"); fflush(stdout)
             }
         }
+        // `--dev-monitor <turn seconds>`: switches monitor mode on with the walls taking turns that often (it says what it does).
+        // `--dev-monitor-night`: with it, a night that has begun, so the wall darkens a minute after the last move of the pointer.
+        // `--dev-monitor-off` switches it off again.
+        if let turn = arg("--dev-monitor").flatMap({ Int($0) }) {
+            let d = UserDefaults.standard
+            d.set(true, forKey: "monitorMode"); d.set(turn, forKey: "monitorTurn")
+            let night = args.contains("--dev-monitor-night"), m = MonitorMode.minute(Date())
+            d.set(night, forKey: "monitorDim"); d.set((m + 1439) % 1440, forKey: "monitorDimFrom"); d.set((m + 30) % 1440, forKey: "monitorDimTo")
+            Monitor.shared.settingsChanged()
+        }
+        if args.contains("--dev-monitor-off") { UserDefaults.standard.set(false, forKey: "monitorMode"); Monitor.shared.settingsChanged() }
+        // `--dev-float <camera name>`: floats that camera 8 s after launch (it says how it is doing 10 s later).
+        // `--dev-float-close <seconds>`: takes it down again that long after launch.
+        if let name = arg("--dev-float") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                if let c = lib.cameras.first(where: { $0.name == name }) { FloatWindow.shared.show(c, lib: lib) } else { print("dev: float no camera \(name)"); fflush(stdout) }
+            }
+            if let t = arg("--dev-float-close").flatMap({ Double($0) }) { DispatchQueue.main.asyncAfter(deadline: .now() + t) { FloatWindow.shared.close() } }
+        }
+        // `--dev-clip <file>`: with `--dev-enlarge` and `--dev-lookback-ui`, marks twenty seconds from where the recording
+        // is 24 s after launch and saves them to that file, as Start Here, End Here and Save Clip do.
+        if let path = arg("--dev-clip") { DispatchQueue.main.asyncAfter(deadline: .now() + 24) { NotificationCenter.default.post(name: clipNote, object: path) } }
         // `--dev-recordings`: opens the Recordings window (it says what it listed)
         if args.contains("--dev-recordings") { DispatchQueue.main.asyncAfter(deadline: .now() + 10) { NotificationCenter.default.post(name: recordingsNote, object: nil) } }
         if let ago = arg("--dev-lookback-ui").flatMap({ Double($0) }) {

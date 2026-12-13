@@ -376,6 +376,9 @@ struct ServerTests {
         #expect(s.get("/api/full").json["on"] as? Bool == false)                // off until a folder is chosen
         let page = String(decoding: s.get("/").body, as: UTF8.self)
         #expect(page.contains("Full-quality recording") && page.contains("/api/full"))
+        // monitor mode and the floating camera are in the page, and the page's rules are the apps' own (MonitorMode)
+        #expect(page.contains("function monitorPanel()") && page.contains("id=\"bigFloat\"") && page.contains("id=\"mondim\""))
+        #expect(page.contains("turns:[\(MonitorMode.turns.map(String.init).joined(separator: ","))],hideAfter:\(Int(MonitorMode.hideAfter)),touchHold:\(Int(MonitorMode.touchHold)),touchLight:\(Int(MonitorMode.touchLight)),"))
         // the page names its small picture, and the server hands it over to a browser that has not signed in
         #expect(page.contains("href=\"/favicon.svg\""))
         for path in ["/favicon.svg", "/favicon.ico"] {
