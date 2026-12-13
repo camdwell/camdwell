@@ -6,6 +6,7 @@ import CamKit
 enum DevTest {
     static let lookBackNote = Notification.Name("devLookBack")
     static let stepNote = Notification.Name("devStep")
+    static let clipNote = Notification.Name("devClip")
     static let args = ProcessInfo.processInfo.arguments
     private static var started = false
 
@@ -56,6 +57,11 @@ enum DevTest {
         // `--dev-skip <seconds>` then presses a skip button 14 s later.
         if let ago = arg("--dev-lookback-ui").flatMap({ Double($0) }) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 13) { NotificationCenter.default.post(name: lookBackNote, object: ago) }
+        }
+        // `--dev-clip <seconds ago>,<length>`: with `--dev-enlarge`, 16 s after launch marks that stretch of the recording
+        // and presses Save Clip.
+        if let v = arg("--dev-clip")?.split(separator: ",").compactMap({ Double($0) }), v.count == 2 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 16) { NotificationCenter.default.post(name: clipNote, object: v) }
         }
         if let s = arg("--dev-skip").flatMap({ Double($0) }) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 27) { NotificationCenter.default.post(name: lookBackNote, object: s - 100_000) }

@@ -76,6 +76,55 @@ final class ClipWriter {
     }
 }
 
+/// Makes a clip handed over by a Camdwell server into an ordinary video file: the pictures exactly as they are, the
+/// sound as AAC, and everything laid out the way Photos and other apps expect. (The server sends its recording as it
+/// keeps it: in pieces, and with a camera's own sound, which may be a kind few players know.)
+enum ClipTidy {
+    /// Returns false when the file could not be made; the one the server sent is then still there to use.
+    static func ordinary(_ src: URL, to dest: URL) async -> Bool {
+        let asset = AVURLAsset(url: src)
+        guard let tracks = try? await asset.load(.tracks), let video = tracks.first(where: { $0.mediaType == .video }),
+              let vf = try? await video.load(.formatDescriptions).first, let reader = try? AVAssetReader(asset: asset) else { return false }
+        try? FileManager.default.removeItem(at: dest)
+        guard let writer = try? AVAssetWriter(outputURL: dest, fileType: .mp4) else { return false }
+        writer.shouldOptimizeForNetworkUse = true
+        var pairs = [(AVAssetReaderTrackOutput, AVAssetWriterInput)]()
+        let vo = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
+        vo.alwaysCopiesSampleData = false
+        let vi = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: vf)
+        guard reader.canAdd(vo), writer.canAdd(vi) else { return false }
+        reader.add(vo); writer.add(vi); pairs.append((vo, vi))
+        if let sound = tracks.first(where: { $0.mediaType == .audio }), let af = try? await sound.load(.formatDescriptions).first {
+            // sound that is AAC already goes across untouched; anything else is made AAC, as a saved live video's is
+            let aac = CMFormatDescriptionGetMediaSubType(af) == kAudioFormatMPEG4AAC
+            let ao = AVAssetReaderTrackOutput(track: sound, outputSettings: aac ? nil : [AVFormatIDKey: kAudioFormatLinearPCM])
+            let ai = aac ? AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: af)
+                : AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64_000])
+            if reader.canAdd(ao), writer.canAdd(ai) { reader.add(ao); writer.add(ai); pairs.append((ao, ai)) }
+        }
+        guard reader.startReading(), writer.startWriting() else { return false }
+        writer.startSession(atSourceTime: .zero)
+        await withTaskGroup(of: Void.self) { group in
+            for (i, pair) in pairs.enumerated() {
+                group.addTask {
+                    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                        let (out, input) = pair
+                        input.requestMediaDataWhenReady(on: DispatchQueue(label: "clip tidy \(i)")) {
+                            while input.isReadyForMoreMediaData {
+                                guard reader.status == .reading, let sb = out.copyNextSampleBuffer(), input.append(sb) else { input.markAsFinished(); done.resume(); return }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        guard reader.status == .completed else { writer.cancelWriting(); try? FileManager.default.removeItem(at: dest); return false }
+        await writer.finishWriting()
+        if writer.status != .completed { try? FileManager.default.removeItem(at: dest) }
+        return writer.status == .completed
+    }
+}
+
 /// Saving into the Photos library. Only permission to add is asked for: Camdwell never reads the library.
 enum PhotoShelf {
     static func save(image: UIImage? = nil, video: URL? = nil, _ done: @escaping (String) -> Void) {

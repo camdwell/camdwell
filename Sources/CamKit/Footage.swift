@@ -6,11 +6,12 @@ public enum FootageBand {
     /// The stretches the server has of one camera, oldest first: its full-quality recording and its ordinary one
     /// together, with stretches that touch or overlap made one. Anything in the answer that is not a pair of real
     /// moments in order is left out. A camera the answer does not name has none.
-    public static func spans(_ answer: [String: Any], camera: String) -> [ClosedRange<Double>] {
+    /// `kinds` narrows it to one recording: "full" alone is what a server can hand over as a file.
+    public static func spans(_ answer: [String: Any], camera: String, kinds: [String] = ["full", "small"]) -> [ClosedRange<Double>] {
         let cams = (answer["cameras"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
         guard let one = cams.first(where: { $0["id"] as? String == camera }) else { return [] }
         var all = [ClosedRange<Double>]()
-        for kind in ["full", "small"] {
+        for kind in kinds {
             for case let pair as [Any] in one[kind] as? [Any] ?? [] {
                 guard pair.count == 2, let a = (pair[0] as? NSNumber)?.doubleValue, let b = (pair[1] as? NSNumber)?.doubleValue,
                       a.isFinite, b.isFinite, a > 0, b >= a else { continue }

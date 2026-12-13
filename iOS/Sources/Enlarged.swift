@@ -81,6 +81,17 @@ struct EnlargedScreen: View {
     @State private var fuller = false
     /// Goes up with every stream asked for, so that a wait for an earlier one does not act on this one.
     @State private var asked = 0
+    /// The start and end marked on the timeline for saving the stretch between them, and what became of the last save.
+    @State private var marks = ClipMarks()
+    @State private var clipNote = ""
+    /// A marked stretch is being fetched from the server that recorded it.
+    @State private var clipFetching = false
+    /// A finished clip is being handed to Photos (its file must stay where it is until that is done).
+    @State private var clipSaving = false
+    /// A marked stretch is being kept as it plays: where it ends, and which stream it is (see `asked`).
+    @State private var clipPlaying: PlayedClip?
+    /// The last clip saved, for sharing.
+    @State private var clipFile: URL?
 
     private var wantHD: Bool { StreamChoice.wantsHD(pref, current) }
     /// Whether what is on screen now has another stream to change to.
@@ -223,6 +234,16 @@ struct EnlargedScreen: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 13) { DevTest.say("enlarged \(cam.name) recorded=\(recorded) live=\(player.live) drawn=\(player.drawn) status=\(player.status)") }
         }
         .onReceive(NotificationCenter.default.publisher(for: DevTest.stepNote)) { n in if let by = n.object as? Int { step(by) } }
+        // `--dev-clip <seconds ago>,<length>`: marks that stretch and presses Save Clip, then says what came of it
+        .onReceive(NotificationCenter.default.publisher(for: DevTest.clipNote)) { n in
+            guard let v = n.object as? [Double], v.count == 2 else { return }
+            let f = Date().timeIntervalSince1970 - v[0]
+            marks.clear(); marks.markStart(f); marks.markEnd(f + v[1])
+            saveClip()
+            for wait in [6.0, v[1] + 25] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { DevTest.say("clip after \(Int(wait)) s: fetching=\(clipFetching) playing=\(clipPlaying != nil) note=\(clipNote) words=\(clipWords)") }
+            }
+        }
         .onAppear { DevTest.say("enlarged opened \(cam.name) full=\(full)") }
         .onAppear { if DevTest.args.contains("--dev-enhance") { sound = true; enhanceOn = true; DispatchQueue.main.asyncAfter(deadline: .now() + 8) { enhancing = true } } }
         .onAppear { if DevTest.args.contains("--dev-full") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { full = true } } }
@@ -464,6 +485,7 @@ struct EnlargedScreen: View {
                             .accessibilityLabel(dt < 0 ? "Back \(Int(-dt / 60)) minutes" : "Forward \(Int(dt / 60)) minutes")
                     }
                 }
+                clipRow
             }
             // an exact moment, further back than the timeline shows
             DisclosureGroup("Pick an Exact Time") {
@@ -487,6 +509,172 @@ struct EnlargedScreen: View {
         // asked when the camera or the span shown changes, and again every minute while this is on screen
         .task(id: "\(cam.id) \(hours) \(footageFrom())") {
             while !Task.isCancelled { askFootage(); try? await Task.sleep(nanoseconds: 60_000_000_000) }
+        }
+        .task(id: clipPlaying) { if let job = clipPlaying { await keepAsItPlays(job) } }
+    }
+
+    // MARK: saving a stretch of the recording
+
+    /// The marks for saving a stretch, and the saving itself. Start Here and End Here mark the moment now playing.
+    private var clipRow: some View {
+        let flow = [GridItem(.adaptive(minimum: cellMin * 1.45), spacing: 8)]      // wide enough for a picture and two words
+        let busy = clipFetching || clipSaving || clipPlaying != nil
+        return VStack(alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: flow, spacing: 8) {
+                Button { mark(start: true) } label: { clipLabel("Start Here", "arrow.right.to.line") }
+                    .accessibilityLabel("Start the clip here").accessibilityHint("Marks the moment now playing as the start of a clip to save")
+                Button { mark(start: false) } label: { clipLabel("End Here", "arrow.left.to.line") }
+                    .accessibilityLabel("End the clip here").accessibilityHint("Marks the moment now playing as the end of a clip to save")
+                if marks.length != nil {
+                    Button { saveClip() } label: { clipLabel("Save Clip", "square.and.arrow.down") }.tint(.accentColor)
+                        .accessibilityLabel("Save the clip to Photos")
+                }
+                if !marks.isEmpty {
+                    Button { marks.clear(); clipNote = "" } label: { clipLabel("Clear", "xmark") }.accessibilityLabel("Clear the clip marks")
+                }
+            }
+            .buttonStyle(.bordered).font(.footnote).disabled(busy)
+            if !clipWords.isEmpty { Text(clipWords).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+            if clipFetching {
+                HStack(spacing: 8) { ProgressView(); Text("Fetching the clip from the server…").font(.footnote).foregroundStyle(.secondary) }
+            }
+            if !clipNote.isEmpty { Text(clipNote).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+            if let f = clipFile, !busy { ShareLink(item: f) { Label("Share the Clip", systemImage: "square.and.arrow.up") }.font(.footnote).buttonStyle(.bordered) }
+        }
+    }
+
+    private func clipLabel(_ title: String, _ icon: String) -> some View {
+        Label(title, systemImage: icon).lineLimit(1).fixedSize().frame(maxWidth: .infinity, minHeight: 34)
+    }
+
+    /// What is marked, in words: "Clip: 14:32:05 to 14:34:15 · 2 min 10 s".
+    private var clipWords: String {
+        let now = Date()
+        func when(_ t: Double) -> String { EnlargedScreen.clock(Date(timeIntervalSince1970: t), now: now) }
+        if let f = marks.from, let t = marks.to { return "Clip: \(when(f)) to \(when(t)) · \(ClipMarks.words(t - f))" }
+        if let f = marks.from { return "The clip starts at \(when(f)). Go to where it should end and press End Here." }
+        if let t = marks.to { return "The clip ends at \(when(t)). Go to where it should start and press Start Here." }
+        return ""
+    }
+
+    private func mark(start: Bool) {
+        let t = position(at: Date()).timeIntervalSince1970
+        if start { marks.markStart(t) } else { marks.markEnd(t) }
+        clipNote = ""
+        Haptic.tap()
+    }
+
+    /// Saves the marked stretch to Photos. A Camdwell server that has it in full quality hands it over as a file, which
+    /// takes moments; any other recording is played from the start mark and kept as it arrives, up to the end mark.
+    private func saveClip() {
+        guard let f = marks.from, let t = marks.to else { clipNote = marks.problem(.played) ?? ""; return }
+        if let p = marks.problem(.fetched) { clipNote = p; return }          // too short, or longer than either way allows
+        clipNote = ""
+        if let old = clipFile { try? FileManager.default.removeItem(at: old) }      // the last clip's own copy; Photos has it
+        clipFile = nil
+        guard let s = lib.lookBackServer(current), let id = s.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+            keepPlayed(from: f, to: t); return
+        }
+        clipFetching = true
+        let name = current.name.replacingOccurrences(of: "/", with: "-")
+        DispatchQueue.global(qos: .userInitiated).async {
+            // a server hands over its full-quality recording only; where it has none of this stretch, it is kept as it plays
+            let r = ServerLink.shared.call(s.base, "/api/footage?from=\(Int(f) - 60)")
+            let full = r.status == 200 ? FootageBand.spans(r.json, camera: s.id, kinds: ["full"]) : []
+            guard ClipMarks.covered(full, from: f, to: t) else {
+                // nothing at all where the clip starts: said now, rather than after waiting for a picture that cannot come
+                let nothing = r.status == 200 && !FootageBand.spans(r.json, camera: s.id).contains { $0.lowerBound <= f + 2 && $0.upperBound >= f - 2 }
+                DispatchQueue.main.async {
+                    clipFetching = false
+                    if nothing { clipNote = "Nothing was recorded at the start mark. Move it to where the timeline is brighter." } else { keepPlayed(from: f, to: t) }
+                }
+                return
+            }
+            let tmp = FileManager.default.temporaryDirectory
+            let raw = tmp.appendingPathComponent("camdwell-clip-\(UUID().uuidString).mp4")
+            if let why = ServerLink.shared.download(s.base, String(format: "/export/%@.mp4?from=%.3f&to=%.3f", id, f, t), to: raw) {
+                DispatchQueue.main.async { clipFetching = false; clipNote = "The clip could not be fetched. " + why }
+                return
+            }
+            let stamp = DateFormatter(); stamp.dateFormat = "yyyy-MM-dd HH.mm.ss"
+            let dest = tmp.appendingPathComponent("\(name) \(stamp.string(from: Date(timeIntervalSince1970: f))).mp4")
+            Task {
+                // made into an ordinary video file; if that cannot be done, the file as the server sent it is saved
+                let tidy = await ClipTidy.ordinary(raw, to: dest)
+                if tidy { try? FileManager.default.removeItem(at: raw) }
+                let file = tidy ? dest : raw
+                await MainActor.run {
+                    clipFetching = false; clipFile = file; clipSaving = true
+                    Haptic.success()
+                    PhotoShelf.save(video: file) { clipSaving = false; clipNote = "\(ClipMarks.words(t - f)), in full quality. " + $0 }
+                    #if DEVTOOLS
+                    DevTest.say("clip fetched \(file.lastPathComponent) bytes=\((try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0) tidy=\(file == dest)")
+                    #endif
+                }
+            }
+        }
+    }
+
+    /// Plays the recording from the start mark and keeps it as it arrives; `keepAsItPlays` stops it at the end mark.
+    private func keepPlayed(from f: Double, to t: Double) {
+        if let p = marks.problem(.played) { clipNote = p; return }
+        if player.clipSeconds != nil { clipNote = "A video is being saved already. Stop it first."; return }
+        lookWhen = Date(timeIntervalSince1970: f - 2)      // a little early: a file starts at the next complete picture
+        playRecorded()
+        guard lookNote.isEmpty else { return }
+        clipPlaying = PlayedClip(from: Date(timeIntervalSince1970: f), to: Date(timeIntervalSince1970: t), asked: asked, again: false)
+        clipNote = "Saving the clip as it plays, which takes about \(ClipMarks.words(t - f)). It stops by itself at the end mark."
+    }
+
+    /// Keeps a stretch as it plays: starts once its first picture is on screen and stops at the end mark.
+    private func keepAsItPlays(_ job: PlayedClip) async {
+        var beganAt: Date?, quiet = 0, running = false
+        let earliest = Date().addingTimeInterval(1), again = Date().addingTimeInterval(10), giveUp = Date().addingTimeInterval(25)
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if Task.isCancelled { return }
+            // The person went elsewhere in the recording, paused it or returned to live. That ended the video by itself,
+            // and what was kept so far is saved and said by the row above (see `LivePlayer.interrupted`).
+            guard asked == job.asked, recorded, pausedAt == nil else {
+                clipPlaying = nil; clipNote = beganAt != nil ? "The clip was stopped before its end mark." : ""
+                return
+            }
+            guard let began = beganAt else {
+                if Date() > earliest, player.live, player.drawn > 0 { player.startClip(); beganAt = Date() }
+                else if !job.again, Date() > again, !player.live {
+                    // Nothing came. The recording may begin at the start mark itself, with nothing just before it:
+                    // asked once more, from the mark exactly. (This job ends here; the new one takes over.)
+                    lookWhen = job.from
+                    playRecorded()
+                    clipPlaying = lookNote.isEmpty ? PlayedClip(from: job.from, to: job.to, asked: asked, again: true) : nil
+                    return
+                }
+                else if Date() > giveUp { clipPlaying = nil; clipNote = "The recording did not start playing, so nothing was saved."; return }
+                continue
+            }
+            if player.clipSeconds != nil { running = true }
+            else if Date().timeIntervalSince(began) > 1.5 {
+                // stopped with the Stop button, or ended by itself at ten minutes: that saved it already. Never begun: said.
+                clipPlaying = nil; clipNote = running ? "" : "The clip could not be started, so nothing was saved."; return
+            }
+            if position(at: Date()) >= job.to { endPlayed(began: true, ""); return }
+            // the recording ran out before the end mark
+            quiet = player.live ? 0 : quiet + 1
+            if quiet > 40 { endPlayed(began: true, "The recording ended before the end mark. "); return }
+        }
+    }
+
+    private func endPlayed(began: Bool, _ note: String) {
+        clipPlaying = nil
+        guard began else { clipNote = note + "Nothing was saved."; return }
+        player.stopClip { url in
+            guard let url else { clipNote = note + "Nothing was saved."; return }
+            clipFile = url; clipSaving = true
+            Haptic.success()
+            PhotoShelf.save(video: url) { clipSaving = false; clipNote = note + $0 }
+            #if DEVTOOLS
+            DevTest.say("clip played \(url.lastPathComponent) bytes=\((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0) note=\(note)")
+            #endif
         }
     }
 
@@ -549,6 +737,12 @@ struct EnlargedScreen: View {
                             ForEach(Array(FootageBand.before(parts, upTo: fraction).enumerated()), id: \.offset) { _, p in
                                 Rectangle().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(p.length), 1), height: 8).offset(x: w * CGFloat(p.start))
                             }
+                        }
+                        // the stretch marked for saving, or the one mark put down so far
+                        if let b = marks.band(from: begin.timeIntervalSince1970, to: now.timeIntervalSince1970) {
+                            Rectangle().fill(.yellow.opacity(0.85)).frame(width: max(w * CGFloat(b.length), 3), height: 8).offset(x: w * CGFloat(b.start))
+                        } else if let x = marks.lone(from: begin.timeIntervalSince1970, to: now.timeIntervalSince1970) {
+                            Rectangle().fill(.yellow).frame(width: 2, height: 18).offset(x: max(w * CGFloat(x) - 1, 0))
                         }
                         Circle().fill(isLive ? Color.green : Color.white).frame(width: 26, height: 26)
                             .shadow(radius: 2).offset(x: min(max(w * CGFloat(fraction) - 13, 0), w - 26))
@@ -785,4 +979,13 @@ struct PhonePTZPad: View {
         .onAppear { ptz.attach(cam, lib.ptzLogin(cam), twin: lib.serverTwin(of: cam)) }
         .onDisappear { ptz.stop() }
     }
+}
+
+/// A stretch of a recording being kept as it plays: where it ends, and which stream it is.
+struct PlayedClip: Equatable {
+    let from: Date
+    let to: Date
+    let asked: Int
+    /// It has been asked for a second time, from the start mark exactly.
+    let again: Bool
 }
