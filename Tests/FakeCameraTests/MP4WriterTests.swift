@@ -111,7 +111,12 @@ struct MP4WriterTests {
         #expect(!rest.isEmpty && rest.count % 2 == 0)
         #expect(stride(from: 0, to: rest.count, by: 2).allSatisfy { rest[$0] == "moof" && rest[$0 + 1] == "mdat" })
         #expect(b.reduce(0) { $0 + $1.1 } == d.count)
-        guard let p = Self.probe(u) else { return }                              // no ffprobe on this machine
+        let saved = u.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".mp4")
+        defer { try? FileManager.default.removeItem(at: saved) }
+        try Data("old".utf8).write(to: saved)
+        try VaultCursor.saveExport(u, mime: "video/mp4", to: saved)
+        #expect(try Data(contentsOf: saved) == d)
+        guard let p = Self.probe(saved) else { return }                              // no ffprobe on this machine
         #expect(p.errors == "", "ffprobe complained: \(p.errors)")
         #expect(p.streams.first == "video,\(c == .h264 ? "h264" : "hevc"),640,360")
         #expect(p.packets.first == pictures)
@@ -123,6 +128,35 @@ struct MP4WriterTests {
             if s.kind == .aac { #expect(p.packets.last == units) } else { #expect((p.packets.last ?? 0) > 0) }
         } else {
             #expect(p.streams.count == 1)
+        }
+    }
+
+    @Test("a failed final move leaves an existing clip untouched")
+    func failedMove() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let old = Data("original".utf8), dest = folder.appendingPathComponent("saved.mp4")
+        try old.write(to: dest)
+        #expect(throws: Error.self) { try VaultCursor.installExport(folder.appendingPathComponent("missing"), to: dest) }
+        #expect(try Data(contentsOf: dest) == old)
+    }
+
+    @Test("login pages, missing types and truncated exports never replace an existing clip")
+    func invalidExport() throws {
+        let (file, _, _) = try Self.write(.h264, sound: nil)
+        let dest = file.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".mp4")
+        defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: dest) }
+        let video = try Data(contentsOf: file), old = Data("original".utf8), html = Data("<html>Sign in</html>".utf8)
+        try old.write(to: dest)
+        let headerSize = Self.boxes(video).prefix(2).reduce(0) { $0 + $1.1 }
+        let cases: [(String?, Data)] = [("text/html", html), ("video/mp4", html), (nil, video), ("text/html", video),
+            ("video/mp4", Data()), ("video/mp4", video.prefix(headerSize)), ("video/mp4", video.dropLast()),
+            ("video/mp4", video + html)]
+        for (mime, bytes) in cases {
+            try bytes.write(to: file)
+            #expect(throws: Error.self) { try VaultCursor.saveExport(file, mime: mime, to: dest) }
+            #expect(try Data(contentsOf: dest) == old)
         }
     }
 

@@ -262,6 +262,51 @@ public final class VaultCursor: FootageCursor {
 extension VaultCursor {
     static let largestPiece = 96_000_000
 
+    /// Only for Camdwell's fragmented MP4 exports. The caller cleans up the temporary download.
+    public static func saveExport(_ file: URL, mime: String?, to destination: URL) throws {
+        guard mime?.lowercased() == "video/mp4" else { throw ExportError.notVideo }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let size = try handle.seekToEnd()
+        guard let h = header(handle), h.end < size else { throw ExportError.incomplete }
+        // Walk fragment headers, skipping the media payload. Reject even a partial final fragment.
+        var offset = h.end
+        while offset < size {
+            guard let p = piece(handle, offset, start: 0), p.following <= size,
+                  offset != h.end || p.entries.first?.key == true else { throw ExportError.incomplete }
+            offset = p.following
+        }
+        try installExport(file, to: destination)
+    }
+
+    private enum ExportError: LocalizedError {
+        case notVideo, incomplete
+        var errorDescription: String? {
+            switch self {
+            case .notVideo: return "The server did not send an MP4 video. Check your sign-in and try again."
+            case .incomplete: return "The downloaded clip is incomplete or invalid. Try again."
+            }
+        }
+    }
+
+    /// Never unlink the user's file. A rename either installs the complete clip or leaves the old file in place.
+    static func installExport(_ file: URL, to destination: URL) throws {
+        if rename(file.path, destination.path) == 0 { return }
+        let failure = errno
+        guard failure == EXDEV else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+
+        // External disks and shares need a complete copy on the destination volume before the rename.
+        let fm = FileManager.default
+        let folder = destination.deletingLastPathComponent().appendingPathComponent(".camdwell-" + UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: folder) }
+        let staged = folder.appendingPathComponent("clip.mp4")
+        try fm.copyItem(at: file, to: staged)
+        guard rename(staged.path, destination.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
     /// The beginning of the file in hand exactly as it was written: what the camera's pictures and sound are.
     public func beginning() -> Data? { first <= UInt64(VaultCursor.largestHeader + 256) ? bytes(0, Int(first)) : nil }
 

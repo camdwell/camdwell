@@ -1,4 +1,5 @@
 import Foundation
+import CamKit
 
 /// What is kept in the Keychain for one Camdwell server: where it is, its password, and (when Cloudflare Access
 /// stands in front of it) the service token that lets an app through.
@@ -122,7 +123,7 @@ final class ServerLink {
         downloadLock.lock(); calledOff = false; downloadLock.unlock()
         for attempt in 0..<2 {
             let done = DispatchSemaphore(value: 0)
-            var file: URL?, status = 0, error = ""
+            var file: URL?, mime: String?, status = 0, error = ""
             let task = session.downloadTask(with: request(u)) { tmp, resp, e in
                 // the system deletes its own copy as soon as this returns, so it is moved aside first
                 if let tmp {
@@ -130,6 +131,7 @@ final class ServerLink {
                     if (try? fm.moveItem(at: tmp, to: kept)) != nil { file = kept }
                 }
                 status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                mime = resp?.mimeType
                 error = e?.localizedDescription ?? ""
                 done.signal()
             }
@@ -146,20 +148,20 @@ final class ServerLink {
             downloadLock.unlock()
             if stopped { if let file { try? fm.removeItem(at: file) }; return ServerLink.calledOffWords }
             if status == 401, attempt == 0, signIn(base) == .ok { if let file { try? fm.removeItem(at: file) }; continue }
-            guard status == 200, let file else {
-                // the server says why in a line of its own (no footage of that time, too long a clip)
-                var why = status == 0 ? (error.isEmpty ? "The server did not answer." : error) : "The server answered \(status)."
-                if let file, let d = try? Data(contentsOf: file), d.count < 10_000,
-                   let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let e = j["error"] as? String { why = e }
-                if let file { try? fm.removeItem(at: file) }
-                return why
+            defer { if let file { try? fm.removeItem(at: file) } }
+            if !error.isEmpty { return error }
+            guard status == 200 else {
+                // Only read small server errors into memory.
+                if let file, let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 10_000,
+                   let d = try? Data(contentsOf: file),
+                   let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let e = j["error"] as? String { return e }
+                return status == 0 ? "The server did not answer." : "The server answered \(status)."
             }
+            guard let file else { return "The downloaded clip could not be kept on disk." }
             do {
-                if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-                try fm.moveItem(at: file, to: dest)
+                try VaultCursor.saveExport(file, mime: mime, to: dest)
                 return nil
             } catch {
-                try? fm.removeItem(at: file)
                 return error.localizedDescription
             }
         }
