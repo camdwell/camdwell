@@ -35,10 +35,10 @@ final class ReviewAskTests: XCTestCase {
 
     /// Day numbers follow the person's own midnight, not UTC's.
     func testDayUsesLocalMidnight() {
-        let sast = TimeZone(secondsFromGMT: 2 * 3600)!
-        let lateUTC = Date(timeIntervalSince1970: 86_400 * 20_000 - 3600)   // 23:00 UTC, 01:00 the next day in SAST
+        let ahead = TimeZone(secondsFromGMT: 2 * 3600)!
+        let lateUTC = Date(timeIntervalSince1970: 86_400 * 20_000 - 3600)   // 23:00 UTC, 01:00 the next day two hours ahead
         XCTAssertEqual(ReviewAsk.day(lateUTC, in: TimeZone(secondsFromGMT: 0)!), 19_999)
-        XCTAssertEqual(ReviewAsk.day(lateUTC, in: sast), 20_000)
+        XCTAssertEqual(ReviewAsk.day(lateUTC, in: ahead), 20_000)
     }
 }
 #endif
