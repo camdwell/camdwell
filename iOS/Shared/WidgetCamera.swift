@@ -4,8 +4,36 @@ import CamKit
 
 /// The folder the app and its widgets share (see `WidgetShelf`). nil where the system gives none.
 enum WidgetStore {
-    static let shelf: WidgetShelf? = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: WidgetShelf.group)
-        .map { WidgetShelf(folder: $0.appendingPathComponent("widget", isDirectory: true)) }
+    static let shelf: WidgetShelf? = {
+        #if os(macOS)
+        // A Mac app that was not signed for the shared folder (a build made without signing) would have macOS ask the
+        // person whether it may read another app's data: such a build leaves the folder alone and has no widgets.
+        guard signedForGroup else { return nil }
+        #endif
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: WidgetShelf.group)
+            .map { WidgetShelf(folder: $0.appendingPathComponent(folderName, isDirectory: true)) }
+    }()
+
+    /// The folder's name. On a Mac, a test copy of Camdwell (built under another name) is signed for the same shared
+    /// place as the real one, so it and its widget keep to a folder of their own and leave the real one's alone.
+    static let folderName: String = {
+        #if os(macOS)
+        var own = Bundle.main.bundleIdentifier ?? ""
+        if own.hasSuffix(".widgets") { own.removeLast(".widgets".count) }
+        return own == "com.stephentemkin.camdwell" ? "widget" : "widget-test"
+        #else
+        return "widget"
+        #endif
+    }()
+
+    #if os(macOS)
+    /// Whether this program's signature names the shared folder.
+    static let signedForGroup: Bool = {
+        guard let task = SecTaskCreateFromSelf(nil),
+              let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) as? [String] else { return false }
+        return groups.contains(WidgetShelf.group)
+    }()
+    #endif
 }
 
 /// A camera as a widget's settings offer it: its name and wall, read from the shared folder. No login, no address.

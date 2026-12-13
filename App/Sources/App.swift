@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lib.syncServers()               // a server's cameras, names and walls may have changed while Camdwell was closed
         lastServerSync = Date()
         keepAwakeIfNeeded()
+        WidgetFeed.shared.start(lib: lib)
         awakeTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.keepAwakeIfNeeded() }
         #if DEVTOOLS
         DevTest.remote = remote
@@ -66,11 +67,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window = w
             Monitor.shared.start(lib: lib, window: w)
         }
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     func applicationWillTerminate(_ n: Notification) { Monitor.shared.rest() }
+
+    /// A click on a camera's widget (camdwell://camera/<id>): the window comes forward with that camera shown large.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        #if DEVTOOLS
+        print("dev: asked to open \(urls.count) address(es)"); fflush(stdout)
+        #endif
+        guard let id = urls.lazy.compactMap({ WidgetShelf.camera(from: $0) }).first else { return }
+        // (the window comes forward even for a camera that has since been removed: a click should never do nothing)
+        show()
+        guard let cam = lib.cameras.first(where: { $0.id == id }) else { return }
+        if lib.group(of: cam) != lib.wall { lib.show(wall: lib.group(of: cam)) }
+        WallCommands.shared.ask = id
+        // the wall takes this up at once; if it is not on screen (the setup pages are), the click is let go, so that
+        // the camera does not open by itself much later
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if WallCommands.shared.ask == id { WallCommands.shared.ask = nil } }
+    }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { show() }
@@ -118,6 +136,8 @@ final class WallCommands: ObservableObject {
     /// Set once the "--open" launch argument has been acted on (a second window must not act on it again).
     static var opened = false
     @Published var open: SavedCamera?
+    /// A camera asked for from outside the window (its widget was clicked): the wall shows it large and clears this.
+    @Published var ask: UUID?
     /// True while the wall (not the setup pages) is on screen.
     @Published var shown = false
     var rename: (SavedCamera) -> Void = { _ in }
@@ -350,6 +370,14 @@ struct WallView: View {
         .onReceive(NotificationCenter.default.publisher(for: DevTest.recordingsNote)) { _ in showRecordings = true }
         #endif
         .onChange(of: enlarged) { _, cam in WallCommands.shared.open = cam }
+        .onReceive(WallCommands.shared.$ask) { id in
+            guard let id else { return }
+            DispatchQueue.main.async { WallCommands.shared.ask = nil }
+            guard let cam = lib.cameras.first(where: { $0.id == id }) else { return }
+            showEvents = false; showRecordings = false
+            renaming = nil; moving = nil; steering = nil; removing = nil; renamingWall = false
+            enlarged = cam
+        }
         .onDisappear { WallCommands.shared.shown = false; WallCommands.shared.open = nil }
         .confirmationDialog("Remove \(removing?.name ?? "this camera") from Camdwell?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { cam in
             Button("Remove", role: .destructive) { if enlarged?.id == cam.id { enlarged = nil }; FloatWindow.shared.closeIfShowing(cam.id); lib.remove(cam); removing = nil }
@@ -1069,6 +1097,20 @@ enum DevTest {
         // `--dev-clip <file>`: with `--dev-enlarge` and `--dev-lookback-ui`, marks twenty seconds from where the recording
         // is 24 s after launch and saves them to that file, as Start Here, End Here and Save Clip do.
         if let path = arg("--dev-clip") { DispatchQueue.main.asyncAfter(deadline: .now() + 24) { NotificationCenter.default.post(name: clipNote, object: path) } }
+        // `--dev-widget <camera name>`: that camera is treated as having a widget, so its picture is kept (it says so).
+        // `--dev-link-file <file>`: writes the address a click on each camera's widget opens, by camera name, so that a
+        // test can send one to this copy. `--dev-link-says <seconds>`: says then which camera is open large.
+        if let path = arg("--dev-link-file") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+                let links = Dictionary(lib.cameras.map { ($0.name, WidgetShelf.link($0.id.uuidString).absoluteString) }, uniquingKeysWith: { a, _ in a })
+                try? JSONSerialization.data(withJSONObject: links).write(to: URL(fileURLWithPath: path))
+            }
+        }
+        if let after = arg("--dev-link-says").flatMap({ Double($0) }) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0) { print("dev: link opened \(WallCommands.shared.open?.name ?? "nothing") on wall \(lib.wall)"); fflush(stdout) }
+            }
+        }
         // `--dev-recordings`: opens the Recordings window (it says what it listed)
         if args.contains("--dev-recordings") { DispatchQueue.main.asyncAfter(deadline: .now() + 10) { NotificationCenter.default.post(name: recordingsNote, object: nil) } }
         if let ago = arg("--dev-lookback-ui").flatMap({ Double($0) }) {

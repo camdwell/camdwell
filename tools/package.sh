@@ -20,6 +20,19 @@ xcodebuild -project Camdwell.xcodeproj -scheme Camdwell -configuration Release -
 APP="build-release/Build/Products/Release/Camdwell.app"
 [ -x "$APP/Contents/MacOS/Camdwell" ] || { echo "ERROR: the build failed, nothing was packaged"; exit 1; }
 codesign --verify --deep --strict "$APP" && echo "signature ok"
+# the widget: macOS runs it only if it is inside the app, sandboxed, and signed for the folder it shares with the app
+WID="$APP/Contents/PlugIns/CamdwellWidgets.appex"
+[ -d "$WID" ] || { echo "ERROR: the widget is not inside the app"; exit 1; }
+GROUP=$(sed -n 's/.*<string>\(.*group\.com\.stephentemkin\.camdwell\)<\/string>.*/\1/p' Camdwell.entitlements | head -1)
+WENT=$(mktemp); codesign -d --entitlements - --xml "$WID" > "$WENT" 2>/dev/null || true
+BOX=$(/usr/libexec/PlistBuddy -c "Print :com.apple.security.app-sandbox" "$WENT" 2>/dev/null || true)
+WGROUPS=$(/usr/libexec/PlistBuddy -c "Print :com.apple.security.application-groups" "$WENT" 2>/dev/null || true); rm -f "$WENT"
+[ "$BOX" = "true" ] || { echo "ERROR: the widget is not sandboxed"; exit 1; }
+{ [ -n "$GROUP" ] && echo "$WGROUPS" | grep -q "$GROUP"; } || { echo "ERROR: the widget is not signed for the shared folder"; exit 1; }
+codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q "$GROUP" || { echo "ERROR: the app is not signed for the shared folder"; exit 1; }
+# (Apple's notarisation refuses a part that was not built with the hardened runtime)
+codesign -dv "$WID" 2>&1 | grep -q "flags=.*runtime" || { echo "ERROR: the widget was not built with the hardened runtime"; exit 1; }
+echo "widget ok"
 if strings "$APP/Contents/MacOS/Camdwell" | grep -q -- "--dev-setup"; then echo "ERROR: test hooks are in the release build"; exit 1; fi
 VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
 OUT="../dist"; mkdir -p "$OUT"

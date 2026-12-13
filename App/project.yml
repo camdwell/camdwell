@@ -14,9 +14,18 @@ targets:
       - Sources
       - path: Resources/AppIcon.icns
         buildPhase: resources
+      # shared with the widget, and with the iPhone app
+      - path: ../iOS/Shared/WidgetCamera.swift
+        group: Shared
     dependencies:
       - package: CamKit
         product: CamKit
+      - target: CamdwellWidgets
+    # the folder the app and its widget share: camera names and last-seen pictures, never a login
+    entitlements:
+      path: Camdwell.entitlements
+      properties:
+        com.apple.security.application-groups: [264RG4C7C6.group.com.stephentemkin.camdwell]
     info:
       path: Info.plist
       properties:
@@ -26,6 +35,10 @@ targets:
         CFBundleVersion: "34"
         CFBundleIconFile: AppIcon
         NSHighResolutionCapable: true
+        # a click on a camera's widget: camdwell://camera/<id>
+        CFBundleURLTypes:
+          - CFBundleURLName: com.stephentemkin.camdwell
+            CFBundleURLSchemes: [camdwell]
         LSApplicationCategoryType: public.app-category.utilities
         NSLocalNetworkUsageDescription: Camdwell looks for cameras on your network and shows their video. Nothing leaves your network.
         NSAppTransportSecurity:
@@ -34,7 +47,9 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Camdwell
-        PRODUCT_BUNDLE_IDENTIFIER: com.stephentemkin.camdwell
+        # (CAMDWELL_BUNDLE_ID: a test copy is built under another name, and its widget's name must begin with the app's)
+        CAMDWELL_BUNDLE_ID: com.stephentemkin.camdwell
+        PRODUCT_BUNDLE_IDENTIFIER: $(CAMDWELL_BUNDLE_ID)
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "0.2"
         CURRENT_PROJECT_VERSION: "7"
@@ -44,3 +59,38 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         # test hooks (--dev-...); the release packaging step builds without this
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEVTOOLS
+  # A desktop and Notification Centre widget: a camera's last-seen picture (not live). macOS runs a widget only in
+  # its sandbox; it reads the shared folder and nothing else, and has no network.
+  CamdwellWidgets:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Widgets
+      - path: ../iOS/Shared/WidgetCamera.swift
+        group: Shared
+    dependencies:
+      - package: CamKit
+        product: CamKit
+    entitlements:
+      path: Widgets/CamdwellWidgets.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups: [264RG4C7C6.group.com.stephentemkin.camdwell]
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Camdwell
+        CFBundleShortVersionString: "0.5.16"
+        CFBundleVersion: "34"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        CAMDWELL_BUNDLE_ID: com.stephentemkin.camdwell
+        PRODUCT_BUNDLE_IDENTIFIER: $(CAMDWELL_BUNDLE_ID).widgets
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Apple Development"
+        DEVELOPMENT_TEAM: 264RG4C7C6
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES

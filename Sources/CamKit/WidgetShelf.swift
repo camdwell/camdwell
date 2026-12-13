@@ -5,8 +5,13 @@ import Foundation
 /// picture with the time it was taken. A widget is not live: it shows the last picture the app itself saw.
 /// Plain files and values only, so the rules can be tested anywhere.
 public struct WidgetShelf: Sendable {
-    /// The shared folder's name with Apple (an App Group).
+    /// The shared folder's name with Apple (an App Group). On a Mac, an app that is not from the App Store names its
+    /// group after its developer team, which is what lets macOS hand the folder over without asking the person.
+    #if os(macOS)
+    public static let group = "264RG4C7C6.group.com.stephentemkin.camdwell"
+    #else
     public static let group = "group.com.stephentemkin.camdwell"
+    #endif
     /// The widget's kind, as the system knows it.
     public static let kind = "CameraWidget"
     /// The Lock Screen widget's kind: a way in to a camera, without a picture, so no picture is kept for it.

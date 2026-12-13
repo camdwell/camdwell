@@ -10,6 +10,7 @@
 		05EB60000B8F71C5DEBF6FFB /* LivePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0B9552897CCA97598FBA50 /* LivePlayer.swift */; };
 		1BF4EBBBF5B2782DB4C18788 /* ServerSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51FF7D185A563CA41E38A497 /* ServerSettings.swift */; };
 		3034C3BFA381A5FAF32FE2BE /* Sound.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD1F049EC92E37175CAC6705 /* Sound.swift */; };
+		308C728B94139F56613948EF /* WidgetCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 780B888DD45EDEBD678DDB68 /* WidgetCamera.swift */; };
 		35B62C39035F49178F8574FC /* ServerStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97534F989398352F152D87D1 /* ServerStream.swift */; };
 		35CE12F93E9E459CB5D5C69A /* CamKit in Frameworks */ = {isa = PBXBuildFile; productRef = 85D9B1D9F81B00B1D9138182 /* CamKit */; };
 		486E255A639F3929F659E858 /* ServerLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C21C346A394A17EA10E768F /* ServerLink.swift */; };
@@ -17,21 +18,51 @@
 		56F378F2A0F3CF3EEDCF057B /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81909ADDC0900070A157826 /* App.swift */; };
 		585C3FA2BBDF64BF083461EF /* LookBack.swift in Sources */ = {isa = PBXBuildFile; fileRef = F94F6AA82EB13C9B06071271 /* LookBack.swift */; };
 		6BBE01B2C896E08264F98BD3 /* SetupModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E0E8DAAF2271D58C519AA5F /* SetupModel.swift */; };
+		71721627BCC5EE69E14D4DC7 /* WidgetCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 780B888DD45EDEBD678DDB68 /* WidgetCamera.swift */; };
 		7CB5E23C7DF9821065A36A35 /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59B00916D726E01815034BB8 /* Remote.swift */; };
 		7E0EDA160594C20C3BCE2AD5 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EDA5842410CB6ACF19552FE /* Recorder.swift */; };
+		82E13A77FF05612E8E472679 /* CameraWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7F691FBA8B6D758DC80D610 /* CameraWidget.swift */; };
 		8A0FEC4D9A3FFC4D9E1C854D /* Monitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C46102784D6B1DE325A27D3 /* Monitor.swift */; };
 		9CAB912EA886B97CBBD4F6F3 /* PTZ.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B3F41CC091A7A0C5BD94E28 /* PTZ.swift */; };
+		A372365E6B271900EBEE97A3 /* WidgetFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC6E5B52AEE63076D5A643FE /* WidgetFeed.swift */; };
 		A8ED2655CE703F434D3944ED /* Snapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8953D5F9C5C53BB470B5F3CB /* Snapshot.swift */; };
 		AB51BFBEFCFB6566FC11407D /* Recordings.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFFAA1D1E40DB759307215B4 /* Recordings.swift */; };
 		ADF137FAE7733E9D2A915613 /* Float.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E84108CBAFE92E5A94F28C0 /* Float.swift */; };
 		B217778756414859303DB03C /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43FEF972C84909BC2486EB2 /* Store.swift */; };
 		B42AF15A3586B09B78C95344 /* WebServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DC17CF2F81C107E4A58A58E /* WebServer.swift */; };
 		DD686EFDD84567C6CC8B0AE4 /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E82DBB43600B103C1B62E0D /* Timeline.swift */; };
+		E94799779489B9A08D09E682 /* CamKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4EF309DE25994CABF42F8C10 /* CamKit */; };
 		EF3FE4A83709631805CBE957 /* Detection.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA96F37AAD16F369D1B5BCF6 /* Detection.swift */; };
 		F5B1190F55281D15A453B9DA /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 6E3AD78B59736BD1688B28FA /* AppIcon.icns */; };
+		F83FE7F8E0FE69D74026BFD0 /* CamdwellWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AB2C13F5D7456B34EE66E276 /* CamdwellWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		549D94A100494BE335BBF7B2 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = ECCD4D3C99003A8E23240DAF /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4522F3456A8F39B4458A9D70;
+			remoteInfo = CamdwellWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		D038A6169E03D7F6BEAE7636 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F83FE7F8E0FE69D74026BFD0 /* CamdwellWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		181208B988E7CAB503748181 /* CamdwellWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CamdwellWidgets.entitlements; sourceTree = "<group>"; };
 		1E0E8DAAF2271D58C519AA5F /* SetupModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupModel.swift; sourceTree = "<group>"; };
 		1E84108CBAFE92E5A94F28C0 /* Float.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Float.swift; sourceTree = "<group>"; };
 		21F3872D79D909DAB47DD7CC /* Setup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Setup.swift; sourceTree = "<group>"; };
@@ -45,13 +76,18 @@
 		5E0B9552897CCA97598FBA50 /* LivePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePlayer.swift; sourceTree = "<group>"; };
 		5E82DBB43600B103C1B62E0D /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
 		6E3AD78B59736BD1688B28FA /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
+		780B888DD45EDEBD678DDB68 /* WidgetCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WidgetCamera.swift; path = ../iOS/Shared/WidgetCamera.swift; sourceTree = "<group>"; };
 		7C21C346A394A17EA10E768F /* ServerLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerLink.swift; sourceTree = "<group>"; };
 		8953D5F9C5C53BB470B5F3CB /* Snapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Snapshot.swift; sourceTree = "<group>"; };
 		8EDA5842410CB6ACF19552FE /* Recorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recorder.swift; sourceTree = "<group>"; };
 		97534F989398352F152D87D1 /* ServerStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerStream.swift; sourceTree = "<group>"; };
+		AB2C13F5D7456B34EE66E276 /* CamdwellWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CamdwellWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B43FEF972C84909BC2486EB2 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
+		CAB52FB091466A0D19EEB017 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		DD1F049EC92E37175CAC6705 /* Sound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sound.swift; sourceTree = "<group>"; };
+		E7F691FBA8B6D758DC80D610 /* CameraWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraWidget.swift; sourceTree = "<group>"; };
 		E81909ADDC0900070A157826 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		EC6E5B52AEE63076D5A643FE /* WidgetFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetFeed.swift; sourceTree = "<group>"; };
 		F94F6AA82EB13C9B06071271 /* LookBack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookBack.swift; sourceTree = "<group>"; };
 		FA96F37AAD16F369D1B5BCF6 /* Detection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Detection.swift; sourceTree = "<group>"; };
 		FFFAA1D1E40DB759307215B4 /* Recordings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recordings.swift; sourceTree = "<group>"; };
@@ -63,6 +99,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				35CE12F93E9E459CB5D5C69A /* CamKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FFFD31D8352999E27069E179 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E94799779489B9A08D09E682 /* CamKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -81,6 +125,7 @@
 			isa = PBXGroup;
 			children = (
 				264196EB879D8F5B7E7E41B2 /* Camdwell.app */,
+				AB2C13F5D7456B34EE66E276 /* CamdwellWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -91,6 +136,24 @@
 				4F52E88A6A0533C5212F0DD9 /* claude-camdwell */,
 			);
 			name = Packages;
+			sourceTree = "<group>";
+		};
+		81F597475B27CDD69415F596 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				780B888DD45EDEBD678DDB68 /* WidgetCamera.swift */,
+			);
+			name = Shared;
+			sourceTree = "<group>";
+		};
+		A307723F3C12D55642C00CED /* Widgets */ = {
+			isa = PBXGroup;
+			children = (
+				181208B988E7CAB503748181 /* CamdwellWidgets.entitlements */,
+				E7F691FBA8B6D758DC80D610 /* CameraWidget.swift */,
+				CAB52FB091466A0D19EEB017 /* Info.plist */,
+			);
+			path = Widgets;
 			sourceTree = "<group>";
 		};
 		C54A3D35BA6FD59E19FFA26D /* Sources */ = {
@@ -116,6 +179,7 @@
 				B43FEF972C84909BC2486EB2 /* Store.swift */,
 				5E82DBB43600B103C1B62E0D /* Timeline.swift */,
 				3DC17CF2F81C107E4A58A58E /* WebServer.swift */,
+				EC6E5B52AEE63076D5A643FE /* WidgetFeed.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -125,7 +189,9 @@
 			children = (
 				61800B0E24DD253FE0CC7D4E /* Packages */,
 				1B1389E45E5A1138DD513A6E /* Resources */,
+				81F597475B27CDD69415F596 /* Shared */,
 				C54A3D35BA6FD59E19FFA26D /* Sources */,
+				A307723F3C12D55642C00CED /* Widgets */,
 				4BE18D9484226A362C884F0C /* Products */,
 			);
 			sourceTree = "<group>";
@@ -140,10 +206,12 @@
 				209A3E8FC20372A38E8A2565 /* Sources */,
 				B0C4B59C176A4F546615086B /* Resources */,
 				6C59C561365EDB658A922CC5 /* Frameworks */,
+				D038A6169E03D7F6BEAE7636 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				81DE5F95624BE30B96E4A41B /* PBXTargetDependency */,
 			);
 			name = Camdwell;
 			packageProductDependencies = (
@@ -152,6 +220,25 @@
 			productName = Camdwell;
 			productReference = 264196EB879D8F5B7E7E41B2 /* Camdwell.app */;
 			productType = "com.apple.product-type.application";
+		};
+		4522F3456A8F39B4458A9D70 /* CamdwellWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EB998266F960E07F8D82591A /* Build configuration list for PBXNativeTarget "CamdwellWidgets" */;
+			buildPhases = (
+				6EB4600DFA609457B4B685C3 /* Sources */,
+				FFFD31D8352999E27069E179 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CamdwellWidgets;
+			packageProductDependencies = (
+				4EF309DE25994CABF42F8C10 /* CamKit */,
+			);
+			productName = CamdwellWidgets;
+			productReference = AB2C13F5D7456B34EE66E276 /* CamdwellWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -163,6 +250,10 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					06F6A94DA78DED85356220A3 = {
+						DevelopmentTeam = 264RG4C7C6;
+						ProvisioningStyle = Manual;
+					};
+					4522F3456A8F39B4458A9D70 = {
 						DevelopmentTeam = 264RG4C7C6;
 						ProvisioningStyle = Manual;
 					};
@@ -186,6 +277,7 @@
 			projectRoot = "";
 			targets = (
 				06F6A94DA78DED85356220A3 /* Camdwell */,
+				4522F3456A8F39B4458A9D70 /* CamdwellWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -226,10 +318,29 @@
 				B217778756414859303DB03C /* Store.swift in Sources */,
 				DD686EFDD84567C6CC8B0AE4 /* Timeline.swift in Sources */,
 				B42AF15A3586B09B78C95344 /* WebServer.swift in Sources */,
+				71721627BCC5EE69E14D4DC7 /* WidgetCamera.swift in Sources */,
+				A372365E6B271900EBEE97A3 /* WidgetFeed.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6EB4600DFA609457B4B685C3 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				82E13A77FF05612E8E472679 /* CameraWidget.swift in Sources */,
+				308C728B94139F56613948EF /* WidgetCamera.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		81DE5F95624BE30B96E4A41B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4522F3456A8F39B4458A9D70 /* CamdwellWidgets */;
+			targetProxy = 549D94A100494BE335BBF7B2 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		30229C8BDA51389300DAA13B /* Release */ = {
@@ -292,6 +403,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CAMDWELL_BUNDLE_ID = com.stephentemkin.camdwell;
+				CODE_SIGN_ENTITLEMENTS = Camdwell.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -304,7 +417,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 0.2;
-				PRODUCT_BUNDLE_IDENTIFIER = com.stephentemkin.camdwell;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CAMDWELL_BUNDLE_ID)";
 				PRODUCT_NAME = Camdwell;
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEVTOOLS;
@@ -312,10 +425,35 @@
 			};
 			name = Release;
 		};
+		D2C844C88EB0E825BC582BC7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CAMDWELL_BUNDLE_ID = com.stephentemkin.camdwell;
+				CODE_SIGN_ENTITLEMENTS = Widgets/CamdwellWidgets.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = 264RG4C7C6;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CAMDWELL_BUNDLE_ID).widgets";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
 		E1B2D4410A52CCA5B2291FA0 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CAMDWELL_BUNDLE_ID = com.stephentemkin.camdwell;
+				CODE_SIGN_ENTITLEMENTS = Camdwell.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -328,7 +466,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 0.2;
-				PRODUCT_BUNDLE_IDENTIFIER = com.stephentemkin.camdwell;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CAMDWELL_BUNDLE_ID)";
 				PRODUCT_NAME = Camdwell;
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEVTOOLS;
@@ -399,6 +537,29 @@
 			};
 			name = Debug;
 		};
+		E900ECF2870A8F97A660CB88 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CAMDWELL_BUNDLE_ID = com.stephentemkin.camdwell;
+				CODE_SIGN_ENTITLEMENTS = Widgets/CamdwellWidgets.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = 264RG4C7C6;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CAMDWELL_BUNDLE_ID).widgets";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -420,6 +581,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		EB998266F960E07F8D82591A /* Build configuration list for PBXNativeTarget "CamdwellWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D2C844C88EB0E825BC582BC7 /* Debug */,
+				E900ECF2870A8F97A660CB88 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -430,6 +600,10 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		4EF309DE25994CABF42F8C10 /* CamKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CamKit;
+		};
 		85D9B1D9F81B00B1D9138182 /* CamKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CamKit;
