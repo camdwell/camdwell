@@ -210,7 +210,7 @@ Monitor mode: Settings (the gear), Monitor mode. The wall's buttons go away afte
 
 Saving a clip needs recorded footage, which the demonstration cameras do not have; it is used with a recorder or a Camdwell server on the user's own network.
 
-### What to Test (TestFlight, build 31; in Me and Public beta since 13 Dec 15:35)
+### What to Test (TestFlight, build 31; in Me and Public beta since 13 Dec 15:28)
 New in this build: monitor mode (Settings, Monitor mode) for a device left showing your cameras; saving a clip while looking back (Start Here, End Here, Save Clip); picture in picture (the new button at the top right of a camera's large view); and Home Screen and Lock Screen widgets (add "Camera Picture" or "Open Camera" from Camdwell). Please tell us what happens on your device, with its model, especially: a camera that will not float or stops when floating, a widget that stays empty or shows an old picture, and a clip that does not save.
 
 ### Media on the 1.0.20 page
