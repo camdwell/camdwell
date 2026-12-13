@@ -10,6 +10,8 @@ struct CamdwellApp: App {
     @Environment(\.scenePhase) private var phase
     @AppStorage("keepAwake") private var keepAwake = true
     @AppStorage("lockOnOpen") private var lockOnOpen = false
+    /// Monitor mode keeps the screen on whatever Keep the Screen On says.
+    @AppStorage("monitorMode") private var monitor = false
     /// The opening screen is shown once, when the app starts; not each time it comes back to the front.
     @State private var opening = true
 
@@ -31,9 +33,10 @@ struct CamdwellApp: App {
             // iOS cuts an app's connections while it is in the background: ask every picture on screen again on return
             if now == .active { for p in Players.wall.values { p.wake() }; Players.enlarged?()?.wake() }
             // a camera wall is watched, not touched: the screen stays on while Camdwell is in front, unless switched off in Settings
-            UIApplication.shared.isIdleTimerDisabled = keepAwake && now == .active
+            UIApplication.shared.isIdleTimerDisabled = (keepAwake || monitor) && now == .active
         }
-        .onChange(of: keepAwake) { _, on in UIApplication.shared.isIdleTimerDisabled = on && phase == .active }
+        .onChange(of: keepAwake) { _, on in UIApplication.shared.isIdleTimerDisabled = (on || monitor) && phase == .active }
+        .onChange(of: monitor) { _, on in UIApplication.shared.isIdleTimerDisabled = (on || keepAwake) && phase == .active }
     }
 
     /// Snapshots and videos made for sharing are kept in the temporary folder; those more than a day old are cleared out.
@@ -65,6 +68,8 @@ struct RootView: View {
     /// The camera last shown large, so closing it can count as a time Camdwell was used.
     @State private var lastLarge: SavedCamera?
     @Environment(\.requestReview) private var requestReview
+    /// Monitor mode: takes the buttons away while the wall is only being watched.
+    @ObservedObject private var watch = Monitor.shared
 
     @AppStorage("tilesAcross") private var across = 0
     /// A phone's screen is too narrow for more than four tiles side by side to be read.
@@ -78,6 +83,7 @@ struct RootView: View {
             }
             .background(Color.black)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(watch.hidden ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     if !lib.cameras.isEmpty {
@@ -119,6 +125,8 @@ struct RootView: View {
                 }
             }
         }
+        .statusBarHidden(watch.hidden)
+        .persistentSystemOverlays(watch.hidden ? .hidden : .automatic)
         .sheet(item: $panel) { p in
             switch p {
             case .find: FindScreen(model: setup).lockCovered()
@@ -138,7 +146,11 @@ struct RootView: View {
         .onChange(of: enlarged) { _, c in if let c { lastLarge = c } }
         .onChange(of: router.wall) { _, _ in takeRoute() }
         .onChange(of: router.camera) { _, _ in takeRoute() }
+        // monitor mode leaves the wall as it is while something is open over it, and gives each wall its full turn
+        .onChange(of: panel != nil || enlarged != nil || renamingWall) { _, busy in watch.rootBusy = busy }
+        .onChange(of: lib.wall) { _, _ in watch.wallChanged() }
         .onAppear {
+            Monitor.shared.start(lib: lib)
             takeRoute()          // a request that came before this view was there (the app was started by it) has no change to wait for
             Plus.shared.start()
             RootView.syncServers(lib)
@@ -225,6 +237,9 @@ struct WallScreen: View {
     @State private var buying = false
     @ObservedObject private var plus = Plus.shared
     @State private var text = ""
+    @ObservedObject private var watch = Monitor.shared
+    /// A question or a panel of this wall's is open (monitor mode then leaves the wall as it is).
+    private var busy: Bool { renaming != nil || moving != nil || removing != nil || steering != nil || signing != nil || buying }
     /// How many tiles sit side by side; 0 lets the width of the screen decide.
     @AppStorage("tilesAcross") private var across = 0
     private var columns: [GridItem] {
@@ -243,7 +258,8 @@ struct WallScreen: View {
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(lib.visible) { cam in
                     WallTile(cam: cam, tick: tick)
-                        .onTapGesture { if locked(cam) { buying = true } else { enlarged = cam } }
+                        // the touch that brings monitor mode's buttons back opens nothing
+                        .onTapGesture { if watch.waking { return }; if locked(cam) { buying = true } else { enlarged = cam } }
                         .contextMenu {
                             Button { text = cam.name; renaming = cam } label: { Label("Rename", systemImage: "pencil") }
                             Menu {
@@ -284,13 +300,16 @@ struct WallScreen: View {
                 }
             }
             .padding(8)
-            Text(summary).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 16)
-            if !lib.visible.isEmpty {
+            // a wall that is only being watched (monitor mode) says nothing under its tiles unless a camera is not connected
+            if !watch.hidden || lib.offline > 0 { Text(summary).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 16) }
+            if !lib.visible.isEmpty, !watch.hidden {
                 Text("Touch and hold a camera to rename, move or remove it.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 14)
             }
         }
         .refreshable { for p in Players.wall.values { p.wake() }; RootView.syncServers(lib); try? await Task.sleep(nanoseconds: 800_000_000) }
+        .scrollIndicators(watch.hidden ? .hidden : .automatic)
+        .onChange(of: busy) { _, b in watch.wallBusy = b }
         .sheet(item: $steering) { cam in PTZSetupForm(cam: cam) { steering = nil }.environmentObject(lib).lockCovered() }
         .sheet(item: $signing) { cam in ChangeLoginForm(cam: cam).environmentObject(lib).lockCovered() }
         .sheet(isPresented: $buying) { PlusScreen().lockCovered() }

@@ -323,6 +323,7 @@ struct SettingsScreen: View {
     @ObservedObject private var plus = Plus.shared
     @AppStorage("keepAwake") private var keepAwake = true
     @AppStorage("lockOnOpen") private var lockOnOpen = false
+    @AppStorage("monitorMode") private var monitor = false
     @ObservedObject private var gate = Gate.shared
     @State private var exported: URL?
 
@@ -367,7 +368,8 @@ struct SettingsScreen: View {
                 }
                 Section {
                     Toggle("Keep the Screen On", isOn: $keepAwake)
-                } footer: { Text("While Camdwell is in front the screen does not dim or lock by itself.") }
+                } footer: { Text(monitor ? "Monitor mode is on, so the screen stays on whatever this says." : "While Camdwell is in front the screen does not dim or lock by itself.") }
+                MonitorSettings()
                 Section {
                     Toggle("Lock Camdwell", isOn: $lockOnOpen)
                 } footer: {
