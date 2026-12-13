@@ -8,7 +8,13 @@ import CamKit
 /// Used on the main thread only.
 final class PiP: NSObject, ObservableObject, AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
     /// Whether this device can float a picture at all (the button is not shown where it cannot).
-    static var supported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
+    static var supported: Bool {
+        #if DEVTOOLS
+        // `--dev-pip-show`: the button is drawn where the device cannot float (an iPhone simulator), to look at the layout
+        if DevTest.args.contains("--dev-pip-show") { return true }
+        #endif
+        return AVPictureInPictureController.isPictureInPictureSupported()
+    }
     /// The large view's, for the app to ask as it leaves the front (see `Away`).
     static weak var current: PiP?
 

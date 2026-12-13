@@ -299,10 +299,13 @@ struct EnlargedScreen: View {
     }
 
     private var header: some View {
-        // a narrow screen can have five round buttons here: they sit closer, so the camera's name keeps its room
-        HStack(spacing: horizontal == .compact ? 8 : 12) {
+        // A narrow screen can have five round buttons here. They are drawn a little smaller and sit closer, each still
+        // taking touches over the full 44 points, so the camera's name keeps the room it had with four.
+        let tight = horizontal == .compact && PiP.supported
+        let dot: CGFloat = tight ? 40 : 44
+        return HStack(spacing: tight ? 2 : 12) {
             if !filling {
-                Button { dismiss() } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)).frame(width: 44, height: 44).background(.white.opacity(0.12), in: .circle) }
+                Button { dismiss() } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)).frame(width: dot, height: dot).background(.white.opacity(0.12), in: .circle).frame(width: 44, height: 44).contentShape(.rect) }
                     .accessibilityLabel("Back to all cameras").keyboardShortcut(.cancelAction)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -314,11 +317,12 @@ struct EnlargedScreen: View {
                         .accessibilityLabel("Stream: \(streamWords)")
                 }
             }
+            .padding(.leading, tight ? 6 : 0)
             Spacer()
             if player.hasSound {
                 Button { sound.toggle() } label: {
-                    Image(systemName: sound ? "speaker.wave.2.fill" : "speaker.slash.fill").font(.title3).frame(width: 44, height: 44)
-                        .background(sound ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle)
+                    Image(systemName: sound ? "speaker.wave.2.fill" : "speaker.slash.fill").font(.title3).frame(width: dot, height: dot)
+                        .background(sound ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .accessibilityLabel(sound ? "Sound is on. Turn it off" : "Sound is off. Turn it on")
                 if sound {
@@ -328,8 +332,8 @@ struct EnlargedScreen: View {
                         enhanceOn.toggle()
                         if enhanceOn, !enhanceShown { enhanceShown = true; enhancing = true }
                     } label: {
-                        Image(systemName: "waveform").font(.title3).frame(width: 44, height: 44)
-                            .background(enhanceOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle)
+                        Image(systemName: "waveform").font(.title3).frame(width: dot, height: dot)
+                            .background(enhanceOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
                     }
                     .accessibilityLabel(enhanceOn ? "Sound enhancer is on. Turn it off" : "Sound enhancer is off. Turn it on")
                     .sheet(isPresented: $enhancing) {
@@ -339,15 +343,15 @@ struct EnlargedScreen: View {
             }
             if PiP.supported {
                 Button { pip.toggle() } label: {
-                    Image(systemName: pip.state.floating ? "pip.exit" : "pip.enter").font(.title3).frame(width: 44, height: 44)
-                        .background(pip.state.floating ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle)
+                    Image(systemName: pip.state.floating ? "pip.exit" : "pip.enter").font(.title3).frame(width: dot, height: dot)
+                        .background(pip.state.floating ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .disabled(!player.live && !pip.state.floating)
                 .accessibilityLabel(pip.state.floating ? "The camera is floating. Bring it back" : "Float the camera over other apps")
                 .accessibilityHint(player.live || pip.state.floating ? "" : "Available once the camera is playing.")
             }
             if !filling {
-                Button { withAnimation { full = true; bare = false } } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.title3).frame(width: 44, height: 44).background(.white.opacity(0.12), in: .circle) }
+                Button { withAnimation { full = true; bare = false } } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.title3).frame(width: dot, height: dot).background(.white.opacity(0.12), in: .circle).frame(width: 44, height: 44).contentShape(.rect) }
                     .accessibilityLabel("Fill the screen with the picture")
             }
         }
