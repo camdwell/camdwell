@@ -36,6 +36,9 @@ final class WidgetFeed {
         lib.$cameras.dropFirst().debounce(for: .seconds(1), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in self?.sync() }.store(in: &watching)
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
+        // (coming back to Camdwell from the desktop, where a widget may just have been added or given its camera)
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in self?.sync() }.store(in: &watching)
         // a moment after the wall is up, so that there are pictures to take
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             #if DEVTOOLS
@@ -45,11 +48,11 @@ final class WidgetFeed {
         }
     }
 
-    /// Every half minute a picture that is due is taken; every five minutes the system is asked again which cameras
-    /// have a widget, since one may have been added or taken away on the desktop meanwhile.
+    /// Every half minute a picture that is due is taken; every minute the system is asked again which cameras have a
+    /// widget, since one may have been added, given another camera or taken away on the desktop meanwhile.
     private func tick() {
         sweeps += 1
-        if sweeps % 10 == 0 { sync() } else { sweep() }
+        if sweeps % 2 == 0 { sync() } else { sweep() }
     }
 
     /// Brings the shared folder into step with the camera list, asks the system which cameras have a widget, removes
