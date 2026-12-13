@@ -40,9 +40,10 @@ report what does not work, especially from other brands.
 - **Snapshots and sharing.** Save or share the picture as it is now from the large view (Mac app, web page, iPhone);
   the iPhone app also saves a video of what is shown to Photos, exactly as the camera sent it.
 - **Save a clip while looking back.** On the server's web page, Save clip gives up to an hour of full-quality
-  footage as one file. On iPhone and iPad (from version 1.0.20), mark Start Here and End Here while looking back,
-  then Save Clip: the clip goes to Photos and can be shared. A Camdwell server hands over its full-quality recording
-  in moments, up to an hour; footage from a recorder is saved as it plays, up to ten minutes.
+  footage as one file. In the Mac app (from version 0.5.17) and on iPhone and iPad (from version 1.0.20), mark Start
+  Here and End Here while looking back, then Save Clip: the Mac saves an MP4 file where you choose, the iPhone and
+  iPad save to Photos. A Camdwell server hands over its full-quality recording in moments, up to an hour. On iPhone
+  and iPad, footage from a recorder is saved as it plays, up to ten minutes.
 - **From one camera to the next.** With a camera open large, move to the one before or after it on the wall: swipe
   sideways on iPhone and iPad, press the left and right arrow keys in the Mac app and on the web page. Past the last
   camera comes the first. (In the Mac app the timeline's ten-second steps take Shift while a camera is open.)
@@ -51,15 +52,20 @@ report what does not work, especially from other brands.
   picture and how much data it uses, for example "HD · 2560×1440 · 5.8 Mbit/s". The choice is kept from one camera
   to the next. A stream that does not arrive gives way to the other, and the view says so.
 - **Tiles your way.** Let Camdwell fit every camera on the screen, or choose how many sit side by side.
-- **Monitor mode (iPhone and iPad, from version 1.0.20).** For a device left showing your cameras, such as a spare
-  iPad on a charger: after a few seconds without a touch the wall's buttons go away until you touch the screen, the
-  screen stays on, the walls can take turns by themselves and the screen can dim at night. Settings, Monitor mode.
-- **Picture in picture (iPhone and iPad, from version 1.0.20).** A button in a camera's large view floats it in a
-  small window over your other apps. In Settings it can float by itself when you leave Camdwell. A floating camera
-  stays connected until its window is closed.
-- **Widgets (iPhone and iPad, from version 1.0.20).** A Home Screen widget shows a camera's latest picture, its name
-  and the time the picture was taken; tap it to open the camera. A widget is not live: it shows the picture from when
-  Camdwell last showed that camera, and says how old it is. A Lock Screen widget opens a camera and shows no picture.
+- **Monitor mode.** For a screen left showing your cameras: a spare iPad on a charger, a Mac behind a screen on the
+  wall, or a browser on any tablet. After a few seconds without a touch the buttons go away until you touch the
+  screen or move the pointer, the screen stays on, the walls can take turns by themselves and the picture can dim at
+  night. On iPhone and iPad (from version 1.0.20) and in the Mac app (from version 0.5.17) it is in Settings; on the
+  web page (from server 0.5.6) it is the Monitor button.
+- **A floating camera.** A button in a camera's large view floats it in a small window over your other apps: picture
+  in picture on iPhone and iPad (from version 1.0.20), a small window of its own in the Mac app (from version
+  0.5.17), and the browser's floating window on the web page (from server 0.5.6, in browsers that have one). A
+  floating camera stays connected until its window is closed.
+- **Widgets.** A widget shows a camera's latest picture, its name and the time the picture was taken; touch or click
+  it to open the camera. On the Home Screen of an iPhone or iPad (from version 1.0.20), and on the desktop or in
+  Notification Centre on a Mac (from version 0.5.17). A widget is not live: it shows the picture from when Camdwell
+  last showed that camera, and says how old it is. On iPhone and iPad a Lock Screen widget opens a camera and shows
+  no picture.
 - **Turn and zoom through a relay.** A camera shown through a relay or a recorder can be given its own address and
   login (right-click or long-press its tile, Turn and Zoom…), so its controls and saved views work in the Mac and
   iPhone apps.
