@@ -41,6 +41,10 @@
 	<string>Camdwell looks for cameras on your network and shows their video. It talks only to your cameras, and to your own Camdwell server if you set one up.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Camdwell saves the snapshots and videos you take of your cameras to Photos. It never reads your library.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

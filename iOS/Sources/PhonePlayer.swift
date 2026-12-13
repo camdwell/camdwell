@@ -190,11 +190,30 @@ final class LivePlayer: ObservableObject {
         q.async { if self.client == nil, self.server == nil, self.demo == nil, self.url != nil { self.failures = 0; self.connect() } }
     }
 
+    /// Lets go of the camera while the app is not in front and nobody can see this picture, without forgetting what
+    /// it plays: `wake` connects again. A video being saved ends here and is kept.
+    func rest() {
+        q.async {
+            guard self.url != nil, !self.asleep else { return }
+            self.asleep = true
+            self.gen += 1
+            self.client?.stop(); self.client = nil
+            self.server?.stop(); self.server = nil
+            self.demo?.stop(); self.demo = nil
+            self.serverAudio?.stop(); self.serverAudio = nil
+            if self.clip != nil { self.endClip(nil) }
+            self.sound.stop()
+            DispatchQueue.main.async { self.live = false }
+        }
+    }
+    /// Set by `rest` until the next connection (player's queue).
+    private var asleep = false
+
     /// Connects again at once (the app came back to the front: its connections were cut while it was away).
     /// A picture that is still arriving is left alone (the app was only covered for a moment), and so is a refused login.
     func wake() {
         q.async {
-            guard let u = self.url, CACurrentMediaTime() - self.lastPicture > 3 else { return }
+            guard let u = self.url, self.asleep || CACurrentMediaTime() - self.lastPicture > 3 else { return }
             // a refusal stands until the login is seen to work elsewhere (Try Again in the large view, a changed login)
             if self.refusedLogin {
                 guard u.scheme == "rtsp", !LivePlayer.refused(LivePlayer.key(u, self.creds)) else { return }
@@ -228,6 +247,7 @@ final class LivePlayer: ObservableObject {
 
     private func connect() {
         gen += 1
+        asleep = false
         let g = gen
         client?.stop(); client = nil
         server?.stop(); server = nil

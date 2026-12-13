@@ -30,6 +30,9 @@ struct CamdwellApp: App {
             // with the lock switched on, leaving the app locks it; coming back asks for Face ID, Touch ID or the passcode
             if now == .background, lockOnOpen { gate.locked = true }
             if now == .active, lockOnOpen, gate.locked { gate.unlock() }
+            // Away from the front every picture lets go of its camera, except one floating in its own window.
+            if now == .background { Away.left() }
+            if now == .active { Away.back() }
             // iOS cuts an app's connections while it is in the background: ask every picture on screen again on return
             if now == .active { for p in Players.wall.values { p.wake() }; Players.enlarged?()?.wake() }
             // a camera wall is watched, not touched: the screen stays on while Camdwell is in front, unless switched off in Settings

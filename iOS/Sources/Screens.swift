@@ -370,6 +370,7 @@ struct SettingsScreen: View {
                     Toggle("Keep the Screen On", isOn: $keepAwake)
                 } footer: { Text(monitor ? "Monitor mode is on, so the screen stays on whatever this says." : "While Camdwell is in front the screen does not dim or lock by itself.") }
                 MonitorSettings()
+                PiPSettings()
                 Section {
                     Toggle("Lock Camdwell", isOn: $lockOnOpen)
                 } footer: {

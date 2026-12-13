@@ -46,6 +46,10 @@ struct EnlargedScreen: View {
     /// Moves to the next camera on the wall (1) or the one before (-1).
     var step: (Int) -> Void = { _ in }
     @StateObject private var player = LivePlayer()
+    /// This camera in a floating window over other apps.
+    @StateObject private var pip = PiP()
+    @AppStorage("pipAuto") private var pipAuto = false
+    @AppStorage("lockOnOpen") private var lockOnOpen = false
     @AppStorage("sound") private var sound = false
     /// This camera's own Enhance switch (kept by `EnhanceSwitch`).
     @State private var enhanceOn = false
@@ -197,7 +201,17 @@ struct EnlargedScreen: View {
             player.soundOn = sound; player.enhanceFor = cam.id.uuidString
             Players.enlarged = { [weak player] in player }
             playLive()
+            // with Lock Camdwell on a camera never floats by itself: only the button puts one in view while locked
+            pip.attach(player.layer, auto: FloatState.byItself(setting: pipAuto, locks: lockOnOpen))
+            pip.onPlaying = { playing in
+                // the window's pause and play: a recording is held and carried on as by its own button; a live picture
+                // lets go of its camera and takes it up again
+                if recorded { if playing { resume() } else { pause() } }
+                else if playing { player.wake() } else { player.rest() }
+            }
         }
+        .onChange(of: pipAuto) { _, on in pip.attach(player.layer, auto: FloatState.byItself(setting: on, locks: lockOnOpen)) }
+        .onChange(of: lockOnOpen) { _, locks in pip.attach(player.layer, auto: FloatState.byItself(setting: pipAuto, locks: locks)) }
         .onChange(of: sound) { _, on in player.soundOn = on }
         // Once this view's own picture is here the tile's is let go: many cameras serve only two or three viewers at a
         // time, and a phone on mobile data should not pay for a picture nobody can see. The tile connects again on return.
@@ -207,6 +221,7 @@ struct EnlargedScreen: View {
         }
         // when a swipe brings the next camera, its view may already have put its own player here
         .onDisappear {
+            pip.detach()
             player.stop(); if Players.enlarged?() === player { Players.enlarged = nil }
             if yielded { Players.wall[cam.id]?.resume() }        // the tile takes its place at the camera back
         }
@@ -246,6 +261,27 @@ struct EnlargedScreen: View {
         }
         .onAppear { DevTest.say("enlarged opened \(cam.name) full=\(full)") }
         .onAppear { if DevTest.args.contains("--dev-enhance") { sound = true; enhanceOn = true; DispatchQueue.main.asyncAfter(deadline: .now() + 8) { enhancing = true } } }
+        // `--dev-pip <seconds>`: presses the floating-window button that long after the view opened, and says what came of it
+        .onAppear {
+            if let t = DevTest.arg("--dev-pip").flatMap({ Double($0) }) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + t) { DevTest.say("pip: supported=\(PiP.supported) live=\(player.live)"); pip.toggle() }
+                // `--dev-pip-buttons`: then the window's pause (6 s on), play (12 s on) and closing it (20 s on)
+                if DevTest.args.contains("--dev-pip-buttons") {
+                    func tell(_ what: String) { DevTest.say("pip \(what): phase=\(pip.state.phase) paused=\(pip.state.paused) live=\(player.live) drawn=\(player.drawn) app=\(UIApplication.shared.applicationState.rawValue)") }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t + 6) { pip.press(playing: false) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t + 10) { tell("paused 4 s") }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t + 12) { pip.press(playing: true) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t + 18) { tell("playing 6 s") }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t + 20) { pip.toggle() }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t + 25) { tell("closed 5 s") }
+                }
+                for w in [t + 4, t + 14, t + 24] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + w) {
+                        DevTest.say("pip after \(Int(w - t)) s: phase=\(pip.state.phase) paused=\(pip.state.paused) live=\(player.live) drawn=\(player.drawn) app=\(UIApplication.shared.applicationState.rawValue) note=\(pip.note)")
+                    }
+                }
+            }
+        }
         .onAppear { if DevTest.args.contains("--dev-full") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { full = true } } }
         #endif
     }
@@ -298,6 +334,14 @@ struct EnlargedScreen: View {
                         ScrollView { EnhancerPanel(camera: cam.id.uuidString, name: cam.name) }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
                     }
                 }
+            }
+            if PiP.supported {
+                Button { pip.toggle() } label: {
+                    Image(systemName: pip.state.floating ? "pip.exit" : "pip.enter").font(.title3).frame(width: 44, height: 44)
+                        .background(pip.state.floating ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle)
+                }
+                .disabled(!player.live && !pip.state.floating)
+                .accessibilityLabel(pip.state.floating ? "The camera is floating. Bring it back" : "Float the camera over other apps")
             }
             if !filling {
                 Button { withAnimation { full = true; bare = false } } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.title3).frame(width: 44, height: 44).background(.white.opacity(0.12), in: .circle) }
@@ -415,6 +459,7 @@ struct EnlargedScreen: View {
                     }
                 }
             }
+            if !pip.note.isEmpty { Label(pip.note, systemImage: "pip").font(.footnote).foregroundStyle(.yellow) }
             if !player.trouble.isEmpty, player.live {
                 Label(player.trouble, systemImage: "tortoise").font(.footnote).foregroundStyle(.yellow)
             }
