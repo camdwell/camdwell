@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Camdwell — your cameras, on your own disk</title>
-<meta name="description" content="Camdwell finds the cameras on your network, shows them on one screen and records them to your own disk. Open source, no account, no cloud. For Mac, Linux, Proxmox, iPhone and iPad.">
+<title>Camdwell — open-source IP camera viewer and recorder (NVR)</title>
+<meta name="description" content="Camdwell is an open-source viewer and recorder (NVR) for IP cameras. It finds ONVIF and RTSP cameras, shows them on one screen and records to your own disk.">
 <link rel="canonical" href="https://camdwell.com/">
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -13,14 +13,15 @@
 <meta name="theme-color" content="#0f6b5c">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Camdwell">
-<meta property="og:title" content="Camdwell — your cameras, on your own disk">
-<meta property="og:description" content="Camdwell finds the cameras on your network, shows them on one screen and records them to your own disk. Open source, no account, no cloud. For Mac, Linux, Proxmox, iPhone and iPad.">
+<meta property="og:title" content="Camdwell — open-source IP camera viewer and recorder (NVR)">
+<meta property="og:description" content="Camdwell is an open-source viewer and recorder (NVR) for IP cameras. It finds ONVIF and RTSP cameras, shows them on one screen and records to your own disk.">
 <meta property="og:url" content="https://camdwell.com/">
 <meta property="og:image" content="https://camdwell.com/wall.jpg">
 <meta property="og:image:width" content="1456">
 <meta property="og:image:height" content="821">
 <meta property="og:image:alt" content="The Camdwell camera wall in a browser, showing six live cameras">
 <meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://camdwell.com/#org","name":"Camdwell","url":"https://camdwell.com/","logo":"https://camdwell.com/icon-192.png","sameAs":["https://github.com/camdwell","https://github.com/camdwell/camdwell","https://apps.apple.com/app/id6840964698","https://alternativeto.net/software/camdwell/about/"]},{"@type":"WebSite","@id":"https://camdwell.com/#site","name":"Camdwell","alternateName":["Camdwell camera viewer","camdwell.com"],"url":"https://camdwell.com/","publisher":{"@id":"https://camdwell.com/#org"},"inLanguage":"en"},{"@type":"SoftwareApplication","@id":"https://camdwell.com/#app","name":"Camdwell","description":"Camdwell is an open-source viewer and recorder (NVR) for IP cameras. It finds ONVIF and RTSP cameras, shows them on one screen and records to your own disk.","url":"https://camdwell.com/","applicationCategory":"MultimediaApplication","applicationSubCategory":"IP camera viewer and network video recorder (NVR)","operatingSystem":"macOS 14, Linux, iOS 17, iPadOS 17","image":"https://camdwell.com/wall.jpg","screenshot":"https://camdwell.com/wall.jpg","license":"https://www.gnu.org/licenses/agpl-3.0.html","isAccessibleForFree":true,"downloadUrl":"https://github.com/camdwell/camdwell/releases/latest","installUrl":"https://apps.apple.com/app/id6840964698","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"publisher":{"@id":"https://camdwell.com/#org"}},{"@type":"FAQPage","@id":"https://camdwell.com/#questions","mainEntity":[{"@type":"Question","name":"What is Camdwell?","acceptedAnswer":{"@type":"Answer","text":"Camdwell is an open-source camera viewer and recorder, often called an NVR (network video recorder), for the IP cameras, CCTV and security cameras on your own network. It finds ONVIF and RTSP cameras, shows them on one screen and records them to your own disk. The name is one word: cam and dwell."}},{"@type":"Question","name":"What does it cost?","acceptedAnswer":{"@type":"Answer","text":"The Mac app and the Linux server are free and open source. The iPhone and iPad app is free for up to four cameras; Camdwell Plus, a single purchase, shows as many as you have. There is no subscription."}},{"@type":"Question","name":"Does it need an account or a cloud?","acceptedAnswer":{"@type":"Answer","text":"No. There is no account, no analytics and no server of ours. Your video and your camera logins stay on your own devices and your own network."}},{"@type":"Question","name":"Where does it run?","acceptedAnswer":{"@type":"Answer","text":"On a Mac (macOS 14 or later, Apple silicon), on Linux (Debian 13 or Ubuntu 24.04), in Docker or Synology Container Manager, in a Proxmox container, and on iPhone and iPad (iOS 17 or later)."}}]}]}</script>
 <style>
 :root{--bg:#f6f4ef;--ink:#1c2321;--dim:#5b6663;--card:#fffdf8;--line:#dcd7cc;--accent:#0f6b5c;--accent-ink:#fff;--code:#ece8de}
 @media (prefers-color-scheme:dark){:root{--bg:#131817;--ink:#e9ece8;--dim:#9aa6a2;--card:#1b2220;--line:#2c3532;--accent:#4fc3ad;--accent-ink:#06211c;--code:#222b28}}
@@ -42,6 +43,8 @@ h1{font-size:clamp(34px,6vw,58px);line-height:1.05;margin:0 0 18px;letter-spacin
 .tag{display:inline-block;font-size:13px;font-weight:600;color:var(--accent);border:1px solid var(--accent);border-radius:99px;padding:3px 10px;margin-bottom:18px}
 section{padding:36px 0;border-top:1px solid var(--line)}
 h2{font-size:28px;margin:0 0 18px;letter-spacing:-.01em}
+#questions h3{font-size:18px;margin:18px 0 4px}
+#questions p{margin:0;color:var(--dim);max-width:760px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
 .card h3{margin:0 0 6px;font-size:18px}
@@ -143,7 +146,19 @@ sudo sh install.sh</pre>
 
 <section>
   <h2>Works with</h2>
-  <p>Cameras and recorders that speak ONVIF or RTSP, which covers most IP cameras. Tested so far on Hikvision, Uniview and generic ONVIF models. If yours does not work, please open an issue.</p>
+  <p>IP cameras, CCTV and security cameras, and recorders (NVR and DVR), that speak ONVIF or RTSP, which covers most of them. Tested so far on Hikvision, Uniview and generic ONVIF models. If yours does not work, please open an issue.</p>
+</section>
+
+<section id="questions">
+  <h2>Questions</h2>
+  <h3>What is Camdwell?</h3>
+  <p>Camdwell is an open-source camera viewer and recorder, often called an NVR (network video recorder), for the IP cameras, CCTV and security cameras on your own network. It finds ONVIF and RTSP cameras, shows them on one screen and records them to your own disk. The name is one word: cam and dwell.</p>
+  <h3>What does it cost?</h3>
+  <p>The Mac app and the Linux server are free and open source. The iPhone and iPad app is free for up to four cameras; Camdwell Plus, a single purchase, shows as many as you have. There is no subscription.</p>
+  <h3>Does it need an account or a cloud?</h3>
+  <p>No. There is no account, no analytics and no server of ours. Your video and your camera logins stay on your own devices and your own network.</p>
+  <h3>Where does it run?</h3>
+  <p>On a Mac (macOS 14 or later, Apple silicon), on Linux (Debian 13 or Ubuntu 24.04), in Docker or Synology Container Manager, in a Proxmox container, and on iPhone and iPad (iOS 17 or later).</p>
 </section>
 
 <footer>Camdwell is open source (AGPL-3.0); the Mac app and the server are free. Written in Swift, with no third-party code built into it. Built with heavy AI help (Claude Code) and directed and tested by one person: <a href="https://github.com/camdwell/camdwell#how-camdwell-is-made">how Camdwell is made</a>. <a href="/privacy.html">Privacy</a> · <a href="/support.html">Support</a> · <a href="https://github.com/camdwell/camdwell/security/policy">Security</a></footer>
