@@ -18,10 +18,11 @@ account and no cloud.
 with no licence per camera. It can play back Surveillance Station's existing recordings, and it accepts the same
 webhooks, so a detector or automation that triggers Surveillance Station rules can trigger Camdwell too.
 
-**Status: young and under development.** Work started on 28 November 2026, and it is built with heavy AI help
-(see [How Camdwell is made](#how-camdwell-is-made)). It works on the author's cameras (Hikvision, Uniview and
-generic ONVIF models) and runs beside Surveillance Station there, not instead of it. Expect rough edges, and please
-report what does not work, especially from other brands.
+**Status: early-stage and actively developed.** The iPhone and iPad app is released on the App Store; the Mac app
+and Linux server are also available as early releases. Work started on 28 November 2026, and Camdwell is built with
+heavy AI help (see [How Camdwell is made](#how-camdwell-is-made)). It works on the author's cameras (Hikvision,
+Uniview and generic ONVIF models) and runs beside Surveillance Station there, not instead of it. Expect rough edges,
+especially with camera brands not yet tested.
 
 
 ## What it does
@@ -206,9 +207,9 @@ look-back, and can bring in the camera list from the Mac app (File > Export Came
 List). It is free for up to four cameras; Camdwell Plus is a single purchase that shows as many as you have. It does
 not record: it plays what a Camdwell server or a recorder kept.
 
-New in version 1.0.20, which comes to the beta first: monitor mode for a device left showing your cameras, saving a
-clip while looking back, picture in picture, and Home Screen and Lock Screen widgets. A Home Screen widget keeps the
-latest picture of its camera on the device, for that widget only.
+Version 1.0.20 adds monitor mode for a device left showing your cameras, saving a clip while looking back, picture
+in picture, and Home Screen and Lock Screen widgets. A Home Screen widget keeps the latest picture of its camera on
+the device, for that widget only. New versions are offered through the public TestFlight beta first.
 
 The source is in the `iOS` folder; see Building from source.
 
