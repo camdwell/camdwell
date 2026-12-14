@@ -367,6 +367,9 @@ final class Server {
     /// Wrong passwords, counted per asker (see `asker`) and over the whole server.
     private var strikes = [String: (times: [Double], until: Double)]()
     private var allStrikes = [Double]()
+    // One credential writer in addition to the two bounded sign-in lanes.
+    // Never wait for this gate while holding the store lock or a sign-in lane.
+    private let credentialGate = NSLock()
     private var hashWaiting = 0                     // sign-ins waiting for their password to be worked out
     private let hashTurn = DispatchSemaphore(value: 1)
     private var lastSweep = 0.0                     // when `strikes` was last swept of old counts
@@ -377,6 +380,12 @@ final class Server {
     /// on what the caller wrote in these headers would let any caller say they are someone else.
     static let trustedProxies: Set<String> = Set((ProcessInfo.processInfo.environment["CAMDWELL_TRUSTED_PROXIES"] ?? "")
         .split(whereSeparator: { $0 == "," || $0 == " " }).map(String.init).filter { ipValue($0) != nil })
+    /// Set to `1` when the service is reachable only through a trusted TLS-terminating proxy. Forwarded protocol
+    /// headers are ignored unless the TCP peer itself is listed above.
+    static let requireHTTPS = ProcessInfo.processInfo.environment["CAMDWELL_REQUIRE_HTTPS"] == "1"
+    private static func isTrustedHTTPS(_ r: Request) -> Bool {
+        trustedProxies.contains(r.from) && (r.headers["x-forwarded-proto"] ?? "").lowercased() == "https"
+    }
     private var muxBusy = 0                         // threads feeding walls of cameras just now
     /// The newest turn-and-zoom order of each camera, and the lock that lets one at a time reach it: an older order that
     /// was overtaken while it waited is not sent at all.
@@ -508,8 +517,20 @@ final class Server {
         store.updateSettings { s in
             guard !s.sessions.isEmpty else { return }
             let now = Date().timeIntervalSince1970
-            s.logins = (s.logins ?? []) + s.sessions.map { Login(token: $0, made: now) }
+            s.logins = (s.logins ?? []) + s.sessions.map { Login(token: Self.storedSessionToken($0), made: now) }
             s.sessions = []
+        }
+        // Earlier releases persisted bearer cookies verbatim. Convert them once so the settings file contains only
+        // one-way digests; the old cookies remain valid until their usual expiry.
+        if store.current().logins?.contains(where: { !$0.token.hasPrefix("sha256:") }) == true {
+            store.updateSettings { s in
+                s.logins = (s.logins ?? []).map { login in
+                    guard !login.token.hasPrefix("sha256:") else { return login }
+                    var migrated = login
+                    migrated.token = Self.storedSessionToken(login.token)
+                    return migrated
+                }
+            }
         }
         store.respare()                 // so that the spare copy does not bring the undated ones back
         snaps = SnapshotLibrary(folder: store.dir.appendingPathComponent("snapshots", isDirectory: true), keep: { [store] in
@@ -695,6 +716,7 @@ final class Server {
         }
         return nil
     }
+    private static func storedSessionToken(_ raw: String) -> String { "sha256:" + sha256Hex(of: Data(raw.utf8)) }
     enum Role { case owner, viewer }
     /// Who is asking: nobody, the owner, or someone who signed in with the watching password. A sign-in that has
     /// run its thirty days is nobody's.
@@ -703,7 +725,8 @@ final class Server {
         let now = Date().timeIntervalSince1970
         var found: Role?
         // every sign-in is compared in full, so how long this takes says nothing about how close a guess was
-        for l in store.current().logins ?? [] where sameText(l.token, t) && l.alive(at: now) { found = (l.viewer ?? false) ? .viewer : .owner }
+        let digest = Self.storedSessionToken(t)
+        for l in store.current().logins ?? [] where sameText(l.token, digest) && l.alive(at: now) { found = (l.viewer ?? false) ? .viewer : .owner }
         return found
     }
     private func signedIn(_ r: Request) -> Bool { role(r) != nil }
@@ -830,14 +853,14 @@ final class Server {
         if knownDevice(r) != nil { return [] }
         let mark = randomHex(24), h = sha256Hex(of: Data(mark.utf8))
         store.updateSettings { $0.devices = Array((($0.devices ?? []) + [h]).suffix(20)) }
-        let secure = (r.headers["x-forwarded-proto"] ?? "").lowercased() == "https"
+        let secure = Self.isTrustedHTTPS(r)
         return ["Set-Cookie: hd=\(mark); Path=/api/; Max-Age=31536000; HttpOnly; SameSite=Strict\(secure ? "; Secure" : "")"]
     }
 
     private func newSession(_ r: Request, viewer: Bool = false) -> [String] {
         let t = randomHex(32), now = Date().timeIntervalSince1970
-        store.updateSettings { $0.logins = Login.adding(Login(token: t, made: now, viewer: viewer ? true : nil), to: $0.logins ?? [], at: now) }
-        let secure = (r.headers["x-forwarded-proto"] ?? "").lowercased() == "https"
+        store.updateSettings { $0.logins = Login.adding(Login(token: Self.storedSessionToken(t), made: now, viewer: viewer ? true : nil), to: $0.logins ?? [], at: now) }
+        let secure = Self.isTrustedHTTPS(r)
         return ["Set-Cookie: hs=\(t); Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict\(secure ? "; Secure" : "")"]
     }
 
@@ -878,6 +901,15 @@ final class Server {
     }
 
     func handle(_ r: Request) {
+        if Self.requireHTTPS && !Self.isTrustedHTTPS(r) {
+            fail(r, "400 Bad Request", "This server accepts requests only through its configured HTTPS proxy.")
+            return
+        }
+        // Serialize setup and password changes from authorization through session issuance.
+        // Take the snapshot after waiting so a revoked session cannot authorize a queued change.
+        let writing = r.method == "POST" && ["/api/setup", "/api/password", "/api/viewer"].contains(r.path)
+        if writing { credentialGate.lock() }
+        defer { if writing { credentialGate.unlock() } }
         let s = store.current()
         let needsSetup = s.passwordHash.isEmpty
         switch (r.method, r.path) {
@@ -897,7 +929,8 @@ final class Server {
             guard needsSetup else { fail(r, "409 Conflict", "A password has already been chosen."); return }
             let p = body(r)["password"] as? String ?? ""
             guard p.count >= 8 else { fail(r, "400 Bad Request", "Choose a password of at least 8 characters."); return }
-            let salt = randomHex(16), hash = passwordHash(p, salt: salt)
+            let salt = randomHex(16)
+            guard let hash = argon2idPasswordHash(p, salt: salt) else { fail(r, "503 Service Unavailable", "Secure password hashing is unavailable. Install the Argon2 runtime and restart Camdwell."); return }
             var won = false                 // decided where the settings are changed, so two first visitors at one moment cannot both win
             store.updateSettings { if $0.passwordHash.isEmpty { $0.salt = salt; $0.passwordHash = hash; $0.sessions = []; $0.logins = []; won = true } }
             guard won else { fail(r, "409 Conflict", "A password has already been chosen."); return }
@@ -915,23 +948,42 @@ final class Server {
             let p = b["password"] as? String ?? ""
             // both are worked out every time, so how long a wrong password takes does not say whether a watching password exists
             let vh = s.viewerHash ?? ""
-            guard let fits = workedOut(known: who.hasPrefix("device "), { (sameText(passwordHash(p, salt: s.salt), s.passwordHash),
-                                         sameText(passwordHash(p, salt: s.viewerSalt ?? "none"), vh.isEmpty ? "-" : vh) && !vh.isEmpty) }) else {
+            guard let fits = workedOut(known: who.hasPrefix("device "), { (passwordHashMatches(p, salt: s.salt, stored: s.passwordHash),
+                                         passwordHashMatches(p, salt: s.viewerSalt ?? "none", stored: vh.isEmpty ? "-" : vh) && !vh.isEmpty) }) else {
                 refundTry(who)   // the password was never looked at, so it does not count as a try
                 fail(r, "429 Too Many Requests", "Too many sign-ins at once. Try again in a moment."); return
             }
             let asOwner = fits.0, asViewer = fits.1
-            if !needsSetup, asOwner {
+            guard !needsSetup, asOwner || asViewer else {
+                wrongPassword()
+                fail(r, "401 Unauthorized", "That password is not right.")
+                return
+            }
+            // Verification can finish after a reset. Recheck both roles under the writer
+            // gate before migrating a hash, issuing a cookie or remembering a device.
+            credentialGate.lock()
+            defer { credentialGate.unlock() }
+            let current = store.current()
+            guard current.salt == s.salt, current.passwordHash == s.passwordHash,
+                  current.viewerSalt == s.viewerSalt, current.viewerHash == s.viewerHash else {
+                refundTry(who)
+                fail(r, "409 Conflict", "Credentials changed. Please sign in again.")
+                return
+            }
+            if asOwner {
                 rightPassword(who, owner: true)
+                if !s.passwordHash.hasPrefix("$argon2id$"), let upgraded = argon2idPasswordHash(p, salt: s.salt) {
+                    store.updateSettings { $0.passwordHash = upgraded }
+                }
                 // a device mark only where it is asked for (the page and the apps ask): a script that signs in without keeping
                 // cookies would otherwise push the owner's real devices off the list
                 json(r, ["ok": true], extra: newSession(r) + (b["remember"] as? Bool == true ? deviceMark(r) : []))
-            } else if !needsSetup, asViewer {
-                rightPassword(who, owner: false)
-                json(r, ["ok": true, "viewer": true], extra: newSession(r, viewer: true))
             } else {
-                wrongPassword()
-                fail(r, "401 Unauthorized", "That password is not right.")
+                rightPassword(who, owner: false)
+                if !vh.hasPrefix("$argon2id$"), let upgraded = argon2idPasswordHash(p, salt: s.viewerSalt ?? "none") {
+                    store.updateSettings { $0.viewerHash = upgraded }
+                }
+                json(r, ["ok": true, "viewer": true], extra: newSession(r, viewer: true))
             }
             return
         default: break
@@ -943,7 +995,10 @@ final class Server {
         if who == .viewer, !Server.viewerMay(r.method, r.path) { fail(r, "403 Forbidden", "This sign-in can watch and look back. It cannot change anything."); return }
         switch (r.method, r.path) {
         case ("POST", "/api/signout"):
-            if let t = token(r) { store.updateSettings { $0.logins?.removeAll { sameText($0.token, t) } } }
+            if let t = token(r) {
+                let digest = Self.storedSessionToken(t)
+                store.updateSettings { $0.logins?.removeAll { sameText($0.token, digest) || sameText($0.token, t) } }
+            }
             json(r, ["ok": true], extra: ["Set-Cookie: hs=; Path=/; Max-Age=0"])
         case ("POST", "/api/scan"):
             let have = Set(store.all().map { $0.ip })
@@ -1234,12 +1289,13 @@ final class Server {
             // a stolen session must not be able to guess the password here either
             let who = asker(r)
             guard admit(who) else { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
-            guard sameText(passwordHash(b["old"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { wrongPassword(); fail(r, "401 Unauthorized", "The current password is not right."); return }
+            guard passwordHashMatches(b["old"] as? String ?? "", salt: cur.salt, stored: cur.passwordHash) else { wrongPassword(); fail(r, "401 Unauthorized", "The current password is not right."); return }
             rightPassword(who, owner: true)
             guard let n = b["new"] as? String, n.count >= 8 else { fail(r, "400 Bad Request", "Choose a password of at least 8 characters."); return }
             let salt = randomHex(16)
-            guard !sameText(passwordHash(n, salt: cur.viewerSalt ?? ""), cur.viewerHash ?? "-") else { fail(r, "400 Bad Request", "That is the watching password. Choose another."); return }
-            store.updateSettings { $0.salt = salt; $0.passwordHash = passwordHash(n, salt: salt); $0.sessions = []; $0.logins = []; $0.devices = [] }     // every browser is signed out and its device mark forgotten
+            guard !passwordHashMatches(n, salt: cur.viewerSalt ?? "", stored: cur.viewerHash ?? "-") else { fail(r, "400 Bad Request", "That is the watching password. Choose another."); return }
+            guard let hash = argon2idPasswordHash(n, salt: salt) else { fail(r, "503 Service Unavailable", "Secure password hashing is unavailable. Install the Argon2 runtime and restart Camdwell."); return }
+            store.updateSettings { $0.salt = salt; $0.passwordHash = hash; $0.sessions = []; $0.logins = []; $0.devices = [] }     // every browser is signed out and its device mark forgotten
             json(r, ["ok": true], extra: newSession(r) + deviceMark(r))
         case ("POST", "/api/viewer"):
             // The watching password: {"current": the owner's password, "password": the new one, or "" for none}.
@@ -1247,16 +1303,17 @@ final class Server {
             let b = body(r), cur = store.current()
             let who = asker(r)
             guard admit(who) else { fail(r, "429 Too Many Requests", "Too many wrong passwords. Wait five minutes and try again."); return }
-            guard sameText(passwordHash(b["current"] as? String ?? "", salt: cur.salt), cur.passwordHash) else { wrongPassword(); fail(r, "401 Unauthorized", "The current password is not right."); return }
+            guard passwordHashMatches(b["current"] as? String ?? "", salt: cur.salt, stored: cur.passwordHash) else { wrongPassword(); fail(r, "401 Unauthorized", "The current password is not right."); return }
             rightPassword(who, owner: true)
             let n = b["password"] as? String ?? ""
             if n.isEmpty {
                 store.updateSettings { $0.viewerSalt = nil; $0.viewerHash = nil; $0.logins?.removeAll { $0.viewer ?? false } }
             } else {
                 guard n.count >= 8 else { fail(r, "400 Bad Request", "Choose a password of at least 8 characters."); return }
-                guard !sameText(passwordHash(n, salt: cur.salt), cur.passwordHash) else { fail(r, "400 Bad Request", "That is your own password. The watching password must be a different one."); return }
+                guard !passwordHashMatches(n, salt: cur.salt, stored: cur.passwordHash) else { fail(r, "400 Bad Request", "That is your own password. The watching password must be a different one."); return }
                 let salt = randomHex(16)
-                store.updateSettings { $0.viewerSalt = salt; $0.viewerHash = passwordHash(n, salt: salt); $0.logins?.removeAll { $0.viewer ?? false } }
+                guard let hash = argon2idPasswordHash(n, salt: salt) else { fail(r, "503 Service Unavailable", "Secure password hashing is unavailable. Install the Argon2 runtime and restart Camdwell."); return }
+                store.updateSettings { $0.viewerSalt = salt; $0.viewerHash = hash; $0.logins?.removeAll { $0.viewer ?? false } }
             }
             json(r, ["ok": true, "viewer": !n.isEmpty])
         case ("GET", "/api/alerts"):

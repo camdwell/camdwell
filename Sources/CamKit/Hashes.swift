@@ -1,4 +1,9 @@
 import Foundation
+#if os(Linux)
+import Glibc
+#else
+import Darwin
+#endif
 
 // MD5 and SHA-1, written out here so the engine needs nothing but the standard library on any system.
 // Neither is used to keep a secret safe: cameras require MD5 (Digest logins) and SHA-1 (ONVIF) to answer their login
@@ -69,7 +74,7 @@ func sha1(_ data: [UInt8]) -> [UInt8] {
 
 func hex(_ bytes: [UInt8]) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
 
-/// SHA-256, for keeping the server's own password (salted and repeated many times; see `passwordHash`).
+/// SHA-256, for compatibility with the server's historical password hashes and ordinary fingerprints.
 func sha256(_ data: [UInt8]) -> [UInt8] {
     let k: [UInt32] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -104,12 +109,57 @@ public func randomHex(_ bytes: Int) -> String {
     return hex((0..<bytes).map { _ in UInt8.random(in: 0...255, using: &g) })
 }
 
-/// A stored form of a password that cannot be turned back into it: salted, and hashed 60,000 times over so that
-/// trying guesses against a stolen file is slow.
+/// The legacy password format, retained only for verifying and transparently upgrading existing settings files.
 public func passwordHash(_ password: String, salt: String) -> String {
     var d = sha256(Array((salt + password).utf8))
     for _ in 0..<60_000 { d = sha256(d + Array(salt.utf8)) }
     return hex(d)
+}
+
+/// Argon2id password hash for the Linux server. The runtime library is installed by the server packages and opened
+/// dynamically so the shared CamKit target remains buildable for the Apple apps. Linux deliberately fails closed
+/// when libargon2 is absent; the non-Linux fallback exists only for local server tests/development.
+public func argon2idPasswordHash(_ password: String, salt: String) -> String? {
+    typealias HashEncoded = @convention(c) (UInt32, UInt32, UInt32, UnsafeRawPointer?, Int, UnsafeRawPointer?, Int, Int, UnsafeMutablePointer<CChar>?, Int) -> Int32
+    #if os(Linux)
+    let libraryNames = ["libargon2.so.1", "libargon2.so"]
+    #else
+    let libraryNames = ["libargon2.1.dylib", "libargon2.dylib", "/opt/homebrew/lib/libargon2.1.dylib", "/usr/local/lib/libargon2.1.dylib"]
+    #endif
+    guard let handle = libraryNames.lazy.compactMap({ dlopen($0, RTLD_NOW | RTLD_LOCAL) }).first,
+          let symbol = dlsym(handle, "argon2id_hash_encoded") else {
+        #if os(Linux)
+        return nil
+        #else
+        return passwordHash(password, salt: salt)
+        #endif
+    }
+    defer { dlclose(handle) }
+    let hashEncoded = unsafeBitCast(symbol, to: HashEncoded.self)
+    let pwd = Array(password.utf8), saltBytes = Array(salt.utf8)
+    guard saltBytes.count >= 8 else { return nil }
+    var out = [CChar](repeating: 0, count: 256)
+    let result = pwd.withUnsafeBytes { p in
+        saltBytes.withUnsafeBytes { s in
+            out.withUnsafeMutableBufferPointer { o in
+                hashEncoded(3, 65_536, 1, p.baseAddress, pwd.count, s.baseAddress, saltBytes.count, 32, o.baseAddress, o.count)
+            }
+        }
+    }
+    guard result == 0 else { return nil }
+    return String(cString: out)
+}
+
+/// Checks the current format, or the historical salted repeated SHA-256 format for a seamless upgrade.
+public func passwordHashMatches(_ password: String, salt: String, stored: String) -> Bool {
+    let computed: String
+    if stored.hasPrefix("$argon2id$") {
+        guard let value = argon2idPasswordHash(password, salt: salt), value.hasPrefix("$argon2id$") else { return false }
+        computed = value
+    } else {
+        computed = passwordHash(password, salt: salt)
+    }
+    return sameText(computed, stored)
 }
 
 /// Equal or not, without the time taken giving away how much of a guess was right.

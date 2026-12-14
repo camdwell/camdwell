@@ -117,7 +117,10 @@ extension Server {
 
     /// The caller's side: one request with a token. Answered at once; the work is done after.
     func hookIntake(_ r: Request) {
-        let token = r.query["token"] ?? ""
+        var token = r.query["token"] ?? ""
+        if token.isEmpty, let authorization = r.headers["authorization"], authorization.lowercased().hasPrefix("bearer ") {
+            token = String(authorization.dropFirst(7)).trimmingCharacters(in: .whitespaces)
+        }
         let rules = store.current().hooks ?? []
         var match: HookRule?
         // every rule is compared in full, so how long this takes says nothing about how close a guess was

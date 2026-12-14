@@ -2,8 +2,13 @@
 # Run on a Proxmox VE host:
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/camdwell/camdwell/main/proxmox/ct/camdwell.sh)"
 _CS_DEFAULT_URL="https://raw.githubusercontent.com/camdwell/camdwell/main/proxmox"
-_cs_boot="${COMMUNITY_SCRIPTS_CORE_DIR:-$(dirname "${BASH_SOURCE[0]}")/../../core}/core/build.func"
-source "$_cs_boot" 2>/dev/null || source <(curl -fsSL "${COMMUNITY_SCRIPTS_CORE_URL:-https://raw.githubusercontent.com/community-scripts/core/main}/core/build.func")
+# Keep the bootstrap and subsequent engine downloads on the same revision.
+unset COMMUNITY_SCRIPTS_CORE_DIR COMMUNITY_SCRIPTS_DIR
+export COMMUNITY_SCRIPTS_CORE_URL="https://raw.githubusercontent.com/community-scripts/core/7cea42d8a3f7164d1813906f386c6d690eba7fc5"
+_cs_boot=$(curl -fsS --max-time 60 "$COMMUNITY_SCRIPTS_CORE_URL/core/build.func") || exit 1
+[[ -n "$_cs_boot" ]] || exit 1
+source /dev/stdin <<<"$_cs_boot" || exit 1
+unset _cs_boot
 # Copyright (c) 2021-2026 community-scripts ORG
 # Author: Stephen Temkin
 # License: MIT (this script; Camdwell itself is AGPL-3.0)
@@ -47,6 +52,7 @@ function update_script() {
   fi
 
   if check_for_gh_release "camdwell" "camdwell/camdwell"; then
+    apt-get install -y libargon2-1 || exit 1
     msg_info "Stopping service"
     systemctl stop camdwell
     msg_ok "Stopped service"

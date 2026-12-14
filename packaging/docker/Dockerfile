@@ -6,7 +6,7 @@
 FROM debian:trixie-slim
 # FFmpeg lets Camdwell notice movement and take pictures for events; libcurl and certificates let it fetch its
 # recognition files.
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates tzdata libcurl4t64 \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates tzdata libcurl4t64 libargon2-1 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 8719 --home /var/lib/camdwell --shell /usr/sbin/nologin camdwell \
  && install -d -o camdwell -g camdwell -m 700 /var/lib/camdwell

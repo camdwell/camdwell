@@ -509,7 +509,7 @@ function fullSection(f,note,typed){
 // Detections from outside: a rule per camera and label, each with the address another program calls.
 function hookSection(k,note){
   const cams=(state&&state.cameras)||[], rules=k.rules||[], base=location.origin+(k.path||'');
-  let h='<h3>Detections from outside</h3><p>Another program that recognises people, vehicles and animals (a tracker) can mark them on Camdwell\'s timeline, with a picture, by calling a rule\'s address. The address works the way Surveillance Station\'s webhooks do. Treat each address like a password: anyone who has it can mark that camera.</p>'+
+  let h='<h3>Detections from outside</h3><p>Another program that recognises people, vehicles and animals (a tracker) can mark them on Camdwell\'s timeline, with a picture, by calling a rule\'s address. The address works the way Surveillance Station\'s webhooks do. Send its key as <b>Authorization: Bearer …</b> where possible; copied addresses omit the key. Legacy query-key URLs still work, so redact query strings from proxy logs.</p>'+
     '<div class="field"><span>New rule</span><select id="hkCam">'+cams.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join('')+'</select>'+
     '<input type="text" id="hkLabel" list="hkLabels" placeholder="person" style="width:9em"><datalist id="hkLabels"><option>person<option>vehicle<option>cat<option>dog</datalist><button id="hkAdd"'+(cams.length?'':' disabled')+'>Add</button></div>'+
     (note?'<div class="note" id="hkNote">'+esc(note)+'</div>':'');
@@ -518,7 +518,7 @@ function hookSection(k,note){
       '<label><input type="checkbox" data-hk-on="'+esc(r.id)+'" '+(r.on?'checked':'')+'> on</label>'+
       '<label><input type="checkbox" data-hk-pic="'+esc(r.id)+'" '+(r.snapshot?'checked':'')+'> picture</label>'+
       '<input type="text" data-hk-hook="'+esc(r.id)+'" placeholder="Also tell http://…" value="'+esc(r.webhook||'')+'" style="flex:1;min-width:10em">'+
-      '<button data-hk-copy="'+esc(base+'?token='+r.token)+'">Copy Address</button><button data-hk-new="'+esc(r.id)+'">New Address</button><button data-hk-del="'+esc(r.id)+'">Delete</button></div>'}).join('')+'</div>';
+      '<button data-hk-copy="'+esc(base)+'">Copy Address</button><button data-hk-copy="'+esc('Bearer '+r.token)+'">Copy Bearer Value</button><button data-hk-new="'+esc(r.id)+'">New Address</button><button data-hk-del="'+esc(r.id)+'">Delete</button></div>'}).join('')+'</div>';
   if(rules.length&&k.zone)h+='<p>Schedules follow this server\'s clock, in its time zone: '+esc(k.zone)+'.</p>';
   const hist=(k.history||[]).slice(0,8);
   if(hist.length)h+='<p>Lately: '+hist.map(x=>esc(new Date(x.time*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+' '+x.name+': '+x.what)).join(' · ')+'</p>';
@@ -618,13 +618,13 @@ async function settings(note,where,mine){
   if($('#hkOff'))$('#hkOff').onclick=()=>{if(confirm('Switch the key off? A monitor using it stops getting answers.'))alp({healthToken:false},'The key was switched off.')};
   $('#skNew').onclick=()=>{if(!al.stillToken||confirm('Make a new key? Whatever uses the old one gets no pictures until it is given the new one.'))alp({stillToken:true},'A new key was made.')};
   if($('#skOff'))$('#skOff').onclick=()=>{if(confirm('Switch the key off? Whatever uses it gets no more pictures.'))alp({stillToken:false},'The key was switched off.')};
-  if($('#skCopy'))$('#skCopy').onclick=async()=>{const a=location.origin+'/still/'+encodeURIComponent($('#skCam').value)+'.jpg?token='+al.stillToken;
+  if($('#skCopy'))$('#skCopy').onclick=async()=>{const a=location.origin+'/still/'+encodeURIComponent($('#skCam').value)+'.jpg';
     try{await navigator.clipboard.writeText(a);$('#skCopy').textContent='Copied'}catch(e){prompt('Copy this address:',a)}};
   $('#close').onclick=()=>{dlg.close();refresh()};
 }
 // Who else may come in, and who is told when something is wrong.
 function accessSection(al,note,w){
-  const kuma=location.origin+'/api/health?token='+al.healthToken, prom=location.origin+'/metrics?token='+al.healthToken;
+  const kuma=location.origin+'/api/health', prom=location.origin+'/metrics';
   const hist=(al.history||[]).slice(0,8).map(h=>'<div>'+esc(new Date(h.at*1000).toLocaleString())+' · '+esc(h.what==='raised'?'Wrong: ':h.what==='cleared'?'Right again: ':'')+esc(h.text)+'</div>').join('');
   return '<h3>Someone who only watches</h3><p>A second password, for a person who may watch and look back and change nothing: no settings, no turning a camera, no adding or removing. '+(al.viewer?'<b>A watching password is set.</b>':'None is set.')+'</p>'+
     '<form id="vwForm"><input type="text" name="username" value="camdwell-watching" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;opacity:0"><div class="field"><label for="vwCur">Your own password</label><input type="password" id="vwCur" autocomplete="current-password" required></div>'+
@@ -634,10 +634,10 @@ function accessSection(al,note,w){
     '<div class="field"><span>Tell this address</span><input type="text" id="alAddr" placeholder="http://homeassistant.local:8123/api/webhook/camdwell" value="'+esc(al.address||'')+'" style="flex:1"><button id="alSave">Save</button><button id="alTest" '+(al.address?'':'disabled')+'>Send a Test</button></div>'+
     '<p>Camdwell tells this address when a camera has been offline for three minutes, when a recording stops, when a recording disk is nearly full and when a recording folder is not there, and again when it is right. It sends a POST with JSON: what (raised or cleared), kind, camera, text and time. A Home Assistant or n8n webhook takes that as it is.</p>'+
     '<div class="field"><span>A key for a monitor</span><button id="hkNew">'+(al.healthToken?'New Key':'Make a Key')+'</button>'+(al.healthToken?'<button id="hkOff">Switch Off</button>':'')+'</div>'+
-    (al.healthToken?'<p>For Uptime Kuma, an HTTP monitor on this address answers 200 while all is well, and 503 with the reasons when not. <button data-hk-copy="'+esc(kuma)+'">Copy Address</button></p><p>For Prometheus, the figures are at /metrics with the same key (as <b>token</b>, or as a bearer token). <button data-hk-copy="'+esc(prom)+'">Copy Address</button></p>':
+    (al.healthToken?'<p>For Uptime Kuma, an HTTP monitor on this address answers 200 while all is well, and 503 with the reasons when not. Set the request header <b>Authorization: Bearer '+esc(al.healthToken)+'</b>. <button data-hk-copy="'+esc(kuma)+'">Copy Address</button> <button data-hk-copy="'+esc('Bearer '+al.healthToken)+'">Copy Bearer Value</button></p><p>For Prometheus, the figures are at /metrics; set its <b>Authorization</b> bearer token to the same key. <button data-hk-copy="'+esc(prom)+'">Copy Address</button> <button data-hk-copy="'+esc(al.healthToken)+'">Copy Bearer Token</button></p>':
       '<p>A key lets Uptime Kuma or Prometheus ask Camdwell how it is, without your password. Without a key those addresses answer no one.</p>')+
     '<div class="field"><span>A key for pictures</span><button id="skNew">'+(al.stillToken?'New Key':'Make a Key')+'</button>'+(al.stillToken?'<button id="skOff">Switch Off</button>':'')+'</div>'+
-    (al.stillToken?'<p>Each camera has an address that answers with a picture of the camera as it is now (a JPEG), for Home Assistant or any other system. The key goes with it as <b>token</b>, or as a bearer token. It opens these pictures and nothing else.</p>'+
+    (al.stillToken?'<p>Each camera has an address that answers with a picture of the camera as it is now (a JPEG), for Home Assistant or any other system. Send the key in <b>Authorization: Bearer '+esc(al.stillToken)+'</b>; the copied address does not include it. It opens these pictures and nothing else.</p>'+
       (((state&&state.cameras)||[]).length?'<div class="field"><span>The address for</span><select id="skCam">'+state.cameras.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join('')+'</select><button id="skCopy">Copy Address</button></div>':''):
       '<p>A key lets another system ask for a picture of a camera as it is now, without your password. Without a key only someone signed in gets one.</p>')+
     (al.waiting?'<p style="color:var(--warn)">'+al.waiting+(al.waiting==1?' piece of news is':' pieces of news are')+' waiting for the address to answer. Camdwell tries again every half minute.</p>':'')+

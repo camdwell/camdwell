@@ -59,7 +59,7 @@ struct ServerTests {
             var json: [String: Any] { (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:] } }
 
         /// One request over a plain socket. `limit` stops reading a stream that would never end.
-        func ask(_ method: String, _ path: String, json: [String: Any]? = nil, raw: Data? = nil, limit: Int = 4_000_000, seconds: Double = 10) -> Answer {
+        func ask(_ method: String, _ path: String, json: [String: Any]? = nil, raw: Data? = nil, limit: Int = 4_000_000, seconds: Double = 10, captureCookie: Bool = true) -> Answer {
             let fd = socket(AF_INET, kSockStream, 0)
             guard fd >= 0 else { return Answer(status: 0, head: "", body: Data()) }
             defer { close(fd) }
@@ -83,7 +83,7 @@ struct ServerTests {
             guard let cut = got.range(of: Data("\r\n\r\n".utf8)) else { return Answer(status: 0, head: "", body: got) }
             let head = String(decoding: got[..<cut.lowerBound], as: UTF8.self)
             let status = Int(head.split(separator: " ").dropFirst().first ?? "") ?? 0
-            if let c = firstGroup("Set-Cookie: hs=([0-9a-f]+)", head) { cookie = c }
+            if captureCookie, let c = firstGroup("Set-Cookie: hs=([0-9a-f]+)", head) { cookie = c }
             return Answer(status: status, head: head, body: got[cut.upperBound...])
         }
         func get(_ path: String) -> Answer { ask("GET", path) }
@@ -119,7 +119,7 @@ struct ServerTests {
             g.enter()
             Thread.detachNewThread {
                 let body = "{\"password\":\"test-first-\(i)-\(randomToken(6))\"}"
-                let a = s.ask("POST", "/api/setup", raw: Data("POST /api/setup HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)".utf8))
+                let a = s.ask("POST", "/api/setup", raw: Data("POST /api/setup HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)".utf8), captureCookie: false)
                 codes.add(a.status); g.leave()
             }
         }
@@ -138,6 +138,36 @@ struct ServerTests {
         #expect(s.get("/").status == 200)
     }
 
+    @Test("password rotation revokes every concurrent sign-in with the previous password", .timeLimit(.minutes(1)))
+    func concurrentRotation() throws {
+        let s = try #require(Running())
+        defer { s.clean() }
+        let old = randomToken(16), next = randomToken(16)
+        try #require(s.post("/api/setup", ["password": old]).status == 200)
+        let group = DispatchGroup(), issued = Box(), codes = Counted()
+        for _ in 0..<4 {
+            group.enter()
+            Thread.detachNewThread {
+                defer { group.leave() }
+                let reply = s.ask("POST", "/api/signin", json: ["password": old], captureCookie: false)
+                codes.add(reply.status)
+                if let cookie = firstGroup("Set-Cookie: hs=([0-9a-f]+)", reply.head) { issued.add(cookie) }
+            }
+        }
+        usleep(30_000)
+        let reset = s.ask("POST", "/api/password", json: ["old": old, "new": next], captureCookie: false)
+        group.wait()
+        #expect(reset.status == 200)
+        #expect(codes.all.allSatisfy { [200, 401, 409].contains($0) })
+        #expect(issued.all.count == codes.all.filter { $0 == 200 }.count)
+        for cookie in issued.all + [s.cookie] {
+            s.cookie = cookie
+            #expect(s.get("/api/recording").status == 401)
+        }
+        s.cookie = ""
+        #expect(s.post("/api/signin", ["password": next]).status == 200)
+    }
+
     @Test("the first visitor chooses the password; after that every door needs it", .timeLimit(.minutes(1)))
     func doors() throws {
         let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
@@ -154,6 +184,9 @@ struct ServerTests {
         #expect(s.post("/api/setup", ["password": "short"]).status == 400)
         let pw = "test-" + randomToken(8)
         #expect(s.post("/api/setup", ["password": pw]).status == 200)
+        let settings = try #require(String(data: Data(contentsOf: s.data.appendingPathComponent("settings.json")), encoding: .utf8))
+        #expect(!settings.contains(s.cookie), "the session cookie must not be stored in plaintext")
+        #expect(settings.contains("sha256:"), "the stored session should be a one-way digest")
         #expect(!s.cookie.isEmpty)
         #expect(s.post("/api/setup", ["password": "another-" + randomToken(8)]).status == 409)
         #expect(s.get("/api/state").json["signedIn"] as? Bool == true)
@@ -177,6 +210,49 @@ struct ServerTests {
         s.cookie = ""
         for _ in 0..<5 { #expect(s.post("/api/signin", ["password": "wrong-" + randomToken(4)]).status == 401) }
         #expect(s.post("/api/signin", ["password": pw]).status == 429)
+    }
+
+    @Test("forwarded HTTPS is trusted only from a configured proxy, and enforcement rejects direct HTTP", .timeLimit(.minutes(1)))
+    func trustedHTTPS() throws {
+        let plain = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { plain.clean() }
+        let plainBody = "{\"password\":\"test-\(randomToken(8))\"}"
+        let fakeForwarded = "POST /api/setup HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Forwarded-Proto: https\r\nContent-Length: \(plainBody.utf8.count)\r\n\r\n\(plainBody)"
+        let plainAnswer = plain.ask("POST", "/api/setup", raw: Data(fakeForwarded.utf8))
+        #expect(plainAnswer.status == 200)
+        #expect(!plainAnswer.head.lowercased().contains("; secure"), "an untrusted forwarded header must not set Secure cookies")
+
+        let proxy = try #require(Running(env: ["CAMDWELL_TRUSTED_PROXIES": "127.0.0.1", "CAMDWELL_REQUIRE_HTTPS": "1"]), "the server has not been built (swift build -c release --product camdwell)")
+        defer { proxy.clean() }
+        #expect(proxy.post("/api/state", [:]).status == 400)
+        let body = "{\"password\":\"test-\(randomToken(8))\"}"
+        let trusted = "POST /api/setup HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Forwarded-Proto: https\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)"
+        let secureAnswer = proxy.ask("POST", "/api/setup", raw: Data(trusted.utf8))
+        #expect(secureAnswer.status == 200)
+        #expect(secureAnswer.head.lowercased().contains("; secure"))
+    }
+
+    @Test("a legacy plaintext session is migrated without signing its browser out", .timeLimit(.minutes(1)))
+    func legacySessionMigration() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let password = "test-" + randomToken(8)
+        #expect(s.post("/api/setup", ["password": password]).status == 200)
+        let oldCookie = s.cookie
+        let settingsURL = s.data.appendingPathComponent("settings.json")
+        var settings = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any])
+        var logins = try #require(settings["logins"] as? [[String: Any]])
+        logins[0]["token"] = oldCookie
+        settings["logins"] = logins
+        try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys]).write(to: settingsURL, options: .atomic)
+        s.kill()
+        s.start()
+        s.cookie = oldCookie
+        #expect(s.get("/api/recording").status == 200, "the old browser cookie remains valid after migration")
+        for name in ["settings.json", "settings.json.bak"] {
+            let saved = String(decoding: try Data(contentsOf: s.data.appendingPathComponent(name)), as: UTF8.self)
+            #expect(!saved.contains(oldCookie), "\(name) must contain only the session digest")
+        }
     }
 
     @Test("the watching password does not wipe the count of wrong guesses at the owner's", .timeLimit(.minutes(1)))
@@ -526,6 +602,9 @@ struct ServerTests {
         #expect(s.get(path).json["success"] as? Bool == false)
         let hit = s.get(path + "?token=" + token)
         #expect(hit.status == 200 && hit.json["success"] as? Bool == true)
+        let bearerRequest = "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(token)\r\n\r\n"
+        let bearerHit = s.ask("GET", path, raw: Data(bearerRequest.utf8))
+        #expect(bearerHit.status == 200 && bearerHit.json["success"] as? Bool == true)
         #expect(s.get("/api/hooks").status == 401)                            // the rules themselves still need signing in
         s.cookie = mine
 

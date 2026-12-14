@@ -221,10 +221,16 @@ the same screen.
 
 If the tunnel or proxy runs on another machine (or on the same one), tell the server its address, so that each visitor's
 wrong passwords count against that visitor alone: `sudo systemctl edit camdwell`, add `[Service]` and
-`Environment=CAMDWELL_TRUSTED_PROXIES=192.168.1.20` (the proxy's address; `127.0.0.1` for the same machine), then
-`sudo systemctl restart camdwell`. The proxy must add `X-Forwarded-For` (a Cloudflare tunnel does; nginx does with
+`Environment=CAMDWELL_TRUSTED_PROXIES=192.168.1.20` (the proxy's address; `127.0.0.1` for the same machine),
+`Environment=CAMDWELL_REQUIRE_HTTPS=1`, then `sudo systemctl restart camdwell`. This setting makes Camdwell reject
+requests unless they arrive from that trusted proxy with `X-Forwarded-Proto: https`; configure the proxy to terminate
+TLS and overwrite both forwarded headers. The proxy must add `X-Forwarded-For` (a Cloudflare tunnel does; nginx does with
 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). Name only a proxy
-you run: the server believes what it says about who is asking. A browser where you have signed in with the
+you run: the server believes what it says about who is asking and whether the original request used HTTPS. The
+service does not provide TLS itself. Do not expose its HTTP port to the public internet. Health and still-picture
+keys support `Authorization: Bearer …`; their copied addresses now omit the secret. Prefer the bearer header for
+health and still-picture requests, and configure your proxy to redact query strings from access logs because legacy
+health, still-picture, and webhook URLs can contain tokens. A browser where you have signed in with the
 owner's password is remembered (the apps from their next version), and still gets in quickly while strangers are guessing.
 
 **Recorders through the server.** The server can take a camera list from the apps (`POST /api/import-list`) and a

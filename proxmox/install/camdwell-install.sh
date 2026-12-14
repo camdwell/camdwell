@@ -14,7 +14,7 @@ network_check
 update_os
 
 msg_info "Installing Dependencies"
-$STD apt install -y ffmpeg
+$STD apt install -y ffmpeg libargon2-1
 msg_ok "Installed Dependencies"
 
 USE_ORIGINAL_FILENAME="true" fetch_and_deploy_gh_release "camdwell" "camdwell/camdwell" "singlefile" "latest" "/opt/camdwell" "camdwell_linux_amd64"

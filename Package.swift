@@ -10,7 +10,7 @@ let package = Package(
         .executable(name: "camdwell", targets: ["camdwell"]),
     ],
     targets: [
-        .target(name: "CamKit"),
+        .target(name: "CamKit", linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))]),
         // The server's own detector: ONNX Runtime, opened while the server runs (dlopen), never linked when it is built.
         // The apps do not use these two.
         .target(name: "COrt", exclude: ["onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt"], linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))]),

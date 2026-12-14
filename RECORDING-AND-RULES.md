@@ -256,17 +256,21 @@ server's time zone.
     curl -b jar.txt -H 'Content-Type: application/json' \
       -d '{"add":{"camera":"CAM","label":"person","cooldown":10}}' http://SERVER:8719/api/hooks
 
-Treat a rule's token like a password. It travels in the address, so it can show up in the logs of any proxy on
-the way. Anyone who has it can mark that camera. Camdwell has no setting that limits who may call the detection address:
-if you want that, do it in your firewall or in a proxy in front of Camdwell.
+Treat a rule's token like a password. Prefer sending it as `Authorization: Bearer TOKEN`; Camdwell also accepts the
+legacy query-string form, which can show up in proxy access logs. Configure proxies to redact query strings when that
+compatibility form is required. Anyone who has the token can mark that camera. Camdwell has no setting that limits
+who may call the detection address: if you want that, do it in your firewall or in a proxy in front of Camdwell.
 
 ### How an outside detector posts a detection
 
-The detector calls this address, with `GET` or `POST`. No sign-in is needed. The token in the address is the key.
+The detector calls this address, with `GET` or `POST`. No sign-in is needed. The token is the key, sent as a bearer
+header where possible.
 
 `/webapi/SurveillanceStation/Webhook/Incoming/v1?token=TOKEN`
 
-    curl 'http://SERVER:8719/webapi/SurveillanceStation/Webhook/Incoming/v1?token=TOKEN'
+    curl -H 'Authorization: Bearer TOKEN' http://SERVER:8719/webapi/SurveillanceStation/Webhook/Incoming/v1
+
+For older callers that require it, `?token=TOKEN` remains supported.
 
 The answer comes at once, and the work is done after it:
 
