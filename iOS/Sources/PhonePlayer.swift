@@ -113,6 +113,17 @@ final class LivePlayer: ObservableObject {
     @Published var ended = false
     /// Which stream a Camdwell server says it is sending: "hd", "sd", or nothing when it did not say.
     @Published var served = ""
+    /// For a recording played from a Camdwell server: the moment the picture on screen was recorded (seconds since
+    /// 1970). Nil when that is not known (live pictures, a recorder's own footage, nothing shown yet).
+    var shownAt: Double? { lock.lock(); defer { lock.unlock() }; return shownTime }
+    private var shownTime: Double?
+    /// The moment the picture stepped to was recorded; nil until a recording is stepped through one picture at a
+    /// time, and again once it plays on.
+    @Published var stepTime: Double?
+    /// True while the pictures for a step are being fetched.
+    @Published var stepBusy = false
+    /// Why a step could not be made, when it could not.
+    @Published var stepNote = ""
 
     /// False for a wall tile: its sound is never played, so it is not asked of the camera (which saves data).
     var listens = true
@@ -178,7 +189,8 @@ final class LivePlayer: ObservableObject {
             self.demo?.stop(); self.demo = nil
             self.serverAudio?.stop(); self.serverAudio = nil
             if self.clip != nil { self.endClip(nil) }
-            if !keepPicture { self.gop = []; self.gopFormat = nil }
+            self.endStepping()
+            if !keepPicture { self.gop = []; self.gopFormat = nil; self.lock.lock(); self.shownTime = nil; self.lock.unlock() }
             self.sound.stop()
             DispatchQueue.main.async { self.live = false }
         }
@@ -204,6 +216,8 @@ final class LivePlayer: ObservableObject {
     /// it plays: `wake` connects again. A video being saved ends here and is kept.
     func rest() {
         q.async {
+            // pictures being fetched for a step are let go; the pictures already held stay
+            if self.stepStream != nil { self.stepRun += 1; self.stepStream?.stop(); self.stepStream = nil; self.stepsOwed = 0; self.tellStep(note: "") }
             guard self.url != nil, !self.asleep else { return }
             self.asleep = true
             self.gen += 1
@@ -223,6 +237,8 @@ final class LivePlayer: ObservableObject {
     /// A picture that is still arriving is left alone (the app was only covered for a moment), and so is a refused login.
     func wake() {
         q.async {
+            // a recording held at a stepped picture: the system may have dropped it from the screen while the app was away
+            if self.url == nil, let w = self.window { _ = self.put(w.index..<w.index, w.index, fromKey: true) }
             guard let u = self.url, self.asleep || CACurrentMediaTime() - self.lastPicture > 3 else { return }
             // a refusal stands until the login is seen to work elsewhere (Try Again in the large view, a changed login)
             if self.refusedLogin {
@@ -266,7 +282,8 @@ final class LivePlayer: ObservableObject {
         audioFormat = nil
         serverSoundKind = ""
         format = nil; waitKey = true; keys.reset()
-        lock.lock(); drawnCount = 0; lock.unlock()
+        lock.lock(); drawnCount = 0; shownTime = nil; lock.unlock()
+        endStepping()
         meter.reset()
         DispatchQueue.main.async { self.kbps = 0; self.served = ""; if self.ended { self.ended = false } }
         guard let url else { return }
@@ -413,7 +430,8 @@ final class LivePlayer: ObservableObject {
             self.format = LivePlayer.describe(codec, sets)
             self.waitKey = true
         }
-        c.onAU = { [weak self] nals, key in
+        // `at`: for recorded footage, the moment the picture was recorded
+        let show: ([Data], Bool, Double?) -> Void = { [weak self] nals, key, at in
             guard let self, g == self.gen, let fmt = self.format else { return }
             self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
             if self.waitKey { if !key { return }; self.waitKey = false }
@@ -422,9 +440,11 @@ final class LivePlayer: ObservableObject {
             if r.status == .failed { r.flush(); self.waitKey = true; return }
             r.enqueue(sb)
             self.keep(nals, key, fmt)
-            self.lock.lock(); self.drawnCount += 1; let first = self.drawnCount == 1; self.lock.unlock()
+            self.lock.lock(); self.drawnCount += 1; let first = self.drawnCount == 1; if let at { self.shownTime = at }; self.lock.unlock()
             if first { self.failures = 0; self.say("Live", live: true); self.serverSound() }
         }
+        c.onAU = { show($0, $1, nil) }
+        c.onPicture = show
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }
             let refused = c?.loginRefused == true
@@ -478,6 +498,14 @@ final class LivePlayer: ObservableObject {
     private func serverSound() {
         guard let url, let server else { return }
         if url.path.hasPrefix("/play/") {
+            // Sound has one speed. Faster or slower footage plays without it, and says so when the speaker is on.
+            let rate = PlaybackSpeed.rate(of: url)
+            if rate != 1 {
+                serverAudio?.stop(); serverAudio = nil
+                let words = soundOn ? "Sound plays at 1× only. It is off at \(PlaybackSpeed.label(rate))." : ""
+                DispatchQueue.main.async { if self.soundNote != words { self.soundNote = words } }
+                return
+            }
             // recorded footage: its sound is asked for from the moment the first picture was recorded
             if soundOn || clip != nil || pendingClipAudio != nil, drawn > 0 {
                 if serverAudio == nil, let t = server.startTime ?? URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "t" })?.value.flatMap({ Double($0) }),
@@ -503,8 +531,20 @@ final class LivePlayer: ObservableObject {
     // MARK: snapshots and video clips
 
     /// Every picture since the last complete one, as the camera sent them: enough to rebuild what is on screen now.
-    private var gop = [([Data], Bool)]()
-    private var gopFormat: CMVideoFormatDescription?
+    fileprivate var gop = [([Data], Bool)]()
+    fileprivate var gopFormat: CMVideoFormatDescription?
+    // Stepping through a recording one picture at a time (see the extension at the end). All on the player's queue.
+    /// The pictures held around the one on screen, and the form they are in.
+    fileprivate var window: StepWindow<[Data]>?
+    fileprivate var stepFormat: CMVideoFormatDescription?
+    /// The recording they belong to (its address without moment and speed), and about when it was held.
+    fileprivate var stepBase: URL?
+    fileprivate var stepFrom = 0.0
+    /// The answer now being read, and which one it is: an answer that is no longer the current one is dropped.
+    fileprivate var stepStream: ServerStream?
+    fileprivate var stepRun = 0
+    /// Steps asked for and not yet made: forward counts up, backward down.
+    fileprivate var stepsOwed = 0
     private var clip: ClipWriter?
     private var clipSaid = 0.0
     /// How long the video now being saved is, in seconds; nil when none is being saved.
@@ -610,7 +650,8 @@ final class LivePlayer: ObservableObject {
 
     /// One compressed frame wrapped for the video layer, marked to be shown as soon as it is decoded.
     /// With `at`, the frame carries that moment (for writing a video file) and is not marked to be shown at once.
-    static func sample(_ nals: [Data], key: Bool, _ fmt: CMVideoFormatDescription, at pts: CMTime? = nil) -> CMSampleBuffer? {
+    /// `hidden`: the frame is decoded and not shown (the frames a later one depends on, when stepping through a recording).
+    static func sample(_ nals: [Data], key: Bool, _ fmt: CMVideoFormatDescription, at pts: CMTime? = nil, hidden: Bool = false) -> CMSampleBuffer? {
         var total = 0
         for n in nals { total += 4 + n.count }
         var bb: CMBlockBuffer?
@@ -632,8 +673,186 @@ final class LivePlayer: ObservableObject {
             let d = unsafeBitCast(CFArrayGetValueAtIndex(arr, 0), to: CFMutableDictionary.self)
             if pts == nil { CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()) }
             if !key { CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_NotSync).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()) }
+            if hidden { CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_DoNotDisplay).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()) }
         }
         return sb
+    }
+}
+
+// MARK: one picture at a time
+
+/// Stepping through a recording kept by a Camdwell server, one picture forward or back.
+///
+/// A picture can only be decoded after those before it, back to the last complete one. So the pictures around the one
+/// on screen are fetched once (the server sends a stretch from the complete picture before the moment asked for) and
+/// held; a step decodes what it needs from them without showing it, then shows the one picture. More is fetched only
+/// at either end of what is held.
+extension LivePlayer {
+    /// The recording a `/play/` address is of: the address without the moment and the speed asked for.
+    static func stepBase(_ url: URL) -> URL {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        c.queryItems = (c.queryItems ?? []).filter { $0.name != "t" && $0.name != "rate" }
+        return c.url ?? url
+    }
+
+    /// Shows the picture `by` places from the one on screen (1 the next, -1 the one before) of the recording at `url`
+    /// (a server's `/play/` address), which is held at about `time`. Whatever was playing is held first. Steps asked
+    /// for while pictures are being fetched are made after, in order.
+    func step(_ by: Int, in url: URL, at time: Double) {
+        q.async {
+            guard url.path.hasPrefix("/play/"), by != 0 else { return }
+            if self.server != nil || self.client != nil || self.demo != nil {
+                self.gen += 1
+                self.client?.stop(); self.client = nil; self.server?.stop(); self.server = nil; self.demo?.stop(); self.demo = nil
+                self.serverAudio?.stop(); self.serverAudio = nil
+                if self.clip != nil { self.endClip(nil) }
+                self.sound.stop(); self.url = nil
+                DispatchQueue.main.async { self.live = false }
+            }
+            let base = LivePlayer.stepBase(url)
+            if self.stepBase != base {
+                self.endStepping()
+                self.stepBase = base
+                // the player's own word for the picture on screen is exact; the caller's is to the nearest moment it knew
+                self.stepFrom = self.shownAt ?? time
+            }
+            #if DEVTOOLS
+            DevTest.say(String(format: "step ask: by=%d owed=%d fetching=%@ window=%@ shownAt=%.3f given=%.3f", by, self.stepsOwed, "\(self.stepStream != nil)", "\(self.window != nil)", self.shownAt ?? 0, time))
+            #endif
+            self.stepsOwed = max(-12, min(12, self.stepsOwed + by))
+            if self.stepStream == nil { self.makeSteps() }
+        }
+    }
+
+    /// Makes the steps owed from the pictures held, fetching more where they run out. On the player's queue.
+    fileprivate func makeSteps() {
+        while stepsOwed != 0 {
+            let dir = stepsOwed > 0 ? 1 : -1
+            guard let w = window else {
+                // the first step: the pictures around the one on screen, which is known again by its bytes
+                fetch(.around(time: stepFrom), same: gop.last?.0)
+                return
+            }
+            switch w.step(dir) {
+            case .decode(let hidden, let show):
+                #if DEVTOOLS
+                DevTest.say(String(format: "step put: hidden=%d..<%d show=%d of %d at=%.3f owed=%d", hidden.lowerBound, hidden.upperBound, show, w.pictures.count, w.pictures[show].time, stepsOwed))
+                #endif
+                guard put(hidden, show, fromKey: false) else { stepsOwed = 0; tellStep(note: "That picture could not be shown."); return }
+                stepsOwed -= dir
+            case .later(let after): fetch(.later(after: after), same: w.pictures.last?.payload); return
+            case .earlier(let before): fetch(.earlier(before: before), same: w.pictures.first?.payload); return
+            }
+        }
+        tellStep(note: "")
+    }
+
+    /// Decodes pictures `hidden` of the window without showing them, then shows picture `show`. `fromKey`: whatever
+    /// the decoder held is not trusted, and everything since the complete picture is decoded again.
+    @discardableResult fileprivate func put(_ hidden: Range<Int>, _ show: Int, fromKey: Bool) -> Bool {
+        guard let w = window, let fmt = stepFormat, w.pictures.indices.contains(show) else { return false }
+        let r = layer.sampleBufferRenderer
+        let keyAt = w.pictures[...show].lastIndex { $0.key } ?? 0
+        var from = hidden.lowerBound
+        // a decoder the system took away (the app was in the background) starts again from the complete picture
+        if fromKey || r.status == .failed || r.requiresFlushToResumeDecoding { r.flush(); from = keyAt }
+        for i in from..<show {
+            guard let sb = LivePlayer.sample(w.pictures[i].payload, key: w.pictures[i].key, fmt, hidden: true) else { return false }
+            r.enqueue(sb)
+        }
+        let p = w.pictures[show]
+        guard let sb = LivePlayer.sample(p.payload, key: p.key, fmt) else { return false }
+        r.enqueue(sb)
+        window?.shown(show)
+        // a snapshot is of the picture on screen: the pictures it is decoded from are those up to it
+        gop = w.pictures[keyAt...show].map { ($0.payload, $0.key) }; gopFormat = fmt
+        lock.lock(); shownTime = p.time; lock.unlock()
+        return true
+    }
+
+    /// Asks the server for a stretch of the recording and gathers its pictures as fast as they come. `same`: the
+    /// picture the answer is measured from (on screen, or at the end of those held), known again by its bytes.
+    fileprivate func fetch(_ want: StepCollector<[Data]>.Want, same: [Data]?) {
+        guard let base = stepBase, var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { stepsOwed = 0; tellStep(note: ""); return }
+        var collector = StepCollector<[Data]>(want, same: same.map { held in { $0 == held } })
+        parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "t", value: String(format: "%.3f", collector.ask)),
+                                                       URLQueryItem(name: "rate", value: String(Int(PlaybackSpeed.fastest)))]
+        guard let url = parts.url else { stepsOwed = 0; tellStep(note: ""); return }
+        stepRun += 1
+        let run = stepRun
+        let c = ServerStream(url: url, queue: q, unpaced: true)
+        var fmt: CMVideoFormatDescription?
+        var finished = false
+        // every callback is on the player's queue
+        let finish: (String?) -> Void = { [weak self, weak c] problem in
+            guard let self, run == self.stepRun, !finished else { return }
+            finished = true
+            c?.stop(); self.stepStream = nil
+            collector.ended()
+            self.took(collector, fmt, problem)
+        }
+        c.onParams = { codec, sets in fmt = LivePlayer.describe(codec, sets) }
+        c.onPicture = { [weak self] nals, key, at in
+            guard let self, run == self.stepRun, !finished, let at else { return }
+            if collector.arrived(StepPicture(time: at, key: key, payload: nals)) { finish(nil) }
+        }
+        c.onClose = { why in finish(why) }
+        stepStream = c
+        DispatchQueue.main.async { if !self.stepBusy { self.stepBusy = true } }
+        q.asyncAfter(deadline: .now() + 8) { finish("the server took too long to answer") }
+        c.start()
+    }
+
+    /// An answer is in: its pictures join those held, and the steps owed go on.
+    fileprivate func took(_ c: StepCollector<[Data]>, _ fmt: CMVideoFormatDescription?, _ problem: String?) {
+        let forward = stepsOwed > 0
+        var added = 0, first = false
+        switch c.want {
+        case .around:
+            first = true
+            if let fmt, let a = c.anchor, let w = StepWindow(pictures: c.pictures, index: a) { window = w; stepFormat = fmt; added = c.pictures.count }
+        case .later:
+            if let fmt, let held = stepFormat, CMFormatDescriptionEqual(fmt, otherFormatDescription: held) { added = window?.append(c.fresh) ?? 0 }
+        case .earlier:
+            if let fmt, let held = stepFormat, CMFormatDescriptionEqual(fmt, otherFormatDescription: held) { added = window?.prepend(c.fresh) ?? 0 }
+        }
+        #if DEVTOOLS
+        DevTest.say(String(format: "step fetch: %@ got=%d added=%d anchor=%@ from=%.3f first=%.3f last=%.3f window=%d index=%d problem=%@", "\(c.want)".prefix(8).description, c.pictures.count, added,
+                           "\(c.anchor.map(String.init) ?? "-")", stepFrom, c.pictures.first?.time ?? 0, c.pictures.last?.time ?? 0, window?.pictures.count ?? 0, window?.index ?? -1, problem ?? "-"))
+        #endif
+        guard added == 0 else { makeSteps(); return }
+        stepsOwed = 0
+        // The recording stopping here is one thing; an answer that never came is another.
+        let ended = problem == nil || problem?.contains("end of this stretch") == true || problem?.lowercased().contains("recorded") == true
+            || problem?.lowercased().contains("no recording") == true
+        if !ended, let problem { tellStep(note: "The picture could not be fetched: \(LivePlayer.plain(problem)).") }
+        else if first { tellStep(note: "There is no recording at this moment to step through.") }
+        else { tellStep(note: forward ? "This is the last picture of this stretch of the recording." : "This is the first picture of this stretch of the recording.") }
+    }
+
+    /// Says on the main thread where stepping stands: no longer fetching, why not when a step failed, and the moment
+    /// of the picture now on screen.
+    fileprivate func tellStep(note: String) {
+        let t = window?.time
+        DispatchQueue.main.async {
+            if self.stepBusy { self.stepBusy = false }
+            if self.stepNote != note { self.stepNote = note }
+            if let t, self.stepTime != t { self.stepTime = t }
+        }
+    }
+
+    /// The recording plays on, or is let go: the pictures held for stepping are too. On the player's queue.
+    fileprivate func endStepping() {
+        stepRun += 1
+        stepStream?.stop(); stepStream = nil
+        let had = window != nil || stepBase != nil
+        window = nil; stepFormat = nil; stepBase = nil; stepsOwed = 0
+        guard had else { return }
+        DispatchQueue.main.async {
+            if self.stepBusy { self.stepBusy = false }
+            if !self.stepNote.isEmpty { self.stepNote = "" }
+            if self.stepTime != nil { self.stepTime = nil }
+        }
     }
 }
 

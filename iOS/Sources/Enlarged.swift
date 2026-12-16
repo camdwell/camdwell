@@ -80,6 +80,8 @@ struct EnlargedScreen: View {
     @State private var askedAt = Date()
     /// Where recorded footage was stopped by the Pause button; nil while it runs.
     @State private var pausedAt: Date?
+    /// How fast the recording plays. Only a recording that a Camdwell server plays itself can go faster or slower.
+    @State private var speed = 1.0
     @State private var zoom: CGFloat = 1
     @State private var pinch: CGFloat = 1
     /// Where a zoomed picture has been dragged to, the drag in progress, and the picture's size on screen.
@@ -229,6 +231,8 @@ struct EnlargedScreen: View {
         .onChange(of: pipAuto) { _, on in pip.attach(player.layer, auto: FloatState.byItself(setting: on, locks: lockOnOpen)) }
         .onChange(of: lockOnOpen) { _, locks in pip.attach(player.layer, auto: FloatState.byItself(setting: pipAuto, locks: locks)) }
         .onChange(of: sound) { _, on in player.soundOn = on }
+        // a picture stepped to says exactly when it was recorded: the timeline and the clock follow it
+        .onChange(of: player.stepTime) { _, t in if let t, recorded, pausedAt != nil { pausedAt = Date(timeIntervalSince1970: t) } }
         // Once this view's own picture is here the tile's is let go: many cameras serve only two or three viewers at a
         // time, and a phone on mobile data should not pay for a picture nobody can see. The tile connects again on return.
         .onReceive(player.recorderUnreachable) { request in
@@ -274,6 +278,26 @@ struct EnlargedScreen: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 13) { DevTest.say("enlarged \(cam.name) recorded=\(recorded) live=\(player.live) drawn=\(player.drawn) status=\(player.status)") }
         }
         .onReceive(NotificationCenter.default.publisher(for: DevTest.stepNote)) { n in if let by = n.object as? Int { step(by) } }
+        .onReceive(NotificationCenter.default.publisher(for: DevTest.speedNote)) { n in
+            guard let r = n.object as? Double else { return }
+            setSpeed(r)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { let a = position(at: Date()).timeIntervalSince1970, d = player.drawn
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                    DevTest.say(String(format: "speed asked=%g set=%g can=%@ live=%@ recorded=%@ served=%@ footage/s=%.2f pictures/s=%.1f behind=%.1f sound=%@", r, speed, "\(canVary)", "\(player.live)",
+                                       "\(recorded)", player.served, (position(at: Date()).timeIntervalSince1970 - a) / 4, Double(player.drawn - d) / 4,
+                                       Date().timeIntervalSince(position(at: Date())), player.soundNote))
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: DevTest.frameNote)) { n in
+            guard let by = n.object as? Int else { return }
+            let before = pausedAt?.timeIntervalSince1970 ?? player.shownAt ?? 0
+            for _ in 0..<abs(by) { stepPicture(by > 0 ? 1 : -1) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + min(1.6, DevTest.frameGap * 0.8)) {
+                let t = player.stepTime ?? 0
+                DevTest.say(String(format: "frame step %d: at=%.3f moved=%+.3f busy=%@ paused=%@ note=%@", by, t, t - before, "\(player.stepBusy)", "\(pausedAt != nil)", player.stepNote))
+            }
+        }
         // `--dev-clip <seconds ago>,<length>`: marks that stretch and presses Save Clip, then says what came of it
         .onReceive(NotificationCenter.default.publisher(for: DevTest.clipNote)) { n in
             guard let v = n.object as? [Double], v.count == 2 else { return }
@@ -504,7 +528,7 @@ struct EnlargedScreen: View {
                 // footage straight from a recorder that kept no sound for this camera: said, so that a silent phone is not blamed
                 Label("This recording has no sound.", systemImage: "speaker.slash").font(.footnote).foregroundStyle(.secondary)
             }
-            CaptureRow(cam: cam, player: player, paused: pausedAt != nil)
+            CaptureRow(cam: cam, player: player, paused: pausedAt != nil, speed: recorded && canVary ? speed : 1)
             if timelineFixture || lib.canLookBack(current) { lookBack }
             else if let host = current.nvrHost {
                 Button { recorderLogin = host } label: {
@@ -570,8 +594,15 @@ struct EnlargedScreen: View {
             if !lookNote.isEmpty { Label(lookNote, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.yellow).frame(maxWidth: .infinity, alignment: .leading) }
             if recorded {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { liveButton; pauseButton; Spacer(minLength: 0) }
-                    VStack(alignment: .leading, spacing: 6) { HStack(spacing: 10) { liveButton; pauseButton } }.frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 10) { liveButton; pauseButton; if canVary { speedMenu }; Spacer(minLength: 0); if canVary { stepButtons } }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) { liveButton; pauseButton; if canVary { speedMenu } }
+                        if canVary { stepButtons }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if canVary, !player.stepNote.isEmpty {
+                    Label(player.stepNote, systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 // Keep equal jumps opposite one another, even when only three buttons would fit.
                 skipPair(scale.step)
@@ -602,6 +633,21 @@ struct EnlargedScreen: View {
             while !Task.isCancelled { askFootage(); try? await Task.sleep(nanoseconds: 60_000_000_000) }
         }
         .onChange(of: scale) { _, _ in scrubbing = nil; dragWindow = nil }
+        // Played faster than it was recorded, a recording catches up with the present. From there it is the live
+        // picture, at the pace things happen: said as that, not left looking like a recording at speed.
+        .task(id: recorded && speed > 1) {
+            guard recorded, speed > 1 else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                if recorded, speed > 1, pausedAt == nil, player.live, clipPlaying == nil, Date().timeIntervalSince(position(at: Date())) < 2.5 {
+                    #if DEVTOOLS
+                    DevTest.say(String(format: "caught up with the present at %gx: live picture", speed))
+                    #endif
+                    playLive(); return
+                }
+            }
+        }
         .task(id: clipPlaying) { if let job = clipPlaying { await keepAsItPlays(job) } }
         // a clip saved as it plays can take ten minutes: the screen must not lock under it, which would end it early
         .onChange(of: clipPlaying != nil || clipFetching) { _, busy in holdScreen(busy) }
@@ -740,6 +786,7 @@ struct EnlargedScreen: View {
         if let p = marks.problem(.played) { clipNote = p; return }
         if player.clipSeconds != nil { clipNote = "A video is being saved already. Touch Stop to end it first."; return }
         lookWhen = Date(timeIntervalSince1970: f - 2)      // a little early: a file starts at the next complete picture
+        speed = 1                                           // saved as it plays, so at the speed it was recorded
         playRecorded()
         guard lookNote.isEmpty else { return }
         clipPlaying = PlayedClip(from: Date(timeIntervalSince1970: f), to: Date(timeIntervalSince1970: t), asked: asked, again: false)
@@ -841,7 +888,9 @@ struct EnlargedScreen: View {
             let fraction = min(max(at.timeIntervalSince(begin) / span, 0), 1)
             VStack(spacing: 4) {
                 HStack {
-                    Text(isLive ? "Live" : EnlargedScreen.clock(at, now: t.date)).font(.headline).monospacedDigit()
+                    // a picture stepped to is told apart from its neighbours by the hundredths of its second
+                    Text(isLive ? "Live" : EnlargedScreen.clock(at, now: t.date) + (scrubbing == nil && pausedAt != nil && player.stepTime != nil ? EnlargedScreen.hundredths(at) : ""))
+                        .font(.headline).monospacedDigit()
                         .foregroundStyle(isLive ? Color.green : .white)
                     Spacer()
                     if scrubbing != nil { Text("Let go to see it").font(.caption).foregroundStyle(.secondary) }
@@ -964,6 +1013,11 @@ struct EnlargedScreen: View {
     }
 
     /// "14:32:05", with the day when it is not today.
+    /// ".48": the hundredths of the second a picture was recorded in.
+    static func hundredths(_ d: Date) -> String {
+        let t = d.timeIntervalSince1970
+        return String(format: ".%02d", min(99, Int(((t - t.rounded(.down)) * 100).rounded(.down))))
+    }
     static func clock(_ d: Date, now: Date) -> String {
         Calendar.current.isDate(d, inSameDayAs: now) ? d.formatted(date: .omitted, time: .standard)
             : d.formatted(.dateTime.day().month(.abbreviated).hour().minute().second())
@@ -990,6 +1044,41 @@ struct EnlargedScreen: View {
         Button { if pausedAt == nil { pause() } else { resume() } } label: { Image(systemName: pausedAt == nil ? "pause.fill" : "play.fill").frame(minWidth: 22) }
             .buttonStyle(.bordered).accessibilityLabel(pausedAt == nil ? "Pause the recording" : "Play the recording on")
     }
+    /// A video is being saved as the recording plays: the speed stays as it is and the recording is not stepped through.
+    private var clipBusy: Bool { clipPlaying != nil || player.clipSeconds != nil }
+    /// Whether the recording playing can go faster or slower and be stepped through: one a Camdwell server plays itself.
+    private var canVary: Bool { timelineFixture || lib.variableSpeed(playbackCamera) }
+
+    private var speedMenu: some View {
+        Menu {
+            // sound has one speed: said where the speed is chosen, not found out afterwards
+            Section("Sound plays at 1× only") {
+                Picker("Speed", selection: Binding(get: { speed }, set: { setSpeed($0) })) {
+                    ForEach(PlaybackSpeed.choices, id: \.self) { s in Text(s == 1 ? "1× · Normal" : PlaybackSpeed.label(s)).tag(s) }
+                }
+            }
+        } label: {
+            Label(PlaybackSpeed.label(speed), systemImage: "speedometer").monospacedDigit().lineLimit(1).fixedSize()
+        }
+        .buttonStyle(.bordered).disabled(clipBusy)
+        .accessibilityLabel("Playback speed").accessibilityValue(PlaybackSpeed.spoken(speed))
+        .accessibilityHint(clipBusy ? "Not while a video is being saved." : "Slower or faster than it was recorded.")
+        .accessibilityIdentifier("playbackSpeed")
+    }
+
+    /// One picture back, one picture forward. Holding a button keeps stepping.
+    private var stepButtons: some View {
+        HStack(spacing: 8) {
+            if player.stepBusy { ProgressView().controlSize(.small).accessibilityLabel("Fetching the picture") }
+            Button { stepPicture(-1) } label: { Image(systemName: "backward.frame.fill").frame(minWidth: 22) }
+                .accessibilityLabel("Back one picture").accessibilityIdentifier("stepBack")
+            Button { stepPicture(1) } label: { Image(systemName: "forward.frame.fill").frame(minWidth: 22) }
+                .accessibilityLabel("Forward one picture").accessibilityIdentifier("stepForward")
+        }
+        .buttonStyle(.bordered).buttonRepeatBehavior(.enabled).disabled(clipBusy)
+        .accessibilityHint(pausedAt == nil ? "Holds the recording, then moves one picture." : "")
+    }
+
     /// The moment the recording on screen was made: a clock that runs with the footage.
     private var playingFrom: some View {
         TimelineView(.periodic(from: .now, by: 1)) { t in
@@ -1005,7 +1094,10 @@ struct EnlargedScreen: View {
     private func position(at now: Date) -> Date {
         if let p = pausedAt { return p }
         if !recorded { return now }         // live: the present (lookWhen is whenever it was last looked back to)
-        return player.live ? lookWhen.addingTimeInterval(now.timeIntervalSince(askedAt)) : lookWhen
+        guard player.live else { return lookWhen }
+        // a server's recording says when each of its pictures was recorded: exact at any speed, and when the link is slow
+        if let t = player.shownAt { return Date(timeIntervalSince1970: t) }
+        return lookWhen.addingTimeInterval(now.timeIntervalSince(askedAt) * (canVary ? speed : 1))
     }
 
     /// The small print under the name: what the camera is and where it is reached.
@@ -1054,14 +1146,18 @@ struct EnlargedScreen: View {
 
     private func startRecordingStream(_ source: SavedCamera) {
         let light = !pref.isEmpty && !wantHD && lib.twoRecorded(source)
-        guard let (url, c) = lib.lookBack(source, from: lookWhen, main: pref.isEmpty ? nil : !light) else {
+        guard let (asked0, c) = lib.lookBack(source, from: lookWhen, main: pref.isEmpty ? nil : !light) else {
             lookNote = current.nvrHost != nil && !lib.canLookBack(current) ? "Looking back needs this camera's recorder login, which is not saved on this device."
                 : "This camera has no recorder to look back through, or its recording cannot be asked for that time."
             return
         }
         lookNote = ""
         recorded = true; lighter = false; fuller = false; askedAt = Date(); pausedAt = nil
-        let direct = url.scheme == "rtsp"
+        let direct = asked0.scheme == "rtsp"
+        // a recording the server plays itself is asked for at the speed chosen; anything else plays at its own pace
+        let varies = asked0.path.hasPrefix("/play/") && lib.variableSpeed(source)
+        if !varies, speed != 1 { speed = 1 }
+        let url = varies ? PlaybackSpeed.url(asked0, rate: speed) : asked0
         #if DEVTOOLS
         DevTest.say("playback route=\(direct ? "direct" : (fallback != nil ? "fallback" : "server")) request=\(asked) timestamp=\(Int(lookWhen.timeIntervalSince1970))")
         #endif
@@ -1118,6 +1214,7 @@ struct EnlargedScreen: View {
         fallback = nil
         scale = .overview
         recorded = false; pausedAt = nil; lighter = false; fuller = false; asked += 1
+        speed = 1
         if let (url, c) = lib.stream(current, main: wantHD) { player.play(url, c, askKey: lib.keyAsk(current, main: wantHD)) }
         else { player.halt("This camera's login is not saved on this device. Change its login to type it again.") }
         // A camera on a slow link may never get a complete full-quality picture through: after a fair wait, stay on its lighter one.
@@ -1143,6 +1240,36 @@ struct EnlargedScreen: View {
     private func pause() {
         pausedAt = position(at: Date())
         player.stop(keepPicture: true)
+    }
+
+    /// Plays the recording slower or faster. Playing, it carries on from where the picture is; held, the speed is
+    /// taken up when it plays on.
+    private func setSpeed(_ to: Double) {
+        let to = PlaybackSpeed.nearest(to)
+        guard recorded, canVary, !clipBusy, to != speed else { return }
+        let at = position(at: Date())
+        speed = to
+        Haptic.tap()
+        if pausedAt == nil { lookWhen = at; playRecorded() }
+    }
+
+    /// One picture forward (1) or back (-1) in a recording the server plays itself. A recording that is playing is
+    /// held first, at the picture on screen.
+    private func stepPicture(_ by: Int) {
+        guard recorded, canVary, !clipBusy else { return }
+        let at = position(at: Date())
+        #if DEVTOOLS
+        if timelineFixture {                    // UI tests: no server behind the demo, the clock alone moves
+            if pausedAt == nil { player.stop(keepPicture: true) }
+            pausedAt = at.addingTimeInterval(Double(by) / 25)
+            return
+        }
+        #endif
+        let source = playbackCamera
+        let light = !pref.isEmpty && !wantHD && lib.twoRecorded(source)
+        guard let (url, _) = lib.lookBack(source, from: at, main: pref.isEmpty ? nil : !light), url.path.hasPrefix("/play/") else { return }
+        if pausedAt == nil { pausedAt = at }
+        player.step(by, in: url, at: at.timeIntervalSince1970)
     }
 
     private func resume() {

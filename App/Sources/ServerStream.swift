@@ -51,15 +51,26 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
     private var status = 0
     private var problem = Data()
     private var retried = false
+    /// For recorded footage, in place of `onAU`: each picture with the moment it was recorded (seconds since 1970),
+    /// when the server said when the first one was. Called on the queue.
+    var onPicture: (([Data], Bool, Double?) -> Void)?
     /// Recorded video arrives up to a second early and is shown at its own pace; live video is shown as it comes.
     private let paced: Bool
+    /// Recorded video is handed over the moment it arrives (see `init`).
+    private let unpaced: Bool
+    /// How fast recorded video is shown: the speed the address asks the server for.
+    private let rate: Double
     private var began = 0.0
     private var media = 0.0
     private var duration = 3600.0
 
-    init(url: URL, queue: DispatchQueue) {
+    /// `unpaced`: recorded pictures are wanted as fast as they come, not at the pace they were recorded (a step to one
+    /// picture reads a stretch of the recording without showing it).
+    init(url: URL, queue: DispatchQueue, unpaced: Bool = false) {
         self.url = url; q = queue
         paced = url.path.hasPrefix("/play/")
+        self.unpaced = unpaced
+        rate = PlaybackSpeed.rate(of: url)
     }
 
     func start() { q.async { self.open() } }
@@ -191,11 +202,17 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
         guard paced else { onAU?(nals, key); return }
         let now = Date().timeIntervalSince1970
         if began == 0 { began = now }
-        let wait = began + media - now
+        // when this picture was recorded: the first one's moment, and the lengths of those since
+        let at = startTime.map { $0 + media }
+        let wait = unpaced ? 0 : PlaybackSpeed.wait(media: media, elapsed: now - began, rate: rate)
         media += min(duration, 90_000) / 90_000
         if wait > 0.005 {
-            q.asyncAfter(deadline: .now() + wait) { [weak self] in if let self, !self.closed { self.onAU?(nals, key) } }
-        } else { onAU?(nals, key) }
+            q.asyncAfter(deadline: .now() + wait) { [weak self] in if let self, !self.closed { self.hand(nals, key, at) } }
+        } else { hand(nals, key, at) }
+    }
+
+    private func hand(_ nals: [Data], _ key: Bool, _ at: Double?) {
+        if let onPicture { onPicture(nals, key, at) } else { onAU?(nals, key) }
     }
 }
 

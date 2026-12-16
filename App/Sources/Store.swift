@@ -39,6 +39,9 @@ struct SavedCamera: Codable, Identifiable, Equatable {
     var server: String?
     var serverID: String?
     var serverRecords: Bool?
+    /// The server plays this camera's recording from its own disk, so it can play it faster or slower and one picture
+    /// at a time. False when it only passes on what the camera's recorder plays, at the recorder's pace.
+    var serverOwnPace: Bool?
     var serverHD: Bool?             // the server has a full-quality stream of this camera apart from the lighter one
     /// For a camera this device reaches directly: a Camdwell server that records the same camera, and its name there,
     /// so that looking back plays the server's recording.
@@ -302,6 +305,7 @@ final class Library: ObservableObject {
             c.server = base; c.serverID = id
             c.serverHD = e["hd"] as? Bool
             c.serverRecords = e["lookBack"] as? Bool ?? !(e["liveOnly"] as? Bool ?? false)
+            c.serverOwnPace = !((e["liveOnly"] as? Bool ?? false) && !(e["recorder"] as? String ?? "").isEmpty)
             let turns = e["ptz"] as? Bool ?? false
             c.ptzService = turns ? "server" : nil; c.ptzProfile = turns ? id : nil
             if new { cameras.append(c); added += 1 } else if let i = cameras.firstIndex(where: { $0.id == c.id }) { cameras[i] = c }
@@ -610,6 +614,14 @@ final class Library: ObservableObject {
         let direct = cam.server == nil && cam.nvrHost != nil && cam.nvrTrack != nil && cam.nvrHost.flatMap({ nvrSecret($0) }) != nil
         guard !direct, let base = cam.server ?? cam.recServer, let id = cam.server != nil ? cam.serverID : cam.recID else { return nil }
         return (base, id)
+    }
+
+    /// Whether this camera's recording can be played faster or slower and stepped through one picture at a time:
+    /// only one that a Camdwell server plays from its own disk. A recorder plays at its own pace.
+    func variableSpeed(_ cam: SavedCamera) -> Bool {
+        guard let (base, id) = lookBackServer(cam) else { return false }
+        let entry = cam.server != nil ? cam : cameras.first { $0.server == base && $0.serverID == id }
+        return entry?.serverOwnPace ?? true
     }
 
     /// The recorded-video stream for a time, straight from the camera's recorder. `span` seconds are asked for.

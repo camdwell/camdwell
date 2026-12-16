@@ -7,6 +7,10 @@ enum DevTest {
     static let lookBackNote = Notification.Name("devLookBack")
     static let stepNote = Notification.Name("devStep")
     static let clipNote = Notification.Name("devClip")
+    static let speedNote = Notification.Name("devSpeed")
+    static let frameNote = Notification.Name("devFrame")
+    /// `--dev-frames-gap <seconds>`: how long between the steps of `--dev-frames` (2 s when not given).
+    static var frameGap: Double { arg("--dev-frames-gap").flatMap { Double($0) } ?? 2 }
     static let args = ProcessInfo.processInfo.arguments
     private static var started = false
 
@@ -64,6 +68,19 @@ enum DevTest {
             // Also test pressing Save after the direct request has already switched routes.
             let delay = args.contains("--dev-clip-after-fallback") ? 29.0 : 16.0
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { NotificationCenter.default.post(name: clipNote, object: v) }
+        }
+        // `--dev-speed <rate>[,<rate>…]`: with `--dev-lookback-ui`, sets the playback speed 22 s after launch, and each
+        // further one 8 s after the one before. `--dev-frames 1,1,-1[@<seconds>]`: steps the recording one picture forward
+        // (1) or back (-1), one step every 2 s (`--dev-frames-gap`) from 30 s after launch (or from the seconds given).
+        // A number other than 1 or -1 is that many steps at once. Each says what came of it.
+        if let rates = arg("--dev-speed")?.split(separator: ",").compactMap({ Double($0) }) {
+            for (n, r) in rates.enumerated() { DispatchQueue.main.asyncAfter(deadline: .now() + 22 + Double(n) * 8) { NotificationCenter.default.post(name: speedNote, object: r) } }
+        }
+        if let v = arg("--dev-frames") {
+            let halves = v.split(separator: "@"), from = halves.count > 1 ? Double(halves[1]) ?? 30 : 30
+            for (n, by) in (halves.first ?? "").split(separator: ",").compactMap({ Int($0) }).enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + from + Double(n) * frameGap) { NotificationCenter.default.post(name: frameNote, object: by) }
+            }
         }
         if let s = arg("--dev-skip").flatMap({ Double($0) }) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 27) { NotificationCenter.default.post(name: lookBackNote, object: s - 100_000) }

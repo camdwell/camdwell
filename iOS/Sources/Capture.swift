@@ -159,6 +159,8 @@ struct CaptureRow: View {
     @ObservedObject var player: LivePlayer
     /// A recording held still: its picture can still be taken as a snapshot.
     var paused = false
+    /// How fast a recording is playing. A video is saved as it plays, so only at plain speed.
+    var speed = 1.0
     /// Tells this row's claim on `LivePlayer.interrupted` from the next camera's, which appears before this one goes.
     @State private var mine = UUID()
     @State private var note = ""
@@ -205,7 +207,10 @@ struct CaptureRow: View {
                 Button { stop() } label: { mark(String(format: "Stop %d:%02d", Int(t) / 60, Int(t) % 60), "stop.circle.fill", words) }
                     .tint(.red).accessibilityLabel("Stop and save the video to Photos")
             } else {
-                Button { note = "Saving video… Press Stop when you have what you want."; Haptic.tap(); player.startClip() } label: { mark("Video", "record.circle", words) }
+                Button {
+                    if speed != 1 { note = "A video is saved at 1× only. Set the speed back to 1× first."; return }
+                    note = "Saving video… Press Stop when you have what you want."; Haptic.tap(); player.startClip()
+                } label: { mark("Video", "record.circle", words) }
                     .disabled(!(player.live))
                     .accessibilityLabel("Start saving a video of this camera")
             }
