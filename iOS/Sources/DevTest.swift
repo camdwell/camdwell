@@ -179,7 +179,7 @@ enum DevTest {
                         try? FileManager.default.removeItem(atPath: dir + "/clip.mp4")
                         try? FileManager.default.copyItem(at: url, to: URL(fileURLWithPath: dir + "/clip.mp4"))
                         let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-                        say("capture: clip saved \(size ?? 0) bytes")
+                        say("capture: clip saved \(size) bytes")
                     }
                 }
             }
@@ -218,7 +218,9 @@ enum DevTest {
         }
         // `--dev-plus locked|unlocked`: pretends the purchase is on sale and not bought, or bought. `--dev-demo`: adds the
         // demonstration cameras. `--dev-panel plus` is not needed: a locked tile opens the purchase screen.
-        if let p = arg("--dev-plus") { Plus.pretend = p; Plus.shared.objectWillChange.send() }
+        if let p = arg("--dev-plus") {
+            DispatchQueue.main.async { Plus.pretend = p; Plus.shared.objectWillChange.send() }
+        }
         if args.contains("--dev-demo") { lib.addDemo(); say("demo: \(lib.cameras.filter { Library.isDemo($0) }.count) cameras on wall \(lib.wall)") }
         // `--dev-ptz-file <file>`: attaches turn and zoom to several relayed cameras from a JSON list of
         // {"stream": relay stream name, "host":.., "user":.., "pass":..}. Each camera is asked once; the file is deleted afterwards.

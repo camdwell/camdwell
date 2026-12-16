@@ -213,7 +213,8 @@ struct EnlargedScreen: View {
         .modifier(EnhanceSwitch(camera: cam.id.uuidString, on: $enhanceOn))
         .onAppear {
             player.soundOn = sound; player.enhanceFor = cam.id.uuidString
-            Players.enlarged = { [weak player] in player }
+            let activePlayer = player
+            Players.enlarged = { [weak activePlayer] in activePlayer }
             Players.enlargedCamera = cam.id
             if let startAt { lookWhen = startAt; playRecorded() } else { playLive() }
             // with Lock Camdwell on a camera never floats by itself: only the button puts one in view while locked

@@ -12,7 +12,7 @@ struct ServerAccount: Codable {
 
 /// Talks to a Camdwell server over its web address, for watching from anywhere. The server's own password signs in;
 /// the browser's sign-in cookie is kept by the system and sent with every request, including the video.
-final class ServerLink {
+final class ServerLink: NSObject {
     static let shared = ServerLink()
     enum Outcome: Equatable { case ok, wrongPassword, locked, needsSetup, access, unreachable(String) }
 
@@ -24,11 +24,11 @@ final class ServerLink {
     /// Sign-ins on their way, per server: a second caller waits for the one request and shares its answer.
     private final class Waiter { let done = DispatchSemaphore(value: 0); var out = Outcome.unreachable("The sign-in did not finish.") }
     private var flights = [String: [Waiter]]()
-    private let session: URLSession = {
+    private lazy var session: URLSession = {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 20
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: c)
+        return URLSession(configuration: c, delegate: self, delegateQueue: nil)
     }()
 
     /// "camdwell.example.net" becomes "https://camdwell.example.net"; a bare local address is taken as plain http.
@@ -245,6 +245,13 @@ final class ServerLink {
             if attempt == 0 { let s = signIn(base); if s != .ok { return (s, []) } }
         }
         return (.unreachable("The server did not keep the sign-in."), [])
+    }
+}
+
+extension ServerLink: URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(ServerRedirectPolicy.allows(from: response.url, to: request.url) ? request : nil)
     }
 }
 

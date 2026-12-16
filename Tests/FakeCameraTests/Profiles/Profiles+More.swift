@@ -133,7 +133,6 @@ let eufy: BrandProfile = {
         .a("No ONVIF", "nothing found that shows Eufy answering ONVIF"),
     ])
     p.needsPlainLogin = true
-    p.knownIssues[.login] = "/live0 is not among the stream addresses CameraLogin tries (Sources/CamKit/Login.swift:6), so a Eufy camera is only usable when its full address is typed in"
     return p
 }()
 
@@ -289,7 +288,6 @@ let aqara: BrandProfile = {
         .a("Digest login, H.264, whole SDP", "no capture of a G5 Pro DESCRIBE found"),
         .a("No ONVIF simulated", "the ONVIF port and behaviour of the later firmware are not documented"),
     ])
-    p.knownIssues[.login] = "/1520p and /360p are not among the stream addresses CameraLogin tries (Sources/CamKit/Login.swift:6), so the camera is only usable when its full address is typed in"
     return p
 }()
 

@@ -4,6 +4,9 @@ import Foundation
 public enum CameraLogin {
     /// Stream addresses the common makers use, main then light. Tried only when the device will not say over ONVIF.
     static let usual: [(maker: String, main: String, sub: String)] = [
+        // Stream paths documented for Aqara G5 Pro and Eufy's RTSP-enabled models.
+        // These brands do not provide ONVIF addresses on all supported models.
+        ("aqara", "/1520p", "/360p"), ("eufy", "/live0", "/live0"),
         ("hikvision", "/Streaming/Channels/101", "/Streaming/Channels/102"),
         ("dahua", "/cam/realmonitor?channel=1&subtype=0", "/cam/realmonitor?channel=1&subtype=1"),
         ("amcrest", "/cam/realmonitor?channel=1&subtype=0", "/cam/realmonitor?channel=1&subtype=1"),

@@ -92,6 +92,9 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
+        guard ServerRedirectPolicy.allows(from: response.url, to: request.url) else {
+            completionHandler(nil); fail("the server tried to redirect this request to a different or less secure address"); return
+        }
         if ServerLink.isAccess(request.url) { completionHandler(nil); loginRefused = true; fail(ServerStream.accessNote) } else { completionHandler(request) }
     }
 
@@ -240,6 +243,14 @@ final class ServerSound: NSObject, URLSessionDataDelegate {
     }
 
     func stop() { session?.invalidateAndCancel(); session = nil }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard ServerRedirectPolicy.allows(from: response.url, to: request.url) else {
+            completionHandler(nil); onNote?("Sound was stopped because the server redirected to a different or less secure address."); return
+        }
+        completionHandler(request)
+    }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         let h = response as? HTTPURLResponse
