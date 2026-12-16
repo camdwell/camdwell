@@ -302,5 +302,29 @@ final class StepCollectorTests: XCTestCase {
         XCTAssertEqual(try walk(all, start: 27, steps: Array(repeating: -1, count: 27)), Array((100...126).reversed()))
         XCTAssertEqual(try walk(all, start: 30, steps: [1, -1, -1, -1, 1, 1, 1]), [131, 130, 129, 128, 129, 130, 131])
     }
+
+    /// An answer that stops before the picture it is measured from says so: its pictures would be joined on in the
+    /// wrong place.
+    func testAnAnswerCutShortSaysSo() {
+        var around = StepCollector<Int>(.around(time: 10.40), same: { $0 == 999 })
+        for i in 0..<5 { _ = around.arrived(StepPicture(time: 10 + Double(i) * 0.04, key: i == 0, payload: i)) }
+        around.ended()
+        XCTAssertTrue(around.cutShort)
+        var earlier = StepCollector<Int>(.earlier(before: 12.0), same: { $0 == 999 })
+        for i in 0..<5 { _ = earlier.arrived(StepPicture(time: 10 + Double(i) * 0.04, key: i == 0, payload: i)) }
+        earlier.ended()
+        XCTAssertTrue(earlier.cutShort)
+        // reached: not cut short, however it ends
+        var whole = StepCollector<Int>(.around(time: 10.08), same: { $0 == 2 })
+        for i in 0..<5 { _ = whole.arrived(StepPicture(time: 10 + Double(i) * 0.04, key: i == 0, payload: i)) }
+        whole.ended()
+        XCTAssertFalse(whole.cutShort)
+        XCTAssertEqual(whole.anchor, 2)
+        // nothing came at all
+        var none = StepCollector<Int>(.later(after: 10))
+        none.ended()
+        XCTAssertTrue(none.cutShort)
+        XCTAssertTrue(none.fresh.isEmpty)
+    }
 }
 #endif

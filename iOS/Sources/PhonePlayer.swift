@@ -117,6 +117,15 @@ final class LivePlayer: ObservableObject {
     /// 1970). Nil when that is not known (live pictures, a recorder's own footage, nothing shown yet).
     var shownAt: Double? { lock.lock(); defer { lock.unlock() }; return shownTime }
     private var shownTime: Double?
+    /// When the complete picture that the one on screen hangs on was recorded.
+    private var shownKeyTime: Double?
+    /// How much footage a server sends before `moment` when asked to play from it: it can only begin at the complete
+    /// picture before, which is known while that moment is in the stretch on screen. Nil when it is not known.
+    func leadIn(to moment: Double) -> Double? {
+        lock.lock(); defer { lock.unlock() }
+        guard let k = shownKeyTime, let s = shownTime, moment >= k - StepTime.slack, moment <= s + 0.5 else { return nil }
+        return max(0, moment - k)
+    }
     /// The moment the picture stepped to was recorded; nil until a recording is stepped through one picture at a
     /// time, and again once it plays on.
     @Published var stepTime: Double?
@@ -193,7 +202,7 @@ final class LivePlayer: ObservableObject {
             self.serverAudio?.stop(); self.serverAudio = nil
             if self.clip != nil { self.endClip(nil) }
             self.endStepping()
-            if !keepPicture { self.gop = []; self.gopFormat = nil; self.lock.lock(); self.shownTime = nil; self.lock.unlock() }
+            if !keepPicture { self.gop = []; self.gopFormat = nil; self.lock.lock(); self.shownTime = nil; self.shownKeyTime = nil; self.lock.unlock() }
             self.sound.stop()
             DispatchQueue.main.async { self.live = false }
         }
@@ -285,7 +294,7 @@ final class LivePlayer: ObservableObject {
         audioFormat = nil
         serverSoundKind = ""
         format = nil; waitKey = true; keys.reset()
-        lock.lock(); drawnCount = 0; shownTime = nil; lock.unlock()
+        lock.lock(); drawnCount = 0; shownTime = nil; shownKeyTime = nil; lock.unlock()
         endStepping()
         meter.reset()
         DispatchQueue.main.async { self.kbps = 0; self.served = ""; if self.ended { self.ended = false } }
@@ -443,7 +452,7 @@ final class LivePlayer: ObservableObject {
             if r.status == .failed { r.flush(); self.waitKey = true; return }
             r.enqueue(sb)
             self.keep(nals, key, fmt)
-            self.lock.lock(); self.drawnCount += 1; let first = self.drawnCount == 1; if let at { self.shownTime = at }; self.lock.unlock()
+            self.lock.lock(); self.drawnCount += 1; let first = self.drawnCount == 1; if let at { self.shownTime = at; if key { self.shownKeyTime = at } }; self.lock.unlock()
             if first { self.failures = 0; self.say("Live", live: true); self.serverSound() }
         }
         c.onAU = { show($0, $1, nil) }
@@ -451,8 +460,9 @@ final class LivePlayer: ObservableObject {
         if url.path.hasPrefix("/play/"), let from = showFrom {
             c.showFrom = from
             // the pictures before the moment wanted: decoded so that the first one shown can be, and not shown
-            c.onLeadIn = { [weak self] nals, key in
+            c.onLeadIn = { [weak self] nals, key, at in
                 guard let self, g == self.gen, let fmt = self.format else { return }
+                if key { self.lock.lock(); self.shownKeyTime = at; self.lock.unlock() }
                 if self.waitKey { if !key { return }; self.waitKey = false }
                 guard let sb = LivePlayer.sample(nals, key: key, fmt, hidden: true) else { return }
                 let r = self.layer.sampleBufferRenderer
@@ -719,7 +729,9 @@ extension LivePlayer {
     func step(_ by: Int, in url: URL, at time: Double) {
         q.async {
             guard url.path.hasPrefix("/play/"), by != 0 else { return }
-            if self.server != nil || self.client != nil || self.demo != nil {
+            // Whatever was playing is held, and so is a recording that had run out: with its address still kept, coming
+            // back from the background would play it again over the picture stepped to.
+            if self.server != nil || self.client != nil || self.demo != nil || self.url != nil {
                 self.gen += 1
                 self.client?.stop(); self.client = nil; self.server?.stop(); self.server = nil; self.demo?.stop(); self.demo = nil
                 self.serverAudio?.stop(); self.serverAudio = nil
@@ -784,7 +796,7 @@ extension LivePlayer {
         window?.shown(show)
         // a snapshot is of the picture on screen: the pictures it is decoded from are those up to it
         gop = w.pictures[keyAt...show].map { ($0.payload, $0.key) }; gopFormat = fmt
-        lock.lock(); shownTime = p.time; lock.unlock()
+        lock.lock(); shownTime = p.time; shownKeyTime = w.pictures[keyAt].time; lock.unlock()
         return true
     }
 
@@ -792,7 +804,10 @@ extension LivePlayer {
     /// picture the answer is measured from (on screen, or at the end of those held), known again by its bytes.
     fileprivate func fetch(_ want: StepCollector<[Data]>.Want, same: [Data]?) {
         guard let base = stepBase, var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { stepsOwed = 0; tellStep(note: ""); return }
-        var collector = StepCollector<[Data]>(want, same: same.map { held in { $0 == held } })
+        // stepping on past what is held asks for more at a time: each answer begins again at the complete picture
+        var ahead = 40
+        if case .later = want { ahead = 100 }
+        var collector = StepCollector<[Data]>(want, same: same.map { held in { $0 == held } }, ahead: ahead)
         parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "t", value: String(format: "%.3f", collector.ask)),
                                                        URLQueryItem(name: "rate", value: String(Int(PlaybackSpeed.fastest)))]
         guard let url = parts.url else { stepsOwed = 0; tellStep(note: ""); return }
@@ -801,23 +816,37 @@ extension LivePlayer {
         let c = ServerStream(url: url, queue: q, unpaced: true)
         var fmt: CMVideoFormatDescription?
         var finished = false
+        let began = CFAbsoluteTimeGetCurrent()
+        var heard = began
         // every callback is on the player's queue
         let finish: (String?) -> Void = { [weak self, weak c] problem in
             guard let self, run == self.stepRun, !finished else { return }
             finished = true
             c?.stop(); self.stepStream = nil
             collector.ended()
-            self.took(collector, fmt, problem)
+            let answer = collector
+            collector = StepCollector<[Data]>(want)             // the pictures are not kept by this closure after
+            self.took(answer, fmt, problem)
         }
         c.onParams = { codec, sets in fmt = LivePlayer.describe(codec, sets) }
         c.onPicture = { [weak self] nals, key, at in
             guard let self, run == self.stepRun, !finished, let at else { return }
+            heard = CFAbsoluteTimeGetCurrent()
             if collector.arrived(StepPicture(time: at, key: key, payload: nals)) { finish(nil) }
         }
         c.onClose = { why in finish(why) }
         stepStream = c
         DispatchQueue.main.async { if !self.stepBusy { self.stepBusy = true } }
-        q.asyncAfter(deadline: .now() + 8) { finish("the server took too long to answer") }
+        // Given up when nothing has come for a while (a slow link that is still delivering is waited for), or after
+        // half a minute whatever comes.
+        func watch() {
+            q.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, run == self.stepRun, !finished else { return }
+                let now = CFAbsoluteTimeGetCurrent()
+                if now - heard >= 6 || now - began >= 30 { finish(LivePlayer.stepTooLong) } else { watch() }
+            }
+        }
+        watch()
         c.start()
     }
 
@@ -825,7 +854,14 @@ extension LivePlayer {
     fileprivate func took(_ c: StepCollector<[Data]>, _ fmt: CMVideoFormatDescription?, _ problem: String?) {
         let forward = stepsOwed > 0
         var added = 0, first = false
-        switch c.want {
+        // The recording stopping here is one thing; an answer that never came, or stopped part way, is another.
+        let low = problem?.lowercased() ?? ""
+        let ended = problem == nil || low.contains("end of this stretch") || low.contains("recorded") || low.contains("no recording")
+        // An answer cut off before it reached the picture it is measured from is not used: what it holds would be
+        // joined on in the wrong place, and a step would then skip pictures without saying so.
+        let usable = !c.cutShort || ended
+        switch usable ? c.want : nil {
+        case nil: if case .around = c.want { first = true }
         case .around:
             first = true
             if let fmt, let a = c.anchor, let w = StepWindow(pictures: c.pictures, index: a) { window = w; stepFormat = fmt; added = c.pictures.count }
@@ -840,13 +876,12 @@ extension LivePlayer {
         #endif
         guard added == 0 else { makeSteps(); return }
         stepsOwed = 0
-        // The recording stopping here is one thing; an answer that never came is another.
-        let ended = problem == nil || problem?.contains("end of this stretch") == true || problem?.lowercased().contains("recorded") == true
-            || problem?.lowercased().contains("no recording") == true
         if !ended, let problem { tellStep(note: "The picture could not be fetched: \(LivePlayer.plain(problem)).") }
         else if first { tellStep(note: "There is no recording at this moment to step through.") }
         else { tellStep(note: forward ? "This is the last picture of this stretch of the recording." : "This is the first picture of this stretch of the recording.") }
     }
+
+    static let stepTooLong = "the server took too long to answer"
 
     /// Says on the main thread where stepping stands: no longer fetching, why not when a step failed, and the moment
     /// of the picture now on screen.

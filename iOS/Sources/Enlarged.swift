@@ -236,6 +236,8 @@ struct EnlargedScreen: View {
         .onChange(of: sound) { _, on in player.soundOn = on }
         // a picture stepped to says exactly when it was recorded: the timeline and the clock follow it
         .onChange(of: player.stepTime) { _, t in if let t, recorded, pausedAt != nil { pausedAt = Date(timeIntervalSince1970: t) } }
+        // a step that could not be made is said aloud too: the note below the buttons is easily missed by ear
+        .onChange(of: player.stepNote) { _, note in if !note.isEmpty { UIAccessibility.post(notification: .announcement, argument: note) } }
         // Once this view's own picture is here the tile's is let go: many cameras serve only two or three viewers at a
         // time, and a phone on mobile data should not pay for a picture nobody can see. The tile connects again on return.
         .onReceive(player.recorderUnreachable) { request in
@@ -892,7 +894,7 @@ struct EnlargedScreen: View {
             VStack(spacing: 4) {
                 HStack {
                     // a picture stepped to is told apart from its neighbours by the hundredths of its second
-                    Text(isLive ? "Live" : EnlargedScreen.clock(at, now: t.date) + (scrubbing == nil && pausedAt != nil && player.stepTime != nil ? EnlargedScreen.hundredths(at) : ""))
+                    Text(isLive ? "Live" : EnlargedScreen.clock(at, now: t.date, hundredths: scrubbing == nil && pausedAt != nil && player.stepTime != nil))
                         .font(.headline).monospacedDigit()
                         .foregroundStyle(isLive ? Color.green : .white)
                     Spacer()
@@ -1015,15 +1017,17 @@ struct EnlargedScreen: View {
         Self.scrubPreviewQueue.asyncAfter(deadline: .now() + 0.28, execute: work)
     }
 
-    /// "14:32:05", with the day when it is not today.
-    /// ".48": the hundredths of the second a picture was recorded in.
-    static func hundredths(_ d: Date) -> String {
-        let t = d.timeIntervalSince1970
-        return String(format: ".%02d", min(99, Int(((t - t.rounded(.down)) * 100).rounded(.down))))
-    }
-    static func clock(_ d: Date, now: Date) -> String {
-        Calendar.current.isDate(d, inSameDayAs: now) ? d.formatted(date: .omitted, time: .standard)
-            : d.formatted(.dateTime.day().month(.abbreviated).hour().minute().second())
+    /// How long the picture may stand still, in seconds, while a recording carries on from the exact picture held.
+    static let longestStandstill = 1.0
+    /// "14:32:05", with the day when it is not today. `hundredths`: "14:32:05.48", which tells a picture stepped to
+    /// apart from its neighbours (written the way the place writes its time: "2:32:05.48 PM").
+    static func clock(_ d: Date, now: Date, hundredths: Bool = false) -> String {
+        let today = Calendar.current.isDate(d, inSameDayAs: now)
+        if hundredths {
+            return today ? d.formatted(.dateTime.hour().minute().second().secondFraction(.fractional(2)))
+                : d.formatted(.dateTime.day().month(.abbreviated).hour().minute().second().secondFraction(.fractional(2)))
+        }
+        return today ? d.formatted(date: .omitted, time: .standard) : d.formatted(.dateTime.day().month(.abbreviated).hour().minute().second())
     }
 
     /// "14:32", with the day when it is not today.
@@ -1044,7 +1048,7 @@ struct EnlargedScreen: View {
     }
     private var liveButton: some View { Button { playLive() } label: { Label("Live", systemImage: "dot.radiowaves.left.and.right") }.buttonStyle(.borderedProminent) }
     private var pauseButton: some View {
-        Button { if pausedAt == nil { pause() } else { resume() } } label: { Image(systemName: pausedAt == nil ? "pause.fill" : "play.fill").frame(minWidth: 22) }
+        Button { if pausedAt == nil { pause() } else { resume() } } label: { Image(systemName: pausedAt == nil ? "pause.fill" : "play.fill").frame(minWidth: 22, minHeight: 22) }
             .buttonStyle(.bordered).accessibilityLabel(pausedAt == nil ? "Pause the recording" : "Play the recording on")
     }
     /// A video is being saved as the recording plays: the speed stays as it is and the recording is not stepped through.
@@ -1073,13 +1077,15 @@ struct EnlargedScreen: View {
     private var stepButtons: some View {
         HStack(spacing: 8) {
             if player.stepBusy { ProgressView().controlSize(.small).accessibilityLabel("Fetching the picture") }
-            Button { stepPicture(-1) } label: { Image(systemName: "backward.frame.fill").frame(minWidth: 22) }
-                .accessibilityLabel("Back one picture").accessibilityIdentifier("stepBack")
-            Button { stepPicture(1) } label: { Image(systemName: "forward.frame.fill").frame(minWidth: 22) }
-                .accessibilityLabel("Forward one picture").accessibilityIdentifier("stepForward")
+            Button { stepPicture(-1) } label: { Image(systemName: "backward.frame.fill").frame(minWidth: 22, minHeight: 22) }
+                .accessibilityLabel("Back one picture").accessibilityHint(stepHint).accessibilityIdentifier("stepBack")
+            Button { stepPicture(1) } label: { Image(systemName: "forward.frame.fill").frame(minWidth: 22, minHeight: 22) }
+                .accessibilityLabel("Forward one picture").accessibilityHint(stepHint).accessibilityIdentifier("stepForward")
         }
         .buttonStyle(.bordered).buttonRepeatBehavior(.enabled).disabled(clipBusy)
-        .accessibilityHint(pausedAt == nil ? "Holds the recording, then moves one picture." : "")
+    }
+    private var stepHint: String {
+        clipBusy ? "Not while a video is being saved." : pausedAt == nil ? "Holds the recording, then moves one picture." : ""
     }
 
     /// The moment the recording on screen was made: a clock that runs with the footage.
@@ -1135,6 +1141,7 @@ struct EnlargedScreen: View {
     private func playRecorded() {
         #if DEVTOOLS
         if timelineFixture {
+            carryOnFrom = nil
             recorded = true
             pausedAt = nil
             askedAt = Date()
@@ -1150,6 +1157,7 @@ struct EnlargedScreen: View {
     private func startRecordingStream(_ source: SavedCamera) {
         let light = !pref.isEmpty && !wantHD && lib.twoRecorded(source)
         guard let (asked0, c) = lib.lookBack(source, from: lookWhen, main: pref.isEmpty ? nil : !light) else {
+            carryOnFrom = nil
             lookNote = current.nvrHost != nil && !lib.canLookBack(current) ? "Looking back needs this camera's recorder login, which is not saved on this device."
                 : "This camera has no recorder to look back through, or its recording cannot be asked for that time."
             return
@@ -1162,11 +1170,13 @@ struct EnlargedScreen: View {
         if !varies, speed != 1 { speed = 1 }
         var url = varies ? PlaybackSpeed.url(asked0, rate: speed) : asked0
         // Carrying on from a held picture: the server is asked for the moment to the thousandth, and what it sends
-        // before that moment is not shown. Slower than recorded, the stretch before is simply played again: waiting
-        // for it unseen would take as long.
+        // before that moment is not shown. A server sends the first second of footage at once and the rest at the
+        // speed asked for, so the picture would stand still while the stretch before arrives: that is only done when
+        // the wait is short. Otherwise the stretch from the complete picture before is played again, as it always was.
         let from = carryOnFrom; carryOnFrom = nil
         var showFrom: Double?
-        if varies, let from, speed >= 1, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+        if varies, let from, let lead = player.leadIn(to: from.timeIntervalSince1970), lead / speed - 1 <= EnlargedScreen.longestStandstill,
+           var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             parts.queryItems = (parts.queryItems ?? []).map { $0.name == "t" ? URLQueryItem(name: "t", value: String(format: "%.3f", from.timeIntervalSince1970)) : $0 }
             if let exact = parts.url { url = exact; showFrom = from.timeIntervalSince1970 }
         }

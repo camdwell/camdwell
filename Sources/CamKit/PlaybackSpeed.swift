@@ -181,6 +181,10 @@ public struct StepCollector<Payload> {
     /// Which of `pictures` is the one the answer is measured from, once it is known.
     public private(set) var anchor: Int?
     public private(set) var done = false
+    /// The answer stopped before the picture it is measured from was reached: the anchor is then a guess by time, and
+    /// pictures may be missing between this answer and those held. Only an answer that ended because the recording
+    /// itself ends there may still be used.
+    public private(set) var cutShort = false
     /// How many pictures past the anchor are gathered, so that the next steps forward need no new answer.
     public let ahead: Int
     /// How far past the time asked for the anchor is still looked for by its bytes. (The time kept while a recording
@@ -235,7 +239,7 @@ public struct StepCollector<Payload> {
     public mutating func ended() {
         guard !done else { return }
         done = true
-        if anchor == nil, !pictures.isEmpty { anchor = byTime() }
+        if anchor == nil { cutShort = true; if !pictures.isEmpty { anchor = byTime() } }
     }
 
     /// The anchor by time alone. `.around` and `.later`: the last picture at or before the mark (the first when all

@@ -67,7 +67,8 @@ final class LargeViewTests: XCTestCase {
         XCTAssertEqual(pause.frame.midY, speed.frame.midY, accuracy: 2)
         XCTAssertEqual(back.frame.midY, forward.frame.midY, accuracy: 1)
         XCTAssertLessThan(back.frame.maxX, forward.frame.minX + 1)
-        XCTAssertGreaterThanOrEqual(forward.frame.height, 30)
+        XCTAssertEqual(forward.frame.height, pause.frame.height, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(forward.frame.width, 40)
         // a step holds the recording where it is
         forward.tap()
         let play = app.buttons["Play the recording on"]

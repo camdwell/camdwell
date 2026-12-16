@@ -58,7 +58,8 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
     /// complete picture before it: the pictures from there up to this moment are handed to `onLeadIn` at once, to be
     /// decoded without being shown, and the pace of the footage starts at the first picture shown. Set before `start`.
     var showFrom: Double?
-    var onLeadIn: (([Data], Bool) -> Void)?
+    /// The third value is the moment the picture was recorded.
+    var onLeadIn: (([Data], Bool, Double) -> Void)?
     private var ledIn = false
     /// Recorded video arrives up to a second early and is shown at its own pace; live video is shown as it comes.
     private let paced: Bool
@@ -216,7 +217,7 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
             // before the moment wanted: decoded unseen, and not counted in the pace of what follows
             media += min(duration, 90_000) / 90_000
             ledIn = true
-            lead(nals, key)
+            lead(nals, key, at)
             return
         }
         if ledIn {
