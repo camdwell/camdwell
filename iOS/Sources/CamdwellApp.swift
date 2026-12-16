@@ -21,6 +21,10 @@ struct CamdwellApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(lib).environmentObject(setup)
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification).receive(on: DispatchQueue.main)) { _ in
+                    // Stop live camera playback when the device locks, including a floating picture-in-picture stream.
+                    Away.locked()
+                }
                 .overlay { if opening { SplashScreen { opening = false } } }
                 .lockCovered()
                 .preferredColorScheme(.dark)

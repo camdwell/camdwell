@@ -203,6 +203,13 @@ final class PiP: NSObject, ObservableObject, AVPictureInPictureControllerDelegat
 /// What happens to the pictures as the app leaves the front. Until now the system simply cut them all; with a floating
 /// window the app runs on, so each picture nobody can see is let go here, and only the floating one stays connected.
 enum Away {
+    /// A locked phone cannot show a camera. Stop every stream, including one floating in Picture in Picture.
+    static func locked() {
+        PiP.current?.detach()
+        for p in Players.wall.values { p.rest() }
+        Players.enlarged?()?.rest()
+    }
+
     /// Back in front: a camera that was floating over other apps goes back into its place in the app, where the
     /// window would only cover it.
     static func back() {
@@ -247,7 +254,7 @@ struct PiPSettings: View {
                     Text("A camera's large view has a button that floats it in a small window over other apps. With this on, it floats by itself when you leave Camdwell from a large view.")
                     Text("A floating camera stays connected and keeps using data until its window is closed.")
                     if lockOnOpen {
-                        Text("Lock Camdwell is on, so a camera does not float by itself. One you float with the button stays on screen while Camdwell is locked.")
+                        Text("Lock Camdwell is on, so a camera does not float by itself. Any floating camera stops when your phone locks.")
                     }
                 }
             }
