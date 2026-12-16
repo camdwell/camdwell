@@ -204,8 +204,11 @@ final class PiP: NSObject, ObservableObject, AVPictureInPictureControllerDelegat
 /// window the app runs on, so each picture nobody can see is let go here, and only the floating one stays connected.
 enum Away {
     /// A locked phone cannot show a camera. Stop every stream, including one floating in Picture in Picture.
+    /// The floating window is closed, not let go of: the large view is still there when the phone is unlocked, and
+    /// must find its window, its automatic floating and its pause and play as it left them.
+    /// (The system says a phone is locked only when it has a passcode; one without is not told apart from a dark screen.)
     static func locked() {
-        PiP.current?.detach()
+        PiP.current?.bringBack()
         for p in Players.wall.values { p.rest() }
         Players.enlarged?()?.rest()
     }

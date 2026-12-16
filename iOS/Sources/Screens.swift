@@ -612,8 +612,26 @@ private struct ServerEventPreview: Identifiable {
     var duration: Int { max(1, Int(end - start)) }
 }
 
-private final class ServerEventImageCache {
-    static let shared = NSCache<NSString, UIImage>()
+/// The event pictures already fetched, and the few requests for more that run at a time.
+private enum ServerEventImageCache {
+    /// Small pictures, a bounded number of them: the list is scrolled through, not kept.
+    static let shared: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 150; return c }()
+    private static let work: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 4; q.qualityOfService = .utility; return q }()
+    private final class Gone: @unchecked Sendable {
+        private let lock = NSLock(); private var gone = false
+        var yes: Bool { get { lock.lock(); defer { lock.unlock() }; return gone } set { lock.lock(); gone = newValue; lock.unlock() } }
+    }
+
+    /// One event's picture. The request waits for the network, so it runs on a queue of its own (four at a time), and
+    /// one whose card has scrolled away before its turn is not sent at all.
+    static func fetch(_ base: String, _ id: String) async -> Data? {
+        let gone = Gone()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<Data?, Never>) in
+                work.addOperation { done.resume(returning: gone.yes ? nil : ServerLink.shared.image(base, "/event/\(id).jpg")) }
+            }
+        } onCancel: { gone.yes = true }
+    }
 }
 
 /// A small, phone-friendly event browser. It loads only recent metadata and asks for an event JPEG as its card appears.
@@ -783,7 +801,7 @@ private struct ServerEventCard: View {
             let key = "\(event.serverBase)/\(event.id)" as NSString
             if let cached = ServerEventImageCache.shared.object(forKey: key) { image = cached; return }
             let base = event.serverBase, id = event.id
-            let bytes = await Task.detached(priority: .utility) { ServerLink.shared.image(base, "/event/\(id).jpg") }.value
+            let bytes = await ServerEventImageCache.fetch(base, id)
             guard !Task.isCancelled, let bytes, let decoded = UIImage(data: bytes) else { return }
             ServerEventImageCache.shared.setObject(decoded, forKey: key, cost: bytes.count)
             image = decoded

@@ -940,13 +940,15 @@ struct EnlargedScreen: View {
     /// Requests one recorded still after the finger settles briefly, so a long drag does not flood the server.
     private func requestScrubPreview(_ at: Date) {
         scrubPreviewWork?.cancel()
-        scrubPreview = nil
-        scrubPreviewAt = nil
-        guard let server = lib.lookBackServer(current) else { return }
-        let second = at.timeIntervalSince1970
-        if !footage.isEmpty, !footage.contains(where: { $0.contains(second) }) { return }
+        // An answer still on its way is for a moment the finger has left: it is not shown (a cancelled request that
+        // had already started would otherwise put its picture over a stretch with no recording).
         let requestID = UUID()
         scrubPreviewRequest = requestID
+        func clear() { scrubPreview = nil; scrubPreviewAt = nil }
+        guard let server = lib.lookBackServer(current) else { clear(); return }
+        let second = at.timeIntervalSince1970
+        if !footage.isEmpty, !footage.contains(where: { $0.contains(second) }) { clear(); return }
+        // the picture before stays, under its own time, until the next arrives: no blink while the finger moves
         let base = server.base
         let id = server.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? server.id
         let work = DispatchWorkItem {

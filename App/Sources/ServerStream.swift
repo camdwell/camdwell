@@ -92,10 +92,12 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
+        // Cloudflare Access sending the request to its sign-in page is said as that; nothing is sent on to it
+        if ServerLink.isAccess(request.url) { completionHandler(nil); loginRefused = true; fail(ServerStream.accessNote); return }
         guard ServerRedirectPolicy.allows(from: response.url, to: request.url) else {
             completionHandler(nil); fail("the server tried to redirect this request to a different or less secure address"); return
         }
-        if ServerLink.isAccess(request.url) { completionHandler(nil); loginRefused = true; fail(ServerStream.accessNote) } else { completionHandler(request) }
+        completionHandler(request)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
@@ -246,6 +248,7 @@ final class ServerSound: NSObject, URLSessionDataDelegate {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        if ServerLink.isAccess(request.url) { completionHandler(nil); onNote?("No sound: Cloudflare Access turned the request away."); return }
         guard ServerRedirectPolicy.allows(from: response.url, to: request.url) else {
             completionHandler(nil); onNote?("Sound was stopped because the server redirected to a different or less secure address."); return
         }
@@ -272,7 +275,7 @@ final class ServerSound: NSObject, URLSessionDataDelegate {
             }
             return
         }
-        if ServerLink.isAccess(response.url) { onNote?("No sound: Cloudflare Access turned the request away.") }
+        if ServerLink.isAccess(response.url) || ServerLink.isAccess(ServerLink.redirectTarget(response)) { onNote?("No sound: Cloudflare Access turned the request away.") }
         else if status != 200, !recorded { onNote?("No sound: the server answered \(status) for this camera's sound.") }
         else if status == 404, recorded { onNote?("This recording has no sound.") }
         completionHandler(status == 200 ? .allow : .cancel)

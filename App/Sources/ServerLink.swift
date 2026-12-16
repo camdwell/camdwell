@@ -24,12 +24,16 @@ final class ServerLink: NSObject {
     /// Sign-ins on their way, per server: a second caller waits for the one request and shares its answer.
     private final class Waiter { let done = DispatchSemaphore(value: 0); var out = Outcome.unreachable("The sign-in did not finish.") }
     private var flights = [String: [Waiter]]()
-    private lazy var session: URLSession = {
+    /// Made once, before anything can ask (requests come from several queues at once).
+    private var session: URLSession!
+
+    override init() {
+        super.init()
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 20
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: c, delegate: self, delegateQueue: nil)
-    }()
+        session = URLSession(configuration: c, delegate: self, delegateQueue: nil)
+    }
 
     /// "camdwell.example.net" becomes "https://camdwell.example.net"; a bare local address is taken as plain http.
     static func tidy(_ typed: String) -> String {
@@ -86,13 +90,25 @@ final class ServerLink: NSObject {
     }
 
     /// True when an answer came from Cloudflare Access's sign-in page and not from the server.
-    static func isAccess(_ u: URL?) -> Bool { (u?.host ?? "").hasSuffix("cloudflareaccess.com") }
+    static func isAccess(_ u: URL?) -> Bool {
+        let h = (u?.host ?? "").lowercased()
+        return h == "cloudflareaccess.com" || h.hasSuffix(".cloudflareaccess.com")
+    }
+
+    /// Where an answer sends the asker on to, when it is a redirect. Redirects to another address are not followed
+    /// (see `ServerRedirectPolicy`), so this is how one to Cloudflare Access's sign-in page is still recognised.
+    static func redirectTarget(_ r: URLResponse?) -> URL? {
+        guard let h = r as? HTTPURLResponse, (300..<400).contains(h.statusCode), let to = h.value(forHTTPHeaderField: "Location") else { return nil }
+        return URL(string: to, relativeTo: h.url)?.absoluteURL
+    }
 
     private func send(_ r: URLRequest) -> (status: Int, data: Data, from: URL?, error: String) {
         let done = DispatchSemaphore(value: 0)
         var out = (status: 0, data: Data(), from: URL?.none, error: "")
         session.dataTask(with: r) { d, resp, e in
-            out = ((resp as? HTTPURLResponse)?.statusCode ?? 0, d ?? Data(), resp?.url, e?.localizedDescription ?? "")
+            // an answer that Cloudflare Access turned towards its sign-in page counts as having come from there
+            let access = ServerLink.redirectTarget(resp).flatMap { ServerLink.isAccess($0) ? $0 : nil }
+            out = ((resp as? HTTPURLResponse)?.statusCode ?? 0, d ?? Data(), access ?? resp?.url, e?.localizedDescription ?? "")
             done.signal()
         }.resume()
         done.wait()
