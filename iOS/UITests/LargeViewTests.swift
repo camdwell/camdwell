@@ -45,6 +45,55 @@ final class LargeViewTests: XCTestCase {
         XCTAssertFalse(detail.exists)
     }
 
+    /// The speed menu and the two picture-step buttons beside Pause, on the demonstration's stand-in recording.
+    func testSpeedMenuAndPictureSteps() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--dev-demo", "--dev-enlarge", "0", "--dev-timeline"] + quiet
+        app.launch()
+        let hour = app.buttons["Look back 1 hour"]
+        XCTAssertTrue(hour.waitForExistence(timeout: 25))
+        // live: nothing to play faster or step through
+        XCTAssertFalse(app.buttons["playbackSpeed"].exists)
+        XCTAssertFalse(app.buttons["stepForward"].exists)
+        hour.tap()
+        let speed = app.buttons["playbackSpeed"], forward = app.buttons["stepForward"], back = app.buttons["stepBack"]
+        XCTAssertTrue(speed.waitForExistence(timeout: 5))
+        XCTAssertEqual(speed.value as? String, "normal speed")
+        XCTAssertTrue(forward.exists && back.exists)
+        XCTAssertTrue(forward.isHittable && back.isHittable && speed.isHittable)
+        // one row with Pause, the back button left of the forward one, and room for a finger on each
+        let pause = app.buttons["Pause the recording"]
+        XCTAssertTrue(pause.exists)
+        XCTAssertEqual(pause.frame.midY, speed.frame.midY, accuracy: 2)
+        XCTAssertEqual(back.frame.midY, forward.frame.midY, accuracy: 1)
+        XCTAssertLessThan(back.frame.maxX, forward.frame.minX + 1)
+        XCTAssertGreaterThanOrEqual(forward.frame.height, 30)
+        // a step holds the recording where it is
+        forward.tap()
+        let play = app.buttons["Play the recording on"]
+        XCTAssertTrue(play.waitForExistence(timeout: 5), "stepping did not hold the recording")
+        back.tap(); back.tap(); forward.tap()
+        XCTAssertTrue(play.exists)
+        // the speed is chosen from a menu, and said on the button
+        speed.tap()
+        let double = app.buttons["2×"]
+        XCTAssertTrue(double.waitForExistence(timeout: 5), "the speed menu did not open")
+        for label in ["¼×", "½×", "1× · Normal", "4×"] { XCTAssertTrue(app.buttons[label].exists, "no \(label) in the speed menu") }
+        double.tap()
+        XCTAssertTrue(speed.waitForExistence(timeout: 5))
+        XCTAssertEqual(speed.value as? String, "2 times speed")
+        XCTAssertTrue(speed.label.contains("Playback speed"))
+        play.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        XCTAssertEqual(speed.value as? String, "2 times speed")
+        // back to live: the speed is forgotten with the recording
+        app.buttons["Live"].tap()
+        XCTAssertFalse(speed.waitForExistence(timeout: 2))
+        hour.tap()
+        XCTAssertTrue(speed.waitForExistence(timeout: 5))
+        XCTAssertEqual(speed.value as? String, "normal speed")
+    }
+
     func test1_BackWhilePlaying() {
         let app = open()
         app.buttons["Back to all cameras"].tap()

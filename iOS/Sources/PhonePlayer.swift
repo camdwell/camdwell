@@ -141,8 +141,11 @@ final class LivePlayer: ObservableObject {
     private var lastPicture = 0.0
 
     /// `askKey`: for a camera on a recorder that can be asked for a complete picture (see `KeyWatch`).
-    func play(_ url: URL, _ creds: Credentials?, recorderRequest: Int? = nil, usingFallback: Bool = false, askKey: (() -> Void)? = nil) {
+    /// `showFrom`: for a server's recording, the exact moment (seconds since 1970) the picture is to carry on from:
+    /// what the server sends before it is decoded without being shown.
+    func play(_ url: URL, _ creds: Credentials?, recorderRequest: Int? = nil, usingFallback: Bool = false, showFrom: Double? = nil, askKey: (() -> Void)? = nil) {
         q.async {
+            self.showFrom = showFrom
             self.askKey = askKey
             self.recorderRequest = recorderRequest
             self.usingFallback = usingFallback
@@ -445,6 +448,19 @@ final class LivePlayer: ObservableObject {
         }
         c.onAU = { show($0, $1, nil) }
         c.onPicture = show
+        if url.path.hasPrefix("/play/"), let from = showFrom {
+            c.showFrom = from
+            // the pictures before the moment wanted: decoded so that the first one shown can be, and not shown
+            c.onLeadIn = { [weak self] nals, key in
+                guard let self, g == self.gen, let fmt = self.format else { return }
+                if self.waitKey { if !key { return }; self.waitKey = false }
+                guard let sb = LivePlayer.sample(nals, key: key, fmt, hidden: true) else { return }
+                let r = self.layer.sampleBufferRenderer
+                if r.status == .failed { r.flush(); self.waitKey = true; return }
+                r.enqueue(sb)
+                self.keep(nals, key, fmt)
+            }
+        }
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }
             let refused = c?.loginRefused == true
@@ -533,6 +549,8 @@ final class LivePlayer: ObservableObject {
     /// Every picture since the last complete one, as the camera sent them: enough to rebuild what is on screen now.
     fileprivate var gop = [([Data], Bool)]()
     fileprivate var gopFormat: CMVideoFormatDescription?
+    /// The exact moment a server's recording is to carry on from (see `play`). On the player's queue.
+    private var showFrom: Double?
     // Stepping through a recording one picture at a time (see the extension at the end). All on the player's queue.
     /// The pictures held around the one on screen, and the form they are in.
     fileprivate var window: StepWindow<[Data]>?

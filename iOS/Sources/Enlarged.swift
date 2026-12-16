@@ -82,6 +82,9 @@ struct EnlargedScreen: View {
     @State private var pausedAt: Date?
     /// How fast the recording plays. Only a recording that a Camdwell server plays itself can go faster or slower.
     @State private var speed = 1.0
+    /// Set for the next request only: the exact moment the picture is to carry on from (after a hold, or a change of
+    /// speed), so that it does not jump back to the complete picture before it.
+    @State private var carryOnFrom: Date?
     @State private var zoom: CGFloat = 1
     @State private var pinch: CGFloat = 1
     /// Where a zoomed picture has been dragged to, the drag in progress, and the picture's size on screen.
@@ -1157,11 +1160,20 @@ struct EnlargedScreen: View {
         // a recording the server plays itself is asked for at the speed chosen; anything else plays at its own pace
         let varies = asked0.path.hasPrefix("/play/") && lib.variableSpeed(source)
         if !varies, speed != 1 { speed = 1 }
-        let url = varies ? PlaybackSpeed.url(asked0, rate: speed) : asked0
+        var url = varies ? PlaybackSpeed.url(asked0, rate: speed) : asked0
+        // Carrying on from a held picture: the server is asked for the moment to the thousandth, and what it sends
+        // before that moment is not shown. Slower than recorded, the stretch before is simply played again: waiting
+        // for it unseen would take as long.
+        let from = carryOnFrom; carryOnFrom = nil
+        var showFrom: Double?
+        if varies, let from, speed >= 1, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            parts.queryItems = (parts.queryItems ?? []).map { $0.name == "t" ? URLQueryItem(name: "t", value: String(format: "%.3f", from.timeIntervalSince1970)) : $0 }
+            if let exact = parts.url { url = exact; showFrom = from.timeIntervalSince1970 }
+        }
         #if DEVTOOLS
         DevTest.say("playback route=\(direct ? "direct" : (fallback != nil ? "fallback" : "server")) request=\(asked) timestamp=\(Int(lookWhen.timeIntervalSince1970))")
         #endif
-        player.play(url, c, recorderRequest: direct ? asked : nil, usingFallback: fallback != nil)
+        player.play(url, c, recorderRequest: direct ? asked : nil, usingFallback: fallback != nil, showFrom: showFrom)
         // A recorder asked for lighter footage it does not keep sends nothing: after a fair wait its full-quality
         // footage is played, and it is not asked for the lighter again. (A Camdwell server does this itself.)
         guard light, url.scheme == "rtsp" else { return }
@@ -1214,7 +1226,7 @@ struct EnlargedScreen: View {
         fallback = nil
         scale = .overview
         recorded = false; pausedAt = nil; lighter = false; fuller = false; asked += 1
-        speed = 1
+        speed = 1; carryOnFrom = nil
         if let (url, c) = lib.stream(current, main: wantHD) { player.play(url, c, askKey: lib.keyAsk(current, main: wantHD)) }
         else { player.halt("This camera's login is not saved on this device. Change its login to type it again.") }
         // A camera on a slow link may never get a complete full-quality picture through: after a fair wait, stay on its lighter one.
@@ -1250,7 +1262,7 @@ struct EnlargedScreen: View {
         let at = position(at: Date())
         speed = to
         Haptic.tap()
-        if pausedAt == nil { lookWhen = at; playRecorded() }
+        if pausedAt == nil { lookWhen = at; carryOnFrom = at; playRecorded() }
     }
 
     /// One picture forward (1) or back (-1) in a recording the server plays itself. A recording that is playing is
@@ -1275,6 +1287,7 @@ struct EnlargedScreen: View {
     private func resume() {
         guard let p = pausedAt else { return }
         lookWhen = p
+        carryOnFrom = p
         playRecorded()
     }
 

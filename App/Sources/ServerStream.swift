@@ -54,6 +54,12 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
     /// For recorded footage, in place of `onAU`: each picture with the moment it was recorded (seconds since 1970),
     /// when the server said when the first one was. Called on the queue.
     var onPicture: (([Data], Bool, Double?) -> Void)?
+    /// Recorded footage is wanted from this moment exactly (seconds since 1970). The server can only begin at the
+    /// complete picture before it: the pictures from there up to this moment are handed to `onLeadIn` at once, to be
+    /// decoded without being shown, and the pace of the footage starts at the first picture shown. Set before `start`.
+    var showFrom: Double?
+    var onLeadIn: (([Data], Bool) -> Void)?
+    private var ledIn = false
     /// Recorded video arrives up to a second early and is shown at its own pace; live video is shown as it comes.
     private let paced: Bool
     /// Recorded video is handed over the moment it arrives (see `init`).
@@ -62,6 +68,8 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
     private let rate: Double
     private var began = 0.0
     private var media = 0.0
+    /// How far into the stretch the pace is counted from (see `showFrom`).
+    private var paceFrom = 0.0
     private var duration = 3600.0
 
     /// `unpaced`: recorded pictures are wanted as fast as they come, not at the pace they were recorded (a step to one
@@ -204,7 +212,21 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
         if began == 0 { began = now }
         // when this picture was recorded: the first one's moment, and the lengths of those since
         let at = startTime.map { $0 + media }
-        let wait = unpaced ? 0 : PlaybackSpeed.wait(media: media, elapsed: now - began, rate: rate)
+        if let from = showFrom, let lead = onLeadIn, let at, at < from - StepTime.slack {
+            // before the moment wanted: decoded unseen, and not counted in the pace of what follows
+            media += min(duration, 90_000) / 90_000
+            ledIn = true
+            lead(nals, key)
+            return
+        }
+        if ledIn {
+            // The first picture shown. The clock of the footage starts here, a moment late: the server sends no
+            // more than a second ahead of its own clock, which started at the complete picture, so without this
+            // every picture would be due the instant it arrives.
+            ledIn = false; showFrom = nil
+            began = now + 0.25; paceFrom = media
+        }
+        let wait = unpaced ? 0 : PlaybackSpeed.wait(media: media - paceFrom, elapsed: now - began, rate: rate)
         media += min(duration, 90_000) / 90_000
         if wait > 0.005 {
             q.asyncAfter(deadline: .now() + wait) { [weak self] in if let self, !self.closed { self.hand(nals, key, at) } }
