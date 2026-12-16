@@ -61,7 +61,9 @@ enum DevTest {
         // `--dev-clip <seconds ago>,<length>`: with `--dev-enlarge`, 16 s after launch marks that stretch of the recording
         // and presses Save Clip.
         if let v = arg("--dev-clip")?.split(separator: ",").compactMap({ Double($0) }), v.count == 2 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 16) { NotificationCenter.default.post(name: clipNote, object: v) }
+            // Also test pressing Save after the direct request has already switched routes.
+            let delay = args.contains("--dev-clip-after-fallback") ? 29.0 : 16.0
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { NotificationCenter.default.post(name: clipNote, object: v) }
         }
         if let s = arg("--dev-skip").flatMap({ Double($0) }) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 27) { NotificationCenter.default.post(name: lookBackNote, object: s - 100_000) }

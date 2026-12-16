@@ -57,7 +57,7 @@ struct CamdwellApp: App {
     }
 }
 
-enum Panel: String, Identifiable { case find, stream, settings; var id: String { rawValue } }
+enum Panel: String, Identifiable { case find, stream, settings, events; var id: String { rawValue } }
 
 struct RootView: View {
     @EnvironmentObject var lib: Library
@@ -66,6 +66,8 @@ struct RootView: View {
     @ObservedObject private var router = Router.shared
     @State private var panel: Panel?
     @State private var enlarged: SavedCamera?
+    /// An event card can open the large view at the event's start time.
+    @State private var playbackStart: Date?
     /// Goes up when the enlarged view closes, so tiles take their video layers back.
     @State private var tick = 0
     @State private var renamingWall = false
@@ -96,8 +98,9 @@ struct RootView: View {
                             ForEach(lib.walls, id: \.self) { w in
                                 Button { lib.show(wall: w) } label: { if w == lib.wall { Label(w, systemImage: "checkmark") } else { Text(w) } }
                             }
+                            Divider()
+                            Button { panel = .events } label: { Label("Recent Events", systemImage: "photo.on.rectangle.angled") }
                             if lib.wall != "Home" {
-                                Divider()
                                 Button { text = lib.wall; renamingWall = true } label: { Label("Rename This Wall…", systemImage: "pencil") }
                             }
                             // a wall is there for as long as it has a camera on it, so a new one starts with a camera
@@ -106,7 +109,7 @@ struct RootView: View {
                             HStack(spacing: 5) { Text(lib.wall).font(.headline).lineLimit(1); Image(systemName: "chevron.down").font(.caption.weight(.bold)) }
                                 .foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 6).background(.white.opacity(0.12), in: .capsule)
                         }
-                        .accessibilityLabel("Wall: \(lib.wall). Choose another wall")
+                        .accessibilityLabel("Wall: \(lib.wall). Choose another wall or open recent events")
                     } else { Text("Camdwell").font(.headline) }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -137,10 +140,15 @@ struct RootView: View {
             case .find: FindScreen(model: setup).lockCovered()
             case .stream: AddStreamScreen().lockCovered()
             case .settings: SettingsScreen().lockCovered()
+            case .events: EventsBrowser(open: { cam, at in
+                playbackStart = at
+                panel = nil
+                enlarged = cam
+            }).environmentObject(lib).lockCovered()
             }
         }
-        .fullScreenCover(item: $enlarged, onDismiss: { tick += 1; maybeAskForRating() }) { cam in
-            EnlargedPager(cam: lib.cameras.first { $0.id == cam.id } ?? cam)
+        .fullScreenCover(item: $enlarged, onDismiss: { tick += 1; playbackStart = nil; maybeAskForRating() }) { cam in
+            EnlargedPager(cam: lib.cameras.first { $0.id == cam.id } ?? cam, startAt: playbackStart)
         }
         .alert("Rename this wall", isPresented: $renamingWall) {
             TextField("Wall name", text: $text)

@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AVFoundation
 import CoreMedia
 import QuartzCore
@@ -31,7 +32,7 @@ final class LivePlayer: ObservableObject {
     /// Evens out live frames that arrive in clumps. Used on `q` only.
     private var pacer = Pacer()
     /// Switched on by the enlarged view's speaker button (main thread); read on the player's queue.
-    var soundOn = false { didSet { if soundOn { LivePlayer.speakers() }; q.async { self.sound.audible = self.soundOn || self.clip == nil; if !self.soundOn, self.clip == nil { self.sound.stop() }; self.serverSound() } } }
+    var soundOn = false { didSet { if soundOn { LivePlayer.speakers() }; q.async { self.sound.audible = self.soundOn; if !self.soundOn, self.clip == nil, self.pendingClipAudio == nil { self.sound.stop() }; self.serverSound() } } }
     /// Present so the shared camera list can set it; nothing is recorded on a phone.
     var recordAs: String?
     /// When the picture was lost, if it is lost now (main thread only).
@@ -48,10 +49,26 @@ final class LivePlayer: ObservableObject {
     /// The same camera reached through a Camdwell server's web address, when that is how it is watched.
     private var server: ServerStream?
     private var serverAudio: ServerSound?
+    private var pendingClipAudio: Int?
+
+    /// A marked clip begins at a keyframe. Ask for recorded sound with the
+    /// first picture so muted clips do not restart sound at an earlier time.
+    func prepareClipAudio(_ request: Int, active: Bool) {
+        q.async {
+            guard active || self.pendingClipAudio == request else { return }
+            self.pendingClipAudio = active ? request : nil
+            self.serverSound()
+        }
+    }
     private var demo: DemoStream?
     private var format: CMVideoFormatDescription?
     private var waitKey = true
     private var gen = 0
+    // Only recorded RTSP requests carry an identifier. The view owns route
+    // selection and validates the identifier again on the main thread.
+    let recorderUnreachable = PassthroughSubject<Int, Never>()
+    private var recorderRequest: Int?
+    private var usingFallback = false
     private var url: URL?
     private var creds: Credentials?
     private let lock = NSLock()
@@ -113,9 +130,11 @@ final class LivePlayer: ObservableObject {
     private var lastPicture = 0.0
 
     /// `askKey`: for a camera on a recorder that can be asked for a complete picture (see `KeyWatch`).
-    func play(_ url: URL, _ creds: Credentials?, askKey: (() -> Void)? = nil) {
+    func play(_ url: URL, _ creds: Credentials?, recorderRequest: Int? = nil, usingFallback: Bool = false, askKey: (() -> Void)? = nil) {
         q.async {
             self.askKey = askKey
+            self.recorderRequest = recorderRequest
+            self.usingFallback = usingFallback
             // the same stream with a changed login is a new request: that is how Change Login takes effect
             let same = url == self.url && creds == self.creds
             // a login that was refused is not offered again by itself: only a changed one, or Try Again
@@ -152,8 +171,11 @@ final class LivePlayer: ObservableObject {
     func stop(keepPicture: Bool) {
         q.async {
             self.gen += 1
+            self.recorderRequest = nil
+            self.usingFallback = false
             self.client?.stop(); self.client = nil; self.url = nil
             self.server?.stop(); self.server = nil
+            self.demo?.stop(); self.demo = nil
             self.serverAudio?.stop(); self.serverAudio = nil
             if self.clip != nil { self.endClip(nil) }
             if !keepPicture { self.gop = []; self.gopFormat = nil }
@@ -162,19 +184,7 @@ final class LivePlayer: ObservableObject {
         }
     }
 
-    func stop() {
-        q.async {
-            self.gen += 1
-            self.client?.stop(); self.client = nil; self.url = nil
-            self.server?.stop(); self.server = nil
-            self.demo?.stop(); self.demo = nil
-            self.serverAudio?.stop(); self.serverAudio = nil
-            if self.clip != nil { self.endClip(nil) }
-            self.gop = []; self.gopFormat = nil
-            self.sound.stop()
-            DispatchQueue.main.async { self.live = false }
-        }
-    }
+    func stop() { stop(keepPicture: false) }
 
     /// Gives up this player's place at the camera without forgetting what it plays: a camera with room for few viewers
     /// can then serve the large view of the same camera. `resume` takes the place back.
@@ -253,6 +263,8 @@ final class LivePlayer: ObservableObject {
         server?.stop(); server = nil
         serverAudio?.stop(); serverAudio = nil
         demo?.stop(); demo = nil
+        audioFormat = nil
+        serverSoundKind = ""
         format = nil; waitKey = true; keys.reset()
         lock.lock(); drawnCount = 0; lock.unlock()
         meter.reset()
@@ -262,7 +274,6 @@ final class LivePlayer: ObservableObject {
         if url.scheme?.hasPrefix("http") == true { connectServer(url, g); return }
         if url.scheme == "demo" { connectDemo(url, g); return }
         // what the last stream sent says nothing about this one: the speaker button comes back when this one has sound
-        audioFormat = nil
         DispatchQueue.main.async { if self.hasSound { self.hasSound = false }; if !self.soundNote.isEmpty { self.soundNote = "" } }
         // a recorder playing its footage back is not live (see RecorderPlayback for the two forms its address takes)
         let u = url.absoluteString.lowercased()
@@ -318,6 +329,7 @@ final class LivePlayer: ObservableObject {
             self.keep(nals, key, fmt)
             self.lock.lock(); self.drawnCount += 1; let first = self.drawnCount == 1; self.lock.unlock()
             if first {
+                self.recorderRequest = nil
                 self.failures = 0; self.say("Live", live: true)
                 DispatchQueue.main.async { if self.full { self.full = false } }
                 if let u = self.url { LivePlayer.setRefused(LivePlayer.key(u, self.creds), false) }     // this login works
@@ -331,6 +343,9 @@ final class LivePlayer: ObservableObject {
             // a refused login is not tried again by itself (cameras count wrong passwords and lock the account);
             // anything else is retried, less and less often
             if refused { self.refusedLogin = true; if let u = self.url { LivePlayer.setRefused(LivePlayer.key(u, self.creds), true) }; return }
+            if c?.initialConnectionFailed == true, let request = self.recorderRequest {
+                DispatchQueue.main.async { [weak self] in self?.recorderUnreachable.send(request) }
+            }
             self.failures += 1
             let wait = min(3.0 * Double(self.failures), 30)
             self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
@@ -350,12 +365,23 @@ final class LivePlayer: ObservableObject {
         c.onAU = { [weak self] nals, key in
             guard let self, g == self.gen, let fmt = self.format else { return }
             self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
-            if self.waitKey { if !key { return }; self.waitKey = false }
-            guard let sb = LivePlayer.sample(nals, key: key, fmt) else { return }
-            let r = self.layer.sampleBufferRenderer
-            if r.status == .failed { r.flush(); self.waitKey = true; return }
-            r.enqueue(sb)
+            // Keep recording independent of display pressure. A suspended renderer can
+            // otherwise retain a fresh compressed sample on every timer tick indefinitely.
             self.keep(nals, key, fmt)
+            let r = self.layer.sampleBufferRenderer
+            if r.status == .failed || r.requiresFlushToResumeDecoding {
+                r.flush()
+                self.waitKey = true
+            }
+            guard !self.waitKey || key else { return }
+            guard r.isReadyForMoreMediaData else {
+                // Once a reference frame is skipped, resume only on an independent picture.
+                self.waitKey = true
+                return
+            }
+            guard let sb = LivePlayer.sample(nals, key: key, fmt) else { self.waitKey = true; return }
+            self.waitKey = false
+            r.enqueue(sb)
             self.lock.lock(); self.drawnCount += 1; let first = self.drawnCount == 1; self.lock.unlock()
             if first { self.say("Live", live: true) }
         }
@@ -402,6 +428,11 @@ final class LivePlayer: ObservableObject {
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }
             let refused = c?.loginRefused == true
+            if self.usingFallback, !refused, self.drawn == 0 {
+                self.server = nil
+                self.say("Remote playback unavailable. \(LivePlayer.plain(why))", live: false, halted: true)
+                return
+            }
             self.say(refused && why == ServerStream.refusedNote ? why : "No picture: \(LivePlayer.plain(why))." + (refused ? "" : " Trying again…"), live: false, halted: refused)
             // a refused sign-in is not tried again by itself: a server shuts everyone out after a few wrong passwords
             if refused { self.refusedLogin = true; if let u = self.url { LivePlayer.setRefused(LivePlayer.key(u, self.creds), true) }; return }
@@ -448,7 +479,7 @@ final class LivePlayer: ObservableObject {
         guard let url, let server else { return }
         if url.path.hasPrefix("/play/") {
             // recorded footage: its sound is asked for from the moment the first picture was recorded
-            if soundOn || clip != nil, drawn > 0 {
+            if soundOn || clip != nil || pendingClipAudio != nil, drawn > 0 {
                 if serverAudio == nil, let t = server.startTime ?? URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "t" })?.value.flatMap({ Double($0) }),
                    let a = ServerSound(play: url, from: t, into: sound) {
                     a.onNote = { [weak self] note in DispatchQueue.main.async { self?.soundNote = note } }
@@ -515,13 +546,22 @@ final class LivePlayer: ObservableObject {
     /// Starts saving what is shown, from the next complete picture, exactly as the camera sent it (no re-encoding).
     func startClip() {
         q.async {
-            // a camera with sound is saved with it, whether or not the speaker is on
-            let has = self.audioFormat != nil || !self.serverSoundKind.isEmpty
+            // Recordings carry sound at a separate endpoint, without the live
+            // stream's codec hint. The writer must reserve its input up front.
+            let has = ClipAudio.needsTrack(directAudio: self.audioFormat != nil,
+                                           liveAudio: !self.serverSoundKind.isEmpty,
+                                           serverPath: self.server == nil ? nil : self.url?.path)
             guard self.clip == nil, let fmt = self.gopFormat ?? self.format, let c = ClipWriter(format: fmt, sound: has) else { return }
             self.clip = c; self.clipSaid = 0
             if has {
                 self.sound.audible = self.soundOn
-                self.sound.tap = { [weak self] buf in self?.q.async { self?.clip?.addAudio(buf) } }
+                self.sound.tap = { [weak self, weak c] buf in
+                    guard let self, let c else { return }
+                    self.q.async { if self.clip === c { c.addAudio(buf) } }
+                }
+                #if DEVTOOLS
+                DevTest.say("clip audio enabled speaker=\(self.soundOn) fallback=\(self.usingFallback)")
+                #endif
                 self.serverSound()
             }
             DispatchQueue.main.async { self.clipSeconds = 0 }
@@ -533,7 +573,7 @@ final class LivePlayer: ObservableObject {
 
     private func endClip(_ done: ((URL?) -> Void)?) {
         let c = clip; clip = nil
-        sound.tap = nil; sound.audible = true
+        sound.tap = nil; sound.audible = soundOn
         if !soundOn { sound.stop() }
         serverSound()
         DispatchQueue.main.async { self.clipSeconds = nil }

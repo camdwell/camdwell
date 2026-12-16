@@ -57,7 +57,7 @@ extension Server {
         guard method == "GET" else { return false }
         // (/api/recording answers a watcher with the span of the recording only: see `handle`)
         if ["/mux", "/api/recording", "/api/footage", "/api/recordings", "/api/events", "/api/snapshots"].contains(path) { return true }
-        for (pre, suf) in [("/live/", ".mp4"), ("/play/", ".mp4"), ("/export/", ".mp4"), ("/snapshot/", ".jpg"), ("/still/", ".jpg"), ("/event/", ".jpg"), ("/audio/", "")]
+        for (pre, suf) in [("/live/", ".mp4"), ("/play/", ".mp4"), ("/export/", ".mp4"), ("/snapshot/", ".jpg"), ("/still/", ".jpg"), ("/preview/", ".jpg"), ("/event/", ".jpg"), ("/audio/", "")]
         where path.hasPrefix(pre) && path.hasSuffix(suf) { return true }
         return false
     }

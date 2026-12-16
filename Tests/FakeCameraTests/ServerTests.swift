@@ -392,6 +392,12 @@ struct ServerTests {
         #expect(play.status == 200)
         let b = Self.boxes(play.body)
         #expect(b.prefix(2) == ["ftyp", "moov"] && b.contains("moof") && b.contains("mdat"), "look-back sent \(b.prefix(6))")
+        let preview = s.ask("GET", "/preview/\(id).jpg?t=\(moment)", limit: 2_000_000)
+        if MP4WriterTests.ffprobe != nil {
+            #expect(preview.status == 200 && preview.body.prefix(2) == Data([0xff, 0xd8]) && preview.head.contains("Content-Type: image/jpeg"))
+        } else {
+            #expect(preview.status == 503)
+        }
         #expect(s.ask("GET", "/audio/\(id).snd?t=\(moment)", limit: 2_000, seconds: 5).status == 200)
 
         // the plug is pulled; started again, what was recorded before still plays and recording carries on
@@ -795,7 +801,7 @@ struct ServerTests {
         // the key opens nothing else: no list of cameras, no video, no sound, no recording, no settings
         #expect((s.get("/api/state?token=" + key).json["cameras"] as? [Any])?.isEmpty == true)
         for path in ["/live/\(id).mp4", "/play/\(id).mp4?t=1", "/export/\(id).mp4?from=1&to=2", "/audio/\(id).snd", "/mux?ids=\(id)", "/snapshot/\(id).jpg", "/event/\(id).jpg",
-                     "/api/snapshots", "/api/events", "/api/footage", "/api/recordings", "/api/recording", "/api/alerts", "/api/hooks", "/still/\(id).mp4", "/still/\(id)"] {
+                     "/api/snapshots", "/api/events", "/api/footage", "/api/recordings", "/api/recording", "/api/alerts", "/api/hooks", "/still/\(id).mp4", "/still/\(id)", "/preview/\(id).jpg?t=1"] {
             let sep = path.contains("?") ? "&" : "?"
             #expect(s.get(path + sep + "token=" + key).status == 401, "\(path) was opened by the picture key")
             #expect(bearer(path, key).status == 401, "\(path) was opened by the picture key")

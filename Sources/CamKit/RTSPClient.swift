@@ -27,6 +27,9 @@ public final class RTSPClient {
     public var onClose: ((String) -> Void)?
     /// The last failure was the camera refusing the login.
     public private(set) var loginRefused = false
+    /// The first socket never opened. A rejected login or a failed reconnect
+    /// after an authentication challenge must never trigger a route change.
+    public private(set) var initialConnectionFailed = false
     /// The camera would not take another viewer (503, or 453 "not enough bandwidth"): cameras serve only so many at once.
     public private(set) var refusedViewer = false
 
@@ -97,15 +100,21 @@ public final class RTSPClient {
         connect()
     }
 
+    private func connectionFailed(_ reason: String, generation attempt: Int) {
+        guard !closed, generation == attempt else { return }
+        initialConnectionFailed = !reconnected
+        fail(reason)
+    }
+
     private func connect() {
         generation += 1
         let gen = generation
         let host = self.host, port = self.port
         // connecting and reading wait on the network, so they have a thread of their own; everything else happens on `q`
         Thread.detachNewThread { [weak self] in
-            guard let ip = resolveIPv4(host) else { self?.q.async { if self?.generation == gen { self?.fail("the camera's address could not be found") } }; return }
+            guard let ip = resolveIPv4(host) else { self?.q.async { self?.connectionFailed("the camera's address could not be found", generation: gen) }; return }
             let fd = connectTCP(ip, port, timeout: 6)
-            guard fd >= 0 else { self?.q.async { if self?.generation == gen { self?.fail("the camera did not answer") } }; return }
+            guard fd >= 0 else { self?.q.async { self?.connectionFailed("the camera did not answer", generation: gen) }; return }
             setReadTimeout(fd, seconds: 15)
             guard let me = self else { shutClose(fd); return }
             me.q.async {

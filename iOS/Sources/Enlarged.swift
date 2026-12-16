@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CamKit
 
 /// The enlarged view of one camera after another: a swipe sideways moves to the camera before or after it on the wall,
@@ -6,15 +7,22 @@ import CamKit
 struct EnlargedPager: View {
     @EnvironmentObject var lib: Library
     @ObservedObject private var plus = Plus.shared
-    @State var cam: SavedCamera
+    @State private var cam: SavedCamera
+    /// When opened from an event, begin at the event's start instead of going live first.
+    @State private var startAt: Date?
     /// Full screen is kept from one camera to the next.
     @State private var full = false
     @State private var forward = true
 
+    init(cam: SavedCamera, startAt: Date? = nil) {
+        _cam = State(initialValue: cam)
+        _startAt = State(initialValue: startAt)
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            EnlargedScreen(cam: lib.cameras.first { $0.id == cam.id } ?? cam, full: $full, step: step)
+            EnlargedScreen(cam: lib.cameras.first { $0.id == cam.id } ?? cam, startAt: startAt, full: $full, step: step)
                 .id(cam.id)
                 .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading), removal: .move(edge: forward ? .leading : .trailing)))
         }
@@ -30,17 +38,20 @@ struct EnlargedPager: View {
         guard l.count > 1, let i = l.firstIndex(where: { $0.id == cam.id }) else { return }
         let next = l[((i + by) % l.count + l.count) % l.count]
         forward = by > 0                                   // the direction is set first, so the leaving picture slides the right way
+        startAt = nil
         DispatchQueue.main.async { withAnimation(.easeInOut(duration: 0.25)) { cam = next } }
     }
 }
 
 /// One camera filling the screen in full quality, with its controls. The wall keeps running behind it.
 struct EnlargedScreen: View {
+    private static let scrubPreviewQueue = DispatchQueue(label: "camdwell.scrub-preview", qos: .utility)
     @EnvironmentObject var lib: Library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var vertical
     @Environment(\.horizontalSizeClass) private var horizontal
     let cam: SavedCamera
+    let startAt: Date?
     /// The picture fills the screen because its button was pressed (a phone held upright, or a tablet).
     @Binding var full: Bool
     /// Moves to the next camera on the wall (1) or the one before (-1).
@@ -61,6 +72,9 @@ struct EnlargedScreen: View {
     @State private var lighter = false
     /// Looking back through the recorder: true while recorded footage (not the live picture) is on screen.
     @State private var recorded = false
+    // Scoped to this camera and recording session. Never rewrite the user's wall.
+    @State private var fallback: SavedCamera?
+    private var playbackCamera: SavedCamera { fallback ?? current }
     @State private var lookWhen = Date().addingTimeInterval(-300)
     /// When the footage now playing began to show: with `lookWhen` this tells where in the recording the picture is.
     @State private var askedAt = Date()
@@ -99,13 +113,13 @@ struct EnlargedScreen: View {
 
     private var wantHD: Bool { StreamChoice.wantsHD(pref, current) }
     /// Whether what is on screen now has another stream to change to.
-    private var canSwap: Bool { recorded ? lib.twoRecorded(current) : lib.twoStreams(current) }
+    private var canSwap: Bool { recorded ? lib.twoRecorded(playbackCamera) : lib.twoStreams(current) }
     /// Which button shows as chosen: until one has been, recorded footage comes as its source gives it.
     private var chosenHD: Bool { recorded && pref.isEmpty ? current.server == nil && current.recServer == nil : wantHD }
     /// Which stream is on screen, where that is known: a server says so itself.
     private var quality: String {
         if !player.served.isEmpty { return player.served }
-        if recorded { return fuller ? "hd" : lib.twoRecorded(current) ? (chosenHD ? "hd" : "sd") : "" }
+        if recorded { return fuller ? "hd" : lib.twoRecorded(playbackCamera) ? (chosenHD ? "hd" : "sd") : "" }
         return lighter ? "sd" : lib.twoStreams(current) ? (wantHD ? "hd" : "sd") : ""
     }
     /// "HD · 1920×1080 · 3.2 Mbit/s", once there is a picture.
@@ -201,7 +215,7 @@ struct EnlargedScreen: View {
             player.soundOn = sound; player.enhanceFor = cam.id.uuidString
             Players.enlarged = { [weak player] in player }
             Players.enlargedCamera = cam.id
-            playLive()
+            if let startAt { lookWhen = startAt; playRecorded() } else { playLive() }
             // with Lock Camdwell on a camera never floats by itself: only the button puts one in view while locked
             pip.attach(player.layer, auto: FloatState.byItself(setting: pipAuto, locks: lockOnOpen))
             pip.onPlaying = { playing in
@@ -216,12 +230,21 @@ struct EnlargedScreen: View {
         .onChange(of: sound) { _, on in player.soundOn = on }
         // Once this view's own picture is here the tile's is let go: many cameras serve only two or three viewers at a
         // time, and a phone on mobile data should not pay for a picture nobody can see. The tile connects again on return.
+        .onReceive(player.recorderUnreachable) { request in
+            guard request == asked, recorded, pausedAt == nil, fallback == nil,
+                  !player.live, let paired = pairedRecording else { return }
+            // Retain the request number: an in-progress marked clip belongs to this seek.
+            fallback = paired
+            fuller = false
+            startRecordingStream(paired)
+        }
         .onChange(of: player.live) { _, live in
             if live { lib.rest(cam) }
             if live, recorded { askedAt = Date() }            // the recording's clock runs from its first picture
         }
         // when a swipe brings the next camera, its view may already have put its own player here
         .onDisappear {
+            asked += 1
             pip.detach()
             player.stop(); if Players.enlarged?() === player { Players.enlarged = nil; Players.enlargedCamera = nil }
             if yielded { Players.wall[cam.id]?.resume() }        // the tile takes its place at the camera back
@@ -441,6 +464,10 @@ struct EnlargedScreen: View {
                 }
                 .font(.footnote)
             }
+            if recorded, fallback != nil {
+                Label("Remote playback · Direct recorder unavailable", systemImage: "network")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             if lighter, player.live {
                 Label("Showing the lighter picture: the full-quality one is not arriving fast enough.", systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(.yellow)
             }
@@ -477,7 +504,7 @@ struct EnlargedScreen: View {
                 Label("This recording has no sound.", systemImage: "speaker.slash").font(.footnote).foregroundStyle(.secondary)
             }
             CaptureRow(cam: cam, player: player, paused: pausedAt != nil)
-            if lib.canLookBack(current) { lookBack }
+            if timelineFixture || lib.canLookBack(current) { lookBack }
             else if let host = current.nvrHost {
                 Button { recorderLogin = host } label: {
                     Label("To look back through this camera's recorder, save the recorder's login.", systemImage: "clock.arrow.circlepath").font(.footnote).multilineTextAlignment(.leading)
@@ -500,10 +527,15 @@ struct EnlargedScreen: View {
 
     /// How much of the recording the timeline shows, ending now.
     @AppStorage("lookRange") private var hours = 6
+    @State private var scale: PlaybackScale = .overview
     /// The moment under the finger while the handle is being dragged.
     @State private var scrubbing: Date?
     /// The strip's stretch of time, held still while the handle is dragged.
     @State private var dragWindow: (begin: Date, end: Date)?
+    @State private var scrubPreview: UIImage?
+    @State private var scrubPreviewAt: Date?
+    @State private var scrubPreviewWork: DispatchWorkItem?
+    @State private var scrubPreviewRequest = UUID()
     /// Why looking back could not start, when it could not.
     @State private var lookNote = ""
     /// Where the server that keeps this camera's recording has footage of it (see `askFootage`), and which camera
@@ -517,6 +549,15 @@ struct EnlargedScreen: View {
         // buttons flow onto as many rows as the text size needs, and are never squeezed until their words break
         let flow = [GridItem(.adaptive(minimum: cellMin), spacing: 8)]
         return VStack(spacing: 12) {
+            if recorded {
+                Picker("Timeline zoom", selection: $scale) {
+                    Text("Overview").tag(PlaybackScale.overview)
+                    Text("5 min").tag(PlaybackScale.fiveMinutes)
+                    Text("1 min").tag(PlaybackScale.minute)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityHint("Change the visible time span without moving playback")
+            }
             timeline
             // Each of these does two things at a touch: the timeline shows that much time, and the picture goes back
             // that far and plays. (They are buttons, not a picker, so that touching the one already chosen acts too.)
@@ -531,12 +572,9 @@ struct EnlargedScreen: View {
                     HStack(spacing: 10) { liveButton; pauseButton; Spacer(minLength: 0) }
                     VStack(alignment: .leading, spacing: 6) { HStack(spacing: 10) { liveButton; pauseButton } }.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                LazyVGrid(columns: flow, spacing: 8) {
-                    ForEach([("−10 min", -600.0), ("−1 min", -60.0), ("+1 min", 60.0), ("+10 min", 600.0)], id: \.0) { label, dt in
-                        Button { skip(dt) } label: { Text(label).lineLimit(1).fixedSize().frame(maxWidth: .infinity, minHeight: 34) }.buttonStyle(.bordered).font(.footnote)
-                            .accessibilityLabel(dt < 0 ? "Back \(Int(-dt / 60)) minutes" : "Forward \(Int(dt / 60)) minutes")
-                    }
-                }
+                // Keep equal jumps opposite one another, even when only three buttons would fit.
+                skipPair(scale.step)
+                if scale != .minute { skipPair(scale == .fiveMinutes ? 60 : 600) }
                 clipRow
             }
             // an exact moment, further back than the timeline shows
@@ -559,13 +597,14 @@ struct EnlargedScreen: View {
         }
         .padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 14))
         // asked when the camera or the span shown changes, and again every minute while this is on screen
-        .task(id: "\(cam.id) \(hours) \(footageFrom())") {
+        .task(id: "\(playbackCamera.id) \(hours) \(scale) \(footageFrom())") {
             while !Task.isCancelled { askFootage(); try? await Task.sleep(nanoseconds: 60_000_000_000) }
         }
+        .onChange(of: scale) { _, _ in scrubbing = nil; dragWindow = nil }
         .task(id: clipPlaying) { if let job = clipPlaying { await keepAsItPlays(job) } }
         // a clip saved as it plays can take ten minutes: the screen must not lock under it, which would end it early
         .onChange(of: clipPlaying != nil || clipFetching) { _, busy in holdScreen(busy) }
-        .onDisappear { holdScreen(false) }
+        .onDisappear { scrubbing = nil; dragWindow = nil; holdScreen(false) }
     }
 
     // MARK: saving a stretch of the recording
@@ -638,7 +677,7 @@ struct EnlargedScreen: View {
         clipNote = ""
         if let old = clipFile { try? FileManager.default.removeItem(at: old) }      // the last clip's own copy; Photos has it
         clipFile = nil
-        guard let s = lib.lookBackServer(current), let id = s.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+        guard let s = lib.lookBackServer(playbackCamera), let id = s.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
             keepPlayed(from: f, to: t); return
         }
         clipFetching = true
@@ -655,7 +694,9 @@ struct EnlargedScreen: View {
                 let nothing = r.status == 200 && !FootageBand.spans(r.json, camera: s.id).contains { $0.lowerBound <= f + 2 && $0.upperBound >= f - 2 }
                 DispatchQueue.main.async {
                     clipFetching = false; finished()
-                    if nothing { clipNote = "Nothing was recorded at the start mark. Move it to a time that has a recording." } else { keepPlayed(from: f, to: t) }
+                    // The server index omits footage relayed from a paired recorder.
+                    // On fallback, let the recorder answer for the marked interval.
+                    if nothing && fallback == nil { clipNote = "Nothing was recorded at the start mark. Move it to a time that has a recording." } else { keepPlayed(from: f, to: t) }
                 }
                 return
             }
@@ -706,6 +747,8 @@ struct EnlargedScreen: View {
 
     /// Keeps a stretch as it plays: starts once its first picture is on screen and stops at the end mark.
     private func keepAsItPlays(_ job: PlayedClip) async {
+        player.prepareClipAudio(job.asked, active: true)
+        defer { player.prepareClipAudio(job.asked, active: false) }
         var beganAt: Date?, quiet = 0, running = false
         let earliest = Date().addingTimeInterval(1), again = Date().addingTimeInterval(10), giveUp = Date().addingTimeInterval(25)
         while !Task.isCancelled {
@@ -758,28 +801,40 @@ struct EnlargedScreen: View {
     private static let ranges = [(1, "1 hour"), (6, "6 hours"), (24, "24 hours")]
     private func rangeButton(_ h: Int, _ label: String) -> some View {
         Button { jumpBack(hours: h) } label: { Text(label).lineLimit(1).fixedSize().frame(maxWidth: .infinity, minHeight: 34) }
-            .buttonStyle(.bordered).tint(hours == h ? Color.accentColor : .gray).font(.footnote.weight(hours == h ? .semibold : .regular))
+            .buttonStyle(.bordered).tint(scale == .overview && hours == h ? Color.accentColor : .gray).font(.footnote.weight(scale == .overview && hours == h ? .semibold : .regular))
             .accessibilityLabel("Look back \(label)")
-            .accessibilityAddTraits(hours == h ? .isSelected : [])
+            .accessibilityAddTraits(scale == .overview && hours == h ? .isSelected : [])
     }
 
-    /// The stretch of time the strip shows: `hours` long, with the moment being played in the middle so the handle
-    /// can be dragged either way, except that it never runs past now (so for a recent moment the right-hand end is now).
+    private func skipPair(_ amount: Int) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { skipButton(-amount); skipButton(amount) }
+            VStack(spacing: 8) { skipButton(-amount); skipButton(amount) }
+        }
+    }
+
+    private func skipButton(_ seconds: Int) -> some View {
+        let amount = abs(seconds)
+        let label = amount >= 60 ? "\(amount / 60) min" : "\(amount) s"
+        return Button { skip(Double(seconds)) } label: {
+            Text((seconds < 0 ? "−" : "+") + label).lineLimit(1).fixedSize()
+                .frame(maxWidth: .infinity, minHeight: 34)
+        }
+        .buttonStyle(.bordered).font(.footnote)
+        .accessibilityLabel((seconds < 0 ? "Back " : "Forward ") + Duration.seconds(amount).formatted(.units(width: .wide)))
+    }
+
     private func window(at now: Date) -> (begin: Date, end: Date) {
-        let span = TimeInterval(hours) * 3600
-        let mid = recorded ? position(at: now) : now
-        let end = min(mid.addingTimeInterval(span / 2), now)
-        return (end.addingTimeInterval(-span), end)
+        scale.window(hours: hours, position: position(at: now), now: now)
     }
 
-    /// A strip of a few hours around what is playing: drag the handle to a moment and let go to see it.
     private var timeline: some View {
         TimelineView(.periodic(from: .now, by: 1)) { t in
-            let span = TimeInterval(hours) * 3600
             // while a finger is on the strip it stays where it was when the drag began, so the moment under the
             // finger is the moment it will go to
             let (begin, now) = dragWindow ?? window(at: t.date)
-            let atEnd = now.timeIntervalSince(t.date) > -60
+            let span = now.timeIntervalSince(begin)
+            let atEnd = now.timeIntervalSince(t.date) > -0.5
             let at = scrubbing ?? (recorded ? position(at: t.date) : t.date)
             let isLive = scrubbing == nil && !recorded
             let fraction = min(max(at.timeIntervalSince(begin) / span, 0), 1)
@@ -791,6 +846,18 @@ struct EnlargedScreen: View {
                     if scrubbing != nil { Text("Let go to see it").font(.caption).foregroundStyle(.secondary) }
                     else if pausedAt != nil { Label("Paused", systemImage: "pause.fill").font(.caption).foregroundStyle(.secondary) }
                 }
+                if scrubbing != nil, let scrubPreview {
+                    HStack(spacing: 10) {
+                        Image(uiImage: scrubPreview).resizable().scaledToFit()
+                            .frame(maxWidth: 180, maxHeight: 102).clipShape(RoundedRectangle(cornerRadius: 8))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Recorded preview").font(.caption.weight(.semibold))
+                            if let scrubPreviewAt { Text(EnlargedScreen.clock(scrubPreviewAt, now: t.date)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .transition(.opacity)
+                }
                 GeometryReader { g in
                     let w = g.size.width
                     ZStack(alignment: .leading) {
@@ -801,7 +868,7 @@ struct EnlargedScreen: View {
                             Rectangle().fill(.white.opacity(0.3)).frame(width: max(w * CGFloat(p.length), 1), height: 8).offset(x: w * CGFloat(p.start))
                         }
                         // an hour mark for a short span, three-hourly for a long one
-                        ForEach(EnlargedScreen.marks(from: begin, to: now, every: hours > 6 ? 3 : 1), id: \.self) { m in
+                        ForEach(tickMarks(begin, now), id: \.self) { m in
                             Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: 14)
                                 .offset(x: w * CGFloat(m.timeIntervalSince(begin) / span))
                         }
@@ -830,31 +897,73 @@ struct EnlargedScreen: View {
                     .gesture(DragGesture(minimumDistance: 6)
                         .onChanged { v in
                             if dragWindow == nil { dragWindow = (begin, now) }
-                            scrubbing = begin.addingTimeInterval(span * Double(min(max(v.location.x / w, 0), 1)))
+                            let target = scale.target(fraction: Double(v.location.x / max(w, 1)), begin: begin, end: now)
+                            scrubbing = target
+                            requestScrubPreview(target)
                         }
-                        .onEnded { v in scrubbing = nil; dragWindow = nil; go(to: begin.addingTimeInterval(span * Double(min(max(v.location.x / w, 0), 1)))) })
-                    .simultaneousGesture(SpatialTapGesture().onEnded { v in go(to: begin.addingTimeInterval(span * Double(min(max(v.location.x / w, 0), 1)))) })
+                        .onEnded { v in
+                            let target = scale.target(fraction: Double(v.location.x / max(w, 1)), begin: begin, end: now)
+                            scrubPreviewWork?.cancel(); scrubPreviewWork = nil; scrubPreviewRequest = UUID()
+                            scrubbing = nil; dragWindow = nil; scrubPreview = nil; scrubPreviewAt = nil
+                            go(to: target)
+                        })
+                    .simultaneousGesture(SpatialTapGesture().onEnded { v in go(to: scale.target(fraction: Double(v.location.x / max(w, 1)), begin: begin, end: now)) })
                 }
                 .frame(height: 44)
                 HStack {
-                    Text(EnlargedScreen.short(begin, now: t.date)).font(.caption2).foregroundStyle(.secondary)
+                    Text(endpoint(begin, t.date)).font(.caption2).foregroundStyle(.secondary)
                     Spacer()
                     if !footage.isEmpty { Text("Brighter where there is a recording").font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7); Spacer() }
-                    Text(atEnd ? "Now" : EnlargedScreen.short(now, now: t.date)).font(.caption2).foregroundStyle(.secondary)
+                    Text(atEnd ? "Now" : endpoint(now, t.date)).font(.caption2).foregroundStyle(.secondary)
                 }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(marks.length != nil ? "Recording timeline. " + clipWords : "Recording timeline")
             .accessibilityValue(isLive ? "Live" : EnlargedScreen.clock(at, now: t.date))
-            .accessibilityHint("Swipe up or down to go forward or back a minute")
-            .accessibilityAdjustableAction { dir in skip(dir == .increment ? 60 : -60) }
+            .accessibilityHint("Swipe up or down to move by \(Duration.seconds(scale.step).formatted(.units(width: .wide)))")
+            .accessibilityAdjustableAction { dir in skip(Double(dir == .increment ? scale.step : -scale.step)) }
         }
+    }
+
+    private func endpoint(_ time: Date, _ now: Date) -> String {
+        scale == .overview ? Self.short(time, now: now) : Self.clock(time, now: now)
+    }
+
+    private func tickMarks(_ begin: Date, _ end: Date) -> [Date] {
+        if scale == .overview { return Self.marks(from: begin, to: end, every: hours > 6 ? 3 : 1) }
+        let interval: Double = scale == .minute ? 5 : 30
+        let first = ceil(begin.timeIntervalSince1970 / interval) * interval
+        return stride(from: first, through: end.timeIntervalSince1970, by: interval).map { Date(timeIntervalSince1970: $0) }
+    }
+
+    /// Requests one recorded still after the finger settles briefly, so a long drag does not flood the server.
+    private func requestScrubPreview(_ at: Date) {
+        scrubPreviewWork?.cancel()
+        scrubPreview = nil
+        scrubPreviewAt = nil
+        guard let server = lib.lookBackServer(current) else { return }
+        let second = at.timeIntervalSince1970
+        if !footage.isEmpty, !footage.contains(where: { $0.contains(second) }) { return }
+        let requestID = UUID()
+        scrubPreviewRequest = requestID
+        let base = server.base
+        let id = server.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? server.id
+        let work = DispatchWorkItem {
+            let bytes = ServerLink.shared.image(base, "/preview/\(id).jpg?t=\(Int(second))")
+            DispatchQueue.main.async {
+                guard scrubPreviewRequest == requestID, scrubbing != nil else { return }
+                scrubPreview = bytes.flatMap(UIImage.init(data:))
+                scrubPreviewAt = bytes == nil ? nil : at
+            }
+        }
+        scrubPreviewWork = work
+        Self.scrubPreviewQueue.asyncAfter(deadline: .now() + 0.28, execute: work)
     }
 
     /// "14:32:05", with the day when it is not today.
     static func clock(_ d: Date, now: Date) -> String {
         Calendar.current.isDate(d, inSameDayAs: now) ? d.formatted(date: .omitted, time: .standard)
-            : d.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+            : d.formatted(.dateTime.day().month(.abbreviated).hour().minute().second())
     }
 
     /// "14:32", with the day when it is not today.
@@ -903,26 +1012,66 @@ struct EnlargedScreen: View {
         return [what, place].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
+    // UI tests only: the demo has no recorder. Keep its picture on screen while
+    // exercising the same controls and recording clock without any network access.
+    private var timelineFixture: Bool {
+        #if DEVTOOLS
+        Library.isDemo(current) && DevTest.args.contains("--dev-timeline")
+        #else
+        false
+        #endif
+    }
+
+    /// Only use a recording-capable camera already paired to this exact
+    /// endpoint. ServerStream obtains its own login from ServerLink.
+    private var pairedRecording: SavedCamera? {
+        let source = current
+        guard source.server == nil, let base = source.recServer, let id = source.recID,
+              let paired = lib.cameras.first(where: {
+                  $0.server == base && $0.serverID == id && $0.serverRecords == true
+              }), PlaybackFallback.validEndpoint(base, cameraID: id),
+              ServerLink.shared.account(base) != nil else { return nil }
+        return paired
+    }
+
     private func playRecorded() {
+        #if DEVTOOLS
+        if timelineFixture {
+            recorded = true
+            pausedAt = nil
+            askedAt = Date()
+            if let (url, c) = lib.stream(current, main: wantHD) { player.play(url, c) }
+            return
+        }
+        #endif
         // until HD or SD has been chosen, the source plays what it would by itself
-        let light = !pref.isEmpty && !wantHD && lib.twoRecorded(current)
-        guard let (url, c) = lib.lookBack(current, from: lookWhen, main: pref.isEmpty ? nil : !light) else {
+        asked += 1
+        startRecordingStream(playbackCamera)
+    }
+
+    private func startRecordingStream(_ source: SavedCamera) {
+        let light = !pref.isEmpty && !wantHD && lib.twoRecorded(source)
+        guard let (url, c) = lib.lookBack(source, from: lookWhen, main: pref.isEmpty ? nil : !light) else {
             lookNote = current.nvrHost != nil && !lib.canLookBack(current) ? "Looking back needs this camera's recorder login, which is not saved on this device."
                 : "This camera has no recorder to look back through, or its recording cannot be asked for that time."
             return
         }
         lookNote = ""
-        recorded = true; lighter = false; fuller = false; askedAt = Date(); pausedAt = nil; asked += 1
-        player.play(url, c)
+        recorded = true; lighter = false; fuller = false; askedAt = Date(); pausedAt = nil
+        let direct = url.scheme == "rtsp"
+        #if DEVTOOLS
+        DevTest.say("playback route=\(direct ? "direct" : (fallback != nil ? "fallback" : "server")) request=\(asked) timestamp=\(Int(lookWhen.timeIntervalSince1970))")
+        #endif
+        player.play(url, c, recorderRequest: direct ? asked : nil, usingFallback: fallback != nil)
         // A recorder asked for lighter footage it does not keep sends nothing: after a fair wait its full-quality
         // footage is played, and it is not asked for the lighter again. (A Camdwell server does this itself.)
         guard light, url.scheme == "rtsp" else { return }
         let mine = asked
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak player] in
-            guard let player, mine == asked, recorded, pausedAt == nil, player.drawn == 0, let (full, c) = lib.lookBack(current, from: lookWhen, main: true) else { return }
+            guard let player, mine == asked, recorded, pausedAt == nil, fallback == nil, !player.halted, !player.full, player.drawn == 0, let (full, c) = lib.lookBack(playbackCamera, from: lookWhen, main: true) else { return }
             if let host = current.nvrHost { StreamChoice.noteNoLighter(host) }
             fuller = true
-            player.play(full, c)
+            player.play(full, c, recorderRequest: mine)
         }
     }
 
@@ -931,11 +1080,11 @@ struct EnlargedScreen: View {
     /// does not say.
     private func askFootage() {
         let from = footageFrom()
-        let key = "\(cam.id) \(hours) \(from)"
+        let key = "\(playbackCamera.id) \(hours) \(scale) \(from)"
         // a new camera or span starts blank; the same one moved along keeps its band until the answer comes
-        if !footageFor.hasPrefix("\(cam.id) \(hours) ") { footage = [] }
+        if !footageFor.hasPrefix("\(playbackCamera.id) \(hours) \(scale) ") { footage = [] }
         footageFor = key
-        guard let s = lib.lookBackServer(current) else { return }
+        guard let s = lib.lookBackServer(playbackCamera) else { return }
         DispatchQueue.global(qos: .utility).async {
             let r = ServerLink.shared.call(s.base, "/api/footage?from=\(from)")
             guard r.status == 200 else { return }
@@ -955,6 +1104,7 @@ struct EnlargedScreen: View {
     /// It starts a little inside the range (a recorder set to keep a day has often just let the far end go), which
     /// also puts the handle where it can be seen and dragged.
     private func jumpBack(hours h: Int) {
+        scale = .overview
         hours = h
         let span = TimeInterval(h) * 3600
         lookWhen = Date().addingTimeInterval(-span + min(600, span / 50))
@@ -962,6 +1112,8 @@ struct EnlargedScreen: View {
     }
 
     private func playLive() {
+        fallback = nil
+        scale = .overview
         recorded = false; pausedAt = nil; lighter = false; fuller = false; asked += 1
         if let (url, c) = lib.stream(current, main: wantHD) { player.play(url, c, askKey: lib.keyAsk(current, main: wantHD)) }
         else { player.halt("This camera's login is not saved on this device. Change its login to type it again.") }
@@ -975,9 +1127,9 @@ struct EnlargedScreen: View {
         }
     }
 
-    /// The timeline was touched or let go at this moment. The last half minute is the present.
+    /// Commit a timeline seek only on tap or release.
     private func go(to: Date) {
-        if to > Date().addingTimeInterval(-30) { playLive() } else { lookWhen = to; playRecorded() }
+        if scale.returnsToLive(to, now: Date(), skipping: false) { playLive() } else { lookWhen = to; playRecorded() }
     }
 
     /// The HD or SD button: the other stream of what is on screen, a recording from where its picture has got to.
@@ -1000,7 +1152,7 @@ struct EnlargedScreen: View {
     private func skip(_ seconds: Double) {
         let now = Date()
         let at = position(at: now).addingTimeInterval(seconds)
-        if at > now.addingTimeInterval(-15) { playLive(); return }
+        if scale.returnsToLive(at, now: now, skipping: true) { playLive(); return }
         lookWhen = at
         playRecorded()
     }

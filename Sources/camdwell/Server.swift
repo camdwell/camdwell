@@ -1063,6 +1063,8 @@ final class Server {
             exportClip(r, String(r.path.dropFirst(8).dropLast(4)))
         case ("GET", _) where r.path.hasPrefix("/still/") && r.path.hasSuffix(".jpg"):
             still(r, String(r.path.dropFirst(7).dropLast(4)))
+        case ("GET", _) where r.path.hasPrefix("/preview/") && r.path.hasSuffix(".jpg"):
+            recordingPreview(r, String(r.path.dropFirst(9).dropLast(4)))
         case ("POST", "/api/import-list"):
             // a camera list saved by the Mac or iPhone app: the cameras in it that need no login (those given by a
             // stream address, such as a relay's) are added with their names, walls and recorders
@@ -1613,6 +1615,33 @@ final class Server {
         stills[id] = (Date().timeIntervalSince1970, j)
         lock.unlock()
         send(r, type: "image/jpeg", j)
+    }
+
+    /// A bounded JPEG of the recorded frame at or before a requested scrub position.
+    /// It uses the same signed-in viewer permission as playback and never reads live camera streams.
+    private func recordingPreview(_ r: Request, _ id: String) {
+        guard let cam = store.all().first(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
+        guard FFmpeg.path != nil else { fail(r, "503 Service Unavailable", "Pictures need FFmpeg, which is not installed on this server."); return }
+        guard let t = moment(r) else { fail(r, "404 Not Found", "There is no recorded picture at that time."); return }
+        let picture: (codec: RTSPClient.Codec, sets: [Data], nals: [Data], time: Double)?
+        if let rec, let frame = rec.keyframe(id, atOrBefore: t), t - frame.t <= 15,
+           let params = rec.paramSet(id, frame.pv), let nals = rec.read(id, frame) {
+            picture = (params.0, params.1, nals, frame.t)
+        } else if let cursor = fullAt(id, t), let nals = cursor.read() {
+            picture = (cursor.codec, cursor.sets, nals, cursor.t)
+        } else if let cursor = archived(cam, t), let nals = cursor.read() {
+            picture = (cursor.codec, cursor.sets, nals, cursor.t)
+        } else {
+            fail(r, "404 Not Found", "There is no recorded picture at that time."); return
+        }
+        guard let picture else { fail(r, "404 Not Found", "There is no recorded picture at that time."); return }
+        guard hooks.pictures.wait(timeout: .now() + 3) == .success else {
+            fail(r, "503 Service Unavailable", "Too many pictures are being made. Ask again in a moment."); return
+        }
+        let jpeg = FFmpeg.jpeg(codec: picture.codec, sets: picture.sets, nals: picture.nals)
+        hooks.pictures.signal()
+        guard let jpeg else { fail(r, "503 Service Unavailable", "The recorded picture could not be decoded."); return }
+        send(r, type: "image/jpeg", extra: ["X-Frame-Time: \(Int(picture.time))"], jpeg)
     }
 
     /// The folder of recordings another recorder keeps (a Synology Surveillance Station's shared folder, read only).

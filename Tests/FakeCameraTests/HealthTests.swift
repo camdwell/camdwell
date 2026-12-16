@@ -216,7 +216,7 @@ struct HealthServerTests {
         for path in ["/api/recording", "/api/events", "/api/footage?id=x", "/api/recordings", "/api/snapshots"] {
             #expect([200, 400, 404].contains(s.get(path).status), "\(path) is shut to someone watching")
         }
-        for path in ["/live/x.mp4", "/play/x.mp4?t=1", "/export/x.mp4?from=1&to=2", "/event/x.jpg", "/snapshot/x.jpg", "/still/x.jpg", "/audio/x.snd"] {
+        for path in ["/live/x.mp4", "/play/x.mp4?t=1", "/export/x.mp4?from=1&to=2", "/event/x.jpg", "/snapshot/x.jpg", "/still/x.jpg", "/preview/x.jpg?t=1", "/audio/x.snd"] {
             #expect(![401, 403].contains(s.get(path).status), "\(path) is shut to someone watching")
         }
         for path in ["/api/hooks", "/api/full", "/api/detection", "/api/alerts", "/api/ptz?id=x", "/api/health", "/metrics", "/api/nothing"] {

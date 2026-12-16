@@ -220,6 +220,16 @@ final class ServerLink {
         return (r.status, (try? JSONSerialization.jsonObject(with: r.data)) as? [String: Any] ?? [:])
     }
 
+    /// Fetches a small server image, signing in once if the saved session has expired.
+    /// Call from a background queue because the request waits for the network.
+    func image(_ base: String, _ path: String) -> Data? {
+        guard let u = URL(string: base + path) else { return nil }
+        var r = send(request(u))
+        if r.status == 401, signIn(base) == .ok { r = send(request(u)) }
+        guard r.status == 200, r.data.count > 100, r.data.prefix(2) == Data([0xff, 0xd8]) else { return nil }
+        return r.data
+    }
+
     /// The server's cameras. Signs in when needed.
     func cameras(_ base: String) -> (Outcome, [[String: Any]]) {
         guard let u = URL(string: base + "/api/state") else { return (.unreachable("That is not an address."), []) }

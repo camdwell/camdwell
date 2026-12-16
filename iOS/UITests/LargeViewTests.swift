@@ -8,7 +8,7 @@ final class LargeViewTests: XCTestCase {
     private let quiet = ["-sound", "NO"]
     private func open() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--dev-skip", "--dev-enlarge", "0"] + quiet
+        app.launchArguments = ["--dev-demo", "--dev-skip", "--dev-enlarge", "0"] + quiet
         app.launch()
         XCTAssertTrue(app.buttons["Back to all cameras"].waitForExistence(timeout: 25), "the large view did not open")
         sleep(8)                                  // the picture is playing by now
@@ -18,6 +18,32 @@ final class LargeViewTests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Live picture from'")).firstMatch
     }
     private func wallIsBack(_ app: XCUIApplication) -> Bool { app.buttons["Settings"].waitForExistence(timeout: 5) && app.buttons["Settings"].isHittable }
+
+    func testTimelineZoomAndSecondSteps() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--dev-demo", "--dev-enlarge", "0", "--dev-timeline"] + quiet
+        app.launch()
+        let hour = app.buttons["Look back 1 hour"]
+        XCTAssertTrue(hour.waitForExistence(timeout: 25))
+        hour.tap()
+        let detail = app.segmentedControls.buttons["1 min"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        detail.tap()
+        XCTAssertTrue(app.buttons["Back 10 seconds"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Back 1 second"].exists)
+        XCTAssertFalse(app.buttons["Forward 1 minute"].exists)
+        XCTAssertEqual(app.buttons["Back 10 seconds"].frame.midY, app.buttons["Forward 10 seconds"].frame.midY, accuracy: 1)
+        app.buttons["Back 10 seconds"].tap()
+        app.buttons["Forward 10 seconds"].tap()
+        app.segmentedControls.buttons["5 min"].tap()
+        XCTAssertTrue(app.buttons["Forward 10 seconds"].exists)
+        XCTAssertTrue(app.buttons["Forward 1 minute"].exists)
+        XCTAssertEqual(app.buttons["Back 1 minute"].frame.midY, app.buttons["Forward 1 minute"].frame.midY, accuracy: 1)
+        app.segmentedControls.buttons["Overview"].tap()
+        XCTAssertTrue(app.buttons["Back 1 minute"].exists)
+        app.buttons["Live"].tap()
+        XCTAssertFalse(detail.exists)
+    }
 
     func test1_BackWhilePlaying() {
         let app = open()

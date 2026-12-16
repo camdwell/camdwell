@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import CamKit
 
@@ -595,4 +596,204 @@ struct ServerScreen: View {
 
     /// Saves the account, asks the server for its cameras and puts them on the walls. Waits on the network.
     static func connect(_ a: ServerAccount, _ lib: Library) -> (ok: Bool, text: String, refused: Bool) { lib.connect(server: a) }
+}
+
+/// Recent motion events kept by a paired Camdwell server. A camera's own NVR is not queried for events.
+private struct ServerEventPreview: Identifiable {
+    let id: String
+    let camera: UUID
+    let cameraName: String
+    let serverBase: String
+    let start: Double
+    let end: Double
+    let labels: [String: Double]
+    let hasPicture: Bool
+
+    var duration: Int { max(1, Int(end - start)) }
+}
+
+private final class ServerEventImageCache {
+    static let shared = NSCache<NSString, UIImage>()
+}
+
+/// A small, phone-friendly event browser. It loads only recent metadata and asks for an event JPEG as its card appears.
+struct EventsBrowser: View {
+    @EnvironmentObject private var lib: Library
+    @Environment(\.dismiss) private var dismiss
+    let open: (SavedCamera, Date) -> Void
+
+    @State private var events = [ServerEventPreview]()
+    @State private var camera = ""
+    @State private var loading = false
+    @State private var note = ""
+    @State private var request = 0
+
+    private var paired: [(camera: SavedCamera, base: String, id: String)] {
+        lib.cameras.compactMap { cam in
+            guard let server = lib.lookBackServer(cam) else { return nil }
+            return (cam, server.base, server.id)
+        }
+    }
+
+    private var shown: [ServerEventPreview] {
+        events.filter { camera.isEmpty || $0.camera.uuidString == camera }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if loading && events.isEmpty {
+                    ProgressView("Loading recent events…")
+                } else if paired.isEmpty {
+                    ContentUnavailableView("No Paired Server", systemImage: "externaldrive", description: Text("Event thumbnails are available for cameras recorded by a paired Camdwell server. Direct recorder event browsing is not available yet."))
+                } else if shown.isEmpty {
+                    ContentUnavailableView("No Recent Events", systemImage: "photo.on.rectangle.angled", description: Text(note.isEmpty ? "No events were found in the last three days." : note))
+                } else {
+                    List(shown) { event in
+                        ServerEventCard(event: event) {
+                            guard let cam = lib.cameras.first(where: { $0.id == event.camera }) else { return }
+                            open(cam, Date(timeIntervalSince1970: event.start))
+                        }
+                        .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16))
+                    }
+                    .listStyle(.plain)
+                    .refreshable { load() }
+                }
+            }
+            .navigationTitle("Recent Events")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if !paired.isEmpty {
+                        Menu {
+                        Picker("Camera", selection: $camera) {
+                            Text("Every camera").tag("")
+                            ForEach(paired.map(\.camera).uniquedByID) { Text($0.name).tag($0.id.uuidString) }
+                        }
+                        } label: { Image(systemName: "line.3.horizontal.decrease.circle") }
+                        .accessibilityLabel("Filter events by camera")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { load() } label: { Image(systemName: "arrow.clockwise") }
+                        .disabled(loading)
+                        .accessibilityLabel("Refresh recent events")
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if loading && !events.isEmpty { ProgressView().padding(.bottom, 12) }
+            }
+        }
+        .task { load() }
+    }
+
+    private func load() {
+        guard !loading else { return }
+        request += 1
+        let mine = request
+        loading = true
+        note = ""
+        let cameras = paired
+        let from = Int(Date().addingTimeInterval(-3 * 86_400).timeIntervalSince1970)
+        let to = Int(Date().timeIntervalSince1970 + 60)
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            var fetched = [ServerEventPreview]()
+            var failed = [String]()
+            let groups = Dictionary(grouping: cameras, by: \.base)
+            for (base, members) in groups {
+                let result = ServerLink.shared.call(base, "/api/events?from=\(from)&to=\(to)")
+                guard result.status == 200 else {
+                    failed.append(URL(string: base)?.host ?? base)
+                    continue
+                }
+                let byServerID = Dictionary(members.map { ($0.id, $0.camera.id) }, uniquingKeysWith: { first, _ in first })
+                let byLocalID = Dictionary(members.map { ($0.camera.id, $0.camera) }, uniquingKeysWith: { first, _ in first })
+                for raw in result.json["events"] as? [[String: Any]] ?? [] {
+                    guard let id = raw["id"] as? String,
+                          id.count == 16, id.allSatisfy(\.isHexDigit),
+                          let serverID = raw["camera"] as? String,
+                          let localID = byServerID[serverID],
+                          let local = byLocalID[localID],
+                          let start = raw["start"] as? Double,
+                          let end = raw["end"] as? Double, end >= start else { continue }
+                    let labels = (raw["labels"] as? [String: NSNumber] ?? [:]).mapValues(\.doubleValue)
+                    fetched.append(ServerEventPreview(id: id, camera: localID, cameraName: local.name, serverBase: base,
+                                                      start: start, end: end, labels: labels, hasPicture: raw["picture"] as? Bool == true))
+                }
+            }
+            fetched.sort { $0.start > $1.start }
+            // Keep the list and the number of possible thumbnail requests bounded on a phone.
+            fetched = Array(fetched.prefix(100))
+            let message = failed.isEmpty ? "" : "Could not load events from " + failed.joined(separator: ", ") + ". Check the server connection or update the server."
+            DispatchQueue.main.async {
+                guard request == mine else { return }
+                events = fetched
+                note = message
+                loading = false
+            }
+        }
+    }
+}
+
+private struct ServerEventCard: View {
+    let event: ServerEventPreview
+    let open: () -> Void
+    @State private var image: UIImage?
+
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .center, spacing: 12) {
+                Group {
+                    if let image {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else {
+                        ZStack {
+                            Color.white.opacity(0.08)
+                            Image(systemName: event.hasPicture ? "arrow.clockwise" : "video.slash").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(width: 112, height: 72)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(event.cameraName).font(.headline).lineLimit(1)
+                    Text(Date(timeIntervalSince1970: event.start), format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute().second())
+                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
+                    HStack(spacing: 5) {
+                        Text("\(event.duration) s")
+                        if event.labels.isEmpty { Text("· Movement") }
+                        else { Text("· " + event.labels.keys.sorted().joined(separator: ", ")) }
+                    }
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "play.fill").font(.caption).foregroundStyle(.tint)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(event.cameraName), \(Date(timeIntervalSince1970: event.start).formatted(date: .abbreviated, time: .shortened)), \(event.duration) seconds. Play event.")
+        .task(id: "\(event.serverBase)/\(event.id)") {
+            guard event.hasPicture else { return }
+            let key = "\(event.serverBase)/\(event.id)" as NSString
+            if let cached = ServerEventImageCache.shared.object(forKey: key) { image = cached; return }
+            let base = event.serverBase, id = event.id
+            let bytes = await Task.detached(priority: .utility) { ServerLink.shared.image(base, "/event/\(id).jpg") }.value
+            guard !Task.isCancelled, let bytes, let decoded = UIImage(data: bytes) else { return }
+            ServerEventImageCache.shared.setObject(decoded, forKey: key, cost: bytes.count)
+            image = decoded
+        }
+    }
+}
+
+private extension Array where Element == SavedCamera {
+    var uniquedByID: [SavedCamera] {
+        var ids = Set<UUID>()
+        return filter { ids.insert($0.id).inserted }
+    }
 }
