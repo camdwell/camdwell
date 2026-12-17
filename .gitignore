@@ -8,3 +8,5 @@ dist/
 iOS/build/
 iOS/CamdwellIOS.xcodeproj/xcuserdata/
 App/buildDev/
+# App Store working notes, screenshots and previews: kept on the maker's own machine, not in the repository
+store/
