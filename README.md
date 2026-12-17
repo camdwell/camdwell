@@ -194,6 +194,12 @@ watch its load. Models with an ARM processor cannot run the image yet.
 Download the disk image from the [latest release](https://github.com/camdwell/camdwell/releases/latest), open it and
 drag Camdwell to Applications. The first time it runs, macOS asks to let it find devices on your local network: choose Allow.
 
+Version 0.5.19 adds to looking back. The timeline can show the whole stretch, five minutes or one minute around the
+picture, with skips to match, and a recording can be paused with the space bar. A recording kept by a Camdwell
+server also plays at a quarter of the speed up to four times, and one picture at a time with the `,` and `.` keys.
+The Events window lists a paired Camdwell server's events beside the Mac's own. When a recorder cannot be reached,
+playback carries on through your paired Camdwell server, and a recording is paused when the screen locks.
+
 ### iPhone and iPad
 
 The iPhone and iPad app is on the [App Store](https://apps.apple.com/app/id6840964698). Test versions are offered
