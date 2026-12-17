@@ -74,12 +74,12 @@ especially with camera brands not yet tested.
   the recorder itself: open the camera large in the web page and press "Add turn and zoom…". It uses the recorder
   login already saved for looking back.
 - **Look back through a recorder (Mac and iPhone apps, early).** A camera that names its Hikvision or Uniview
-  recorder can play that recorder's footage from a time you pick. Partly set up by hand for now; see the release notes.
-- **Pan, tilt and zoom** for cameras that support it, with their saved positions.
+  recorder can play that recorder's footage from a time you pick. The recorder's login is typed in once, by hand.
+- **Turn and zoom** for cameras that support it, with their saved positions.
 - **Sound** from cameras that send it (G.711 and AAC), live and in the recording. In the Mac and iPhone apps,
   live sound that falls behind the picture is let go to catch up, so what you hear stays close to what you see.
-- **A sound enhancer** in the Mac and iPhone apps, for camera microphones that are small and far from whoever is
-  speaking. Five amounts, adjusted by ear while the camera plays: noise reduction, room echo, voice clarity,
+- **A sound enhancer** in the Mac and iPhone apps, and on the server's web page for cameras that send G.711
+  sound, for camera microphones that are small and far from whoever is speaking. Five amounts, adjusted by ear while the camera plays: noise reduction, room echo, voice clarity,
   loudness and rumble cut. It works on live and recorded sound, and nothing leaves your device.
   [Hear it](https://camdwell.com/enhancer-demo.mp4): a test voice in a simulated noisy room, before and after.
 - **Movement marked for you.** Each camera is checked about once a second; the moments something moved show on
@@ -117,7 +117,8 @@ which the file name carries, so it can differ from the release's number. Then:
     cd camdwell-*-linux-x86_64
     sudo sh install.sh
 
-The installer also installs FFmpeg, which Camdwell uses to notice movement (everything else works without it).
+The installer also installs FFmpeg, which Camdwell uses to notice movement (everything else works without it),
+and two small system libraries the server needs: libcurl and libargon2.
 
 Open `http://<that machine>:8719` in a browser and choose a password. Camdwell runs as its own service
 account (`camdwell`), keeps its files in `/var/lib/camdwell`, and starts at boot.
@@ -175,12 +176,14 @@ listed on the community-scripts site.
 The Linux server is also an image, `ghcr.io/camdwell/camdwell` (64-bit Intel/AMD). Use the host's network, so that
 Camdwell can find your cameras (discovery uses multicast, which a container's own network does not pass on):
 
+    mkdir -p camdwell && sudo chown 8719:8719 camdwell
     docker run -d --name camdwell --restart unless-stopped --network host \
-      -e TZ=Europe/London -v ./camdwell:/var/lib/camdwell ghcr.io/camdwell/camdwell:latest
+      -e TZ=Europe/London -v "$PWD/camdwell":/var/lib/camdwell ghcr.io/camdwell/camdwell:latest
 
-or use [packaging/docker/compose.yaml](packaging/docker/compose.yaml). On a Synology NAS: Container Manager, Project,
-Create, paste the compose file and change the folders to ones on your volume (for example `/volume1/docker/camdwell`).
-Then open `http://<that machine>:8719` and choose a password. For full-quality recording, mount another folder or
+The first line makes the folder for your settings and gives it to the user the server runs as inside the image
+(number 8719, not root): the server must be able to write there. Or use [packaging/docker/compose.yaml](packaging/docker/compose.yaml). On a Synology NAS: Container Manager, Project,
+Create, paste the compose file and change the folders to ones on your volume (for example `/volume1/docker/camdwell`);
+if the server cannot write there, give user number 8719 the right to. Then open `http://<that machine>:8719` and choose a password. For full-quality recording, mount another folder or
 share into the container and choose it under Settings.
 
 Recording many cameras, and recognition in particular, is real work: on a small NAS start with a few cameras and
@@ -188,28 +191,34 @@ watch its load. Models with an ARM processor cannot run the image yet.
 
 ### Mac
 
-Download the disk image from the [releases page](https://github.com/camdwell/camdwell/releases), open it and drag Camdwell to Applications. The first time
-it runs, macOS asks to let it find devices on your local network: choose Allow.
+Download the disk image from the [latest release](https://github.com/camdwell/camdwell/releases/latest), open it and
+drag Camdwell to Applications. The first time it runs, macOS asks to let it find devices on your local network: choose Allow.
 
 ### iPhone and iPad
 
-The iPhone and iPad app is on the [App Store](https://apps.apple.com/app/id6840964698). New versions go to a public
-beta first, through Apple's TestFlight; the beta also works where the App Store does not list Camdwell yet. To join
+The iPhone and iPad app is on the [App Store](https://apps.apple.com/app/id6840964698). Test versions are offered
+in a public beta, through Apple's TestFlight; the beta also works where the App Store does not list Camdwell yet. To join
 it, install Apple's TestFlight app, then open this link on the device or point its camera at the code:
 
 **[testflight.apple.com/join/R3EPhBHa](https://testflight.apple.com/join/R3EPhBHa)**
 
 <a href="https://testflight.apple.com/join/R3EPhBHa"><img src="docs/testflight-qr.png" width="160" alt="QR code for the Camdwell TestFlight beta"></a>
 
-It needs iOS or iPadOS 17 or later. The app finds cameras and signs in, shows walls and a large view with sound and a sound enhancer, pinch
-zoom, a sideways swipe to the next camera, a choice of HD or SD with the data rate shown, turn and zoom and recorder
-look-back, and can bring in the camera list from the Mac app (File > Export Camera
-List). It is free for up to four cameras; Camdwell Plus is a single purchase that shows as many as you have. It does
+It needs iOS or iPadOS 17 or later. The app finds cameras and signs in, shows walls and a large view with sound and
+a sound enhancer, pinch zoom, a sideways swipe to the next camera, a choice of HD or SD with the data rate shown,
+turn and zoom and looking back through a recorder, and can bring in the camera list from the Mac app (File > Export
+Camera List). It is free for up to four cameras; Camdwell Plus is a single purchase that shows as many as you have. It does
 not record: it plays what a Camdwell server or a recorder kept.
 
-Version 1.0.20 adds monitor mode for a device left showing your cameras, saving a clip while looking back, picture
-in picture, and Home Screen and Lock Screen widgets. A Home Screen widget keeps the latest picture of its camera on
-the device, for that widget only. New versions are offered through the public TestFlight beta first.
+Version 1.0.21 adds one-minute and five-minute views of the timeline, 10-second skips, and playback that carries on
+through your paired Camdwell server if the connection to a recorder fails; a clip saved that way keeps the camera's
+sound. Version 1.0.20 added monitor mode for a device left showing your cameras, saving a clip while looking back,
+picture in picture, and Home Screen and Lock Screen widgets. A Home Screen widget keeps the latest picture of its
+camera on the device, for that widget only.
+
+Coming in version 1.0.23, which is with Apple for review: for recordings kept by a Camdwell server, playback at a
+quarter of the speed up to four times, and steps of one picture at a time; a Recent Events screen; and cameras that
+stop playing when the device locks.
 
 The source is in the `iOS` folder; see Building from source.
 
@@ -231,7 +240,8 @@ service does not provide TLS itself. Do not expose its HTTP port to the public i
 keys support `Authorization: Bearer …`; their copied addresses now omit the secret. Prefer the bearer header for
 health and still-picture requests, and configure your proxy to redact query strings from access logs because legacy
 health, still-picture, and webhook URLs can contain tokens. A browser where you have signed in with the
-owner's password is remembered (the apps from their next version), and still gets in quickly while strangers are guessing.
+owner's password is remembered (the Mac app from 0.5.13 and the iPhone and iPad app from 1.0.15 do this too), and
+still gets in quickly while strangers are guessing.
 
 **Recorders through the server.** The server can take a camera list from the apps (`POST /api/import-list`) and a
 recorder's login (`POST /api/recorder-login` with `host`, `user`, `password`). A view-only camera that names its
@@ -264,7 +274,7 @@ judge the picture and sound myself, and decide when something is ready. Nothing 
 go-ahead. I do not read the code line by line.
 
 **How it is checked:**
-- About 240 automated tests, plus a fake camera for the tricky network cases.
+- More than 300 automated tests, plus a fake camera for the tricky network cases.
 - A separate AI review of each larger change, including a security pass.
 - Real use: it has recorded 12 cameras at home around the clock since early December 2026, beside Surveillance
   Station, and a daily script compares the two and flags any gap over 10 seconds that Surveillance Station

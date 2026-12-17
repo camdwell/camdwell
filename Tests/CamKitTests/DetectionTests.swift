@@ -121,8 +121,8 @@ final class RecorderPlaybackTests: XCTestCase {
         var c = DateComponents(); c.year = 2026; c.month = 11; c.day = 29; c.hour = 20; c.minute = 10; c.second = 11
         var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
         let t = utc.date(from: c)!
-        // 20:10:11 UTC is 22:10:11 in Johannesburg: that clock time is what the recorder must be given
-        let p = RecorderPlayback.path(vendor: "hik", track: "801", from: t, span: 300, zone: TimeZone(identifier: "Africa/Johannesburg")!)
+        // 20:10:11 UTC is 22:10:11 two hours east of it: that clock time is what the recorder must be given
+        let p = RecorderPlayback.path(vendor: "hik", track: "801", from: t, span: 300, zone: TimeZone(secondsFromGMT: 7200)!)
         XCTAssertEqual(p, "/Streaming/tracks/801?starttime=20261129T221011Z&endtime=20261129T221511Z")
     }
     func testUniviewUsesEpochSeconds() {

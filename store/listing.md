@@ -158,7 +158,7 @@ Why: 1.0.19 (29) was rejected 11 Dec under 2.3.4 ("includes device images and/or
 - Solar (Tapo C220) large view shows "Try Again" under a live picture, so it is left out of the previews.
 
 ### Search proposal (12 Dec 2026): APPROVED by Stephen for 1.0.20, not yet in App Store Connect
-Checked 12 Dec: live 1.0 is in Utilities / Photo & Video and carries the keywords above. Apple's public search (itunes.apple.com/search, top 200) finds Camdwell for "camdwell" (#1), "onvif" (ZA #34, US #140) and "rtsp" (ZA #64), but NOT in the top 200 for "cctv", "ip camera", "ipcam" or "nvr": live since 9 Dec, 0 ratings, and those terms have hundreds of older apps.
+Checked 12 Dec: live 1.0 is in Utilities / Photo & Video and carries the keywords above. Apple's public search (itunes.apple.com/search, top 200) finds Camdwell for "camdwell" (#1), "onvif" (US #140; higher in one smaller storefront) and "rtsp" (one smaller storefront only), but NOT in the top 200 for "cctv", "ip camera", "ipcam" or "nvr": live since 9 Dec, 0 ratings, and those terms have hundreds of older apps.
 - Title and subtitle weigh most in Apple search, and the current subtitle has no search words. Proposed subtitle: `CCTV, NVR & IP camera viewer` (28).
 - Apple combines words across title, subtitle and keywords, so do not repeat subtitle words. Brand names (hikvision, reolink, dahua, tapo) are other companies' trademarks; guideline 2.3.7 says not to put them in keywords (it passed once, but it is a rejection risk). Proposed keywords: `ipcam,ipcams,rtsp,onvif,security,surveillance,ptz,dvr,recorder,monitor,webcam,home,shop,live,cam` (96).
 - Subtitle and keywords can only change with a new version submission.
@@ -169,7 +169,7 @@ App Store Connect shows for Camdwell: In-App Events, Custom Product Pages, Asset
 2. Custom Product Pages with their own keywords (Apple: a CPP can be assigned keywords and then shows in search instead of the default page). Up to 70; reviewed without a new version. Ideas: "CCTV / NVR viewer", "Hikvision & Dahua" (as compatibility wording on the page, not keywords), "Tapo / Reolink".
 3. Featuring nomination: free, no new version, 2-3 weeks lead time. Good fit with 1.0.20 ("App Enhancements") or the Mac app.
 4. Header + search-results assets (Asset Library): new creative for the product page header and the search result tile; submitted for approval.
-5. More localizations (e.g. English (U.S.), Afrikaans) give extra keyword sets per market; Apple says localize keywords per market but does not document which storefront reads which language.
+5. More localizations (e.g. English (U.S.)) give extra keyword sets per market; Apple says localize keywords per market but does not document which storefront reads which language.
 6. Promote the in-app purchase "Camdwell Plus": promoted IAPs can appear in search results. Needs the app to handle purchases started from the App Store (no such handling in the code yet).
 7. Product Page Optimization: A/B test screenshots/previews once there is traffic; not useful with few views.
 8. In-App Events: for real events only (e.g. a launch of a new feature); cards show in search to people who already have the app.
@@ -237,7 +237,7 @@ New in this build: monitor mode (Settings, Monitor mode) for a device left showi
 ### Still open for 1.0.20
 - Website privacy page line about widget pictures (text in `store/claude-1.0.20-texts.md`, section 5): a deploy.
 
-## Update 1.0.21 (build 32): record of what is live (made in the Codex period, written up 17 Dec 2026)
+## Update 1.0.21 (build 32): record of what is live (written up 17 Dec 2026)
 
 Submitted 15 Dec 10:49, approved and released 15 Dec. Description unchanged (same text as above, checked against
 App Store Connect 17 Dec). Keywords live since 1.0.21 (98):
@@ -298,9 +298,8 @@ New in this build, for recordings kept by a Camdwell server: playback speed (the
   "Removed"; in the Asset Library the video shows "Add for Review" again.
 - **10:51 SUBMITTED: iOS 1.0.23 (34), 1 item, Waiting for Review.** Release: automatic after approval, all users
   at once (as Apple set it on the new version; not changed). No declaration was asked.
-- Re-submit of the header video after approval: hourly scheduled task
-  `camdwell-1023-approval-header-video-resubmit` (Asset Library > Camdwell-Header.mp4 > Add for Review > Submit;
-  Telegram; switches itself off).
+- The header video is to be submitted again once 1.0.23 is approved (Asset Library > Camdwell-Header.mp4 >
+  Add for Review > Submit).
 - The custom product page item of 12 Dec is still Waiting for Review.
 - TestFlight, same day: build 34 added to the outside group "Public beta" with the What to Test note above
   (Stephen's yes: "Yes, add and submit"), "Automatically notify testers" left ticked; Beta review "Waiting for

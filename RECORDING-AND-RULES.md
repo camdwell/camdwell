@@ -191,9 +191,10 @@ an hour.
   full-quality footage.
 - Just after a server start, sound may be slightly out of step with the picture for a short while: see the next
   section.
-- Full-quality recording is in the Linux server. The Mac app does not have it, and neither app can save a clip.
-  When the Mac and iPhone apps look back through a Camdwell server they ask for the recording without `q=full`,
-  so they are given full-quality footage only when the smaller recording does not hold the moment.
+- Full-quality recording is in the Linux server; the Mac app does not record in full quality itself. The Mac app
+  (from 0.5.17) and the iPhone and iPad app (from 1.0.20) can save a clip from a Camdwell server's full-quality
+  recording. When they look back through a Camdwell server they ask for the recording without `q=full`, so they
+  are given full-quality footage only when the smaller recording does not hold the moment.
 
 ### Why picture and sound stay together
 

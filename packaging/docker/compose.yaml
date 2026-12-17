@@ -1,4 +1,6 @@
 # Camdwell in Docker, Synology Container Manager or Podman. Open http://<this machine>:8719 and choose a password.
+# The server runs as user number 8719 inside the image, not as root, and must be able to write in the folders below:
+#   mkdir -p camdwell && sudo chown 8719:8719 camdwell
 services:
   camdwell:
     image: ghcr.io/camdwell/camdwell:latest

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Page not found — Camdwell</title>
+<title>Page not found: Camdwell</title>
 <meta name="robots" content="noindex">
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -16,12 +16,19 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 .wrap{max-width:980px;margin:0 auto;padding:0 20px}
-header{display:flex;align-items:center;gap:18px;padding:22px 0}
-header b{font-size:20px;letter-spacing:.02em}
-header nav{margin-left:auto;display:flex;gap:18px;flex-wrap:wrap}
+header{display:flex;align-items:center;gap:18px;padding:12px 0}
+.brand{font-size:20px;font-weight:700;letter-spacing:.02em;color:var(--ink);text-decoration:none;padding:10px 0}
+header nav{margin-left:auto;display:flex;gap:0 10px;flex-wrap:wrap}
 a{color:var(--accent)}
-header nav a{color:var(--dim);text-decoration:none}
-header nav a:hover{color:var(--ink)}
+header nav a,footer nav a{color:var(--dim);text-decoration:none;padding:10px 4px}
+header nav a:hover,footer nav a:hover{color:var(--ink)}
+a:focus-visible,.btn:focus-visible,video:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.skip{position:absolute;left:-9999px;top:12px;background:var(--card);padding:10px 14px;border-radius:8px}
+.skip:focus{left:12px;z-index:2}
+footer p{margin:0 0 6px}
+footer nav{display:flex;gap:0 14px;flex-wrap:wrap;margin-left:-4px}
+footer nav a{padding:11px 4px}
+@media (max-width:640px){header{flex-wrap:wrap;gap:0}header nav{margin-left:-4px;width:100%}}
 .hero{padding:56px 0 40px}
 h1{font-size:clamp(34px,6vw,58px);line-height:1.05;margin:0 0 18px;letter-spacing:-.02em;text-wrap:balance}
 .hero p{font-size:20px;color:var(--dim);max-width:640px;margin:0 0 28px}
@@ -45,12 +52,14 @@ footer{padding:28px 0 48px;color:var(--dim);font-size:15px;border-top:1px solid 
 </style>
 </head>
 <body>
+<a class="skip" href="#content">Skip to the content</a>
 <div class="wrap">
-<header><b><a href="/" style="color:inherit;text-decoration:none">Camdwell</a></b>
-  <nav><a href="/">Home</a><a href="https://github.com/camdwell/camdwell/wiki">Guide</a><a href="/calculator.html">Disk calculator</a><a href="/support.html">Support</a><a href="/privacy.html">Privacy</a><a href="https://github.com/camdwell/camdwell">Source</a></nav>
+<header>
+  <a class="brand" href="/">Camdwell</a>
+  <nav aria-label="Main"><a href="/#install">Install</a><a href="https://github.com/camdwell/camdwell/wiki">Guide</a><a href="/calculator.html">Disk calculator</a><a href="/support.html">Support</a><a href="/privacy.html">Privacy</a><a href="https://github.com/camdwell/camdwell">Source</a></nav>
 </header>
 
-<div class="doc">
+<main class="doc" id="content">
 <h1>That page is not here</h1>
 <p>The address may be mistyped, or the page may have moved.</p>
 <p><a class="btn main" href="/">Go to the home page</a></p>
@@ -61,9 +70,12 @@ footer{padding:28px 0 48px;color:var(--dim);font-size:15px;border-top:1px solid 
 <li><a href="/calculator.html">Disk calculator</a></li>
 <li><a href="/support.html">Support</a></li>
 </ul>
-</div>
+</main>
 
-<footer>Camdwell is open source. <a href="/privacy.html">Privacy</a> · <a href="/support.html">Support</a></footer>
+<footer>
+  <p>Camdwell is open source (AGPL-3.0); the Mac app and the server are free. Written in Swift, with no third-party code built into it. Built with heavy AI help (Claude Code) and directed and tested by one person: <a href="https://github.com/camdwell/camdwell#how-camdwell-is-made">how Camdwell is made</a>.</p>
+  <nav aria-label="Footer"><a href="/privacy.html">Privacy</a><a href="/support.html">Support</a><a href="https://github.com/camdwell/camdwell/security/policy">Security</a><a href="https://github.com/camdwell/camdwell">Source</a></nav>
+</footer>
 </div>
 </body>
 </html>
