@@ -236,3 +236,65 @@ New in this build: monitor mode (Settings, Monitor mode) for a device left showi
 
 ### Still open for 1.0.20
 - Website privacy page line about widget pictures (text in `store/claude-1.0.20-texts.md`, section 5): a deploy.
+
+## Update 1.0.21 (build 32): record of what is live (made in the Codex period, written up 17 Dec 2026)
+
+Submitted 15 Dec 10:49, approved and released 15 Dec. Description unchanged (same text as above, checked against
+App Store Connect 17 Dec). Keywords live since 1.0.21 (98):
+`cctv,nvr,ipcam,rtsp,onvif,security,surveillance,ptz,dvr,recorder,monitor,playback,live,home,remote`.
+Media: static header picture, search artwork, 3 iPhone + 3 iPad screenshots, both previews. Release was manual.
+
+### What's New in This Version (as live)
+Review recordings more precisely with one-minute and five-minute timeline views and 10-second skips. If a direct recorder connection fails, Camdwell can continue playback through your paired Camdwell server. Clips saved this way now keep available audio even when the speaker is muted. This update also improves memory use in demo mode.
+
+## Update 1.0.23 (build 34): playback speed, picture steps, recent events
+
+Stephen's yes to these texts: 17 Dec 2026 ("Yes, create it"). Version 1.0.23 created in App Store Connect the same
+day with build 34, the What's New, the two description lines and the review-note lines below; saved, read back
+after a reload (lengths and checksums equal), status "Prepare for Submission". NOT submitted. Media carried over
+from 1.0.21 (header, 1 preview + 3 screenshots on the iPhone tab). Release option as Apple set it on the new
+version: automatic after approval (1.0.21 was manual). There was no public 1.0.22.
+
+Left out on purpose: the picture preview while dragging the timeline. It needs `/preview/` on the server, which
+the public server release (0.5.7) does not have; the app shows no preview against an older server. Add it to
+What's New in the update that follows the server release carrying it.
+
+### What's New in This Version
+PLAYBACK SPEED
+A recording kept by your Camdwell server can now play at quarter, half, normal, double or four times speed. Choose the speed from the new menu beside Pause. Sound plays at normal speed only. Played faster, a recording that catches up with the present carries on as the live picture.
+
+ONE PICTURE AT A TIME
+Two new buttons beside the speed menu step a recording one picture back or one picture forward. Hold a button to keep stepping. While you step, the clock shows hundredths of a second.
+
+RECENT EVENTS
+A new screen lists the movement your Camdwell server has recorded, each with a picture. Filter by camera, and tap an event to look back at that moment. Open it from the wall menu at the top of the screen.
+
+WHEN YOUR DEVICE LOCKS
+Cameras stop playing when your iPhone or iPad locks, including a camera floating in picture in picture.
+
+IMPROVEMENTS AND FIXES
+• After a pause or a step, Play carries on from the picture on screen where it can, instead of a few seconds earlier
+• The timeline follows the exact moment each picture was recorded
+• A Camdwell server behind Cloudflare Access is recognised again and asks you to sign in
+• A server address that moves from http to https on the same host works again
+
+Speed, steps and Recent Events work with recordings kept by a Camdwell server. Footage from a recorder plays at the recorder's own pace.
+
+### Description: two lines added under TURN, ZOOM AND LOOK BACK (after the "Mark a start and an end" line)
+• With a Camdwell server: play recordings from quarter speed to four times speed, and step through them one picture at a time
+• Recent Events: the movement your Camdwell server recorded, each with a picture; tap one to look back
+
+### Notes for App Review, added lines for this update (after the 1.0.20 lines)
+Playback speed, the two picture-step buttons and Recent Events need recorded footage on a Camdwell server on the user's own network, which the demonstration cameras do not have. Without a paired server, Recent Events (in the wall menu at the top) shows "No Paired Server" and the speed and step buttons are not shown.
+
+When the device locks, the app stops every camera, including one floating in picture in picture.
+
+### What to Test (TestFlight, build 34)
+New in this build, for recordings kept by a Camdwell server: playback speed (the menu beside Pause, quarter speed to four times), one-picture steps (the two buttons beside it, hold to keep stepping), and Recent Events (wall menu at the top). Cameras now stop when the device locks. Please tell us the camera make and model if stepping is slow, skips a picture, or Play jumps back after a pause.
+
+### Before submitting (open, 17 Dec)
+- Two items are still Waiting for Review (header video, submitted 15 Dec; custom product page, 12 Dec). On 13 Dec
+  Apple refused a third with "maximum number of submissions allowed in review": one may have to be cancelled.
+- Media: nothing new made for 1.0.23; the 1.0.21 screenshots, previews and header carry over.
+- Not put in the text because untested on real cameras: stream addresses added for Aqara G5 Pro and Eufy (RTSP).
+- Release: manual or automatic is Stephen's choice (1.0.21 was manual).
