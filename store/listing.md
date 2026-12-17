@@ -289,7 +289,7 @@ Playback speed, the two picture-step buttons and Recent Events need recorded foo
 
 When the device locks, the app stops every camera, including one floating in picture in picture.
 
-### What to Test (TestFlight, build 34)
+### What to Test (TestFlight, build 34; in Me since 17 Dec 09:34, in Public beta since 17 Dec ~11:40)
 New in this build, for recordings kept by a Camdwell server: playback speed (the menu beside Pause, quarter speed to four times), one-picture steps (the two buttons beside it, hold to keep stepping), and Recent Events (wall menu at the top). Cameras now stop when the device locks. Please tell us the camera make and model if stepping is slow, skips a picture, or Play jumps back after a pause.
 
 ### Submission, 17 Dec 2026
@@ -302,6 +302,10 @@ New in this build, for recordings kept by a Camdwell server: playback speed (the
   `camdwell-1023-approval-header-video-resubmit` (Asset Library > Camdwell-Header.mp4 > Add for Review > Submit;
   Telegram; switches itself off).
 - The custom product page item of 12 Dec is still Waiting for Review.
+- TestFlight, same day: build 34 added to the outside group "Public beta" with the What to Test note above
+  (Stephen's yes: "Yes, add and submit"), "Automatically notify testers" left ticked; Beta review "Waiting for
+  Review". The note was read back from the build's page: equal to the text above. The group last had 1.0.20 (31);
+  1.0.21 (32) never went to it.
 
 ### Notes made before submitting (17 Dec)
 - Two items are still Waiting for Review (header video, submitted 15 Dec; custom product page, 12 Dec). On 13 Dec
