@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 import CoreMedia
 import QuartzCore
+import Combine
 import CamKit
 import OSLog
 
@@ -56,6 +57,53 @@ final class LivePlayer: ObservableObject {
     @Published var ended = false
     /// What to tell the user when a server's sound is not arriving; empty when all is well.
     @Published var soundNote = ""
+    /// A recording is held at the picture on screen (paused, or stepped through one picture at a time): there is no
+    /// stream, and the picture is not one to cover with "Connecting…".
+    @Published var held = false
+    /// For a recording played from a Camdwell server: the moment the picture on screen was recorded (seconds since
+    /// 1970). Nil when that is not known (live pictures, a recorder's own footage, nothing shown yet).
+    var shownAt: Double? { lock.lock(); defer { lock.unlock() }; return shownTime }
+    private var shownTime: Double?
+    /// When the complete picture that the one on screen hangs on was recorded.
+    private var shownKeyTime: Double?
+    /// How much footage a server sends before `moment` when asked to play from it: it can only begin at the complete
+    /// picture before, which is known while that moment is in the stretch on screen. Nil when it is not known.
+    func leadIn(to moment: Double) -> Double? {
+        lock.lock(); defer { lock.unlock() }
+        guard let k = shownKeyTime, let s = shownTime, moment >= k - StepTime.slack, moment <= s + 0.5 else { return nil }
+        return max(0, moment - k)
+    }
+    /// The moment the picture stepped to was recorded; nil until a recording is stepped through one picture at a
+    /// time, and again once it plays on.
+    @Published var stepTime: Double?
+    /// True while the pictures for a step are being fetched.
+    @Published var stepBusy = false
+    /// Why a step could not be made, when it could not.
+    @Published var stepNote = ""
+    /// Why nothing more is asked for by itself, when that is so: a paired server, asked because the recorder could
+    /// not be reached, could not play the recording either.
+    @Published var gaveUp = ""
+    /// What is asked for is a paired server's recording, in place of a recorder's that could not be reached.
+    private var usingFallback = false
+    /// Says that a recorder asked for footage could not be reached at all (the number is the request's, see `play`).
+    let recorderUnreachable = PassthroughSubject<Int, Never>()
+    private var recorderRequest: Int?
+    /// The exact moment a server's recording is to carry on from (see `play`). On the player's queue.
+    private var showFrom: Double?
+    /// The picture on screen as the server sent it: a step knows it again by its bytes. On the player's queue.
+    fileprivate var lastShown: [Data]?
+    // Stepping through a recording one picture at a time (see the extension at the end). All on the player's queue.
+    /// The pictures held around the one on screen, and the form they are in.
+    fileprivate var window: StepWindow<[Data]>?
+    fileprivate var stepFormat: CMVideoFormatDescription?
+    /// The recording they belong to (its address without moment and speed), and about when it was held.
+    fileprivate var stepBase: URL?
+    fileprivate var stepFrom = 0.0
+    /// The answer now being read, and which one it is: an answer that is no longer the current one is dropped.
+    fileprivate var stepStream: ServerStream?
+    fileprivate var stepRun = 0
+    /// Steps asked for and not yet made: forward counts up, backward down.
+    fileprivate var stepsOwed = 0
     private var format: CMVideoFormatDescription?
     private var waitKey = true
     private var gen = 0
@@ -140,9 +188,16 @@ final class LivePlayer: ObservableObject {
     private static func clearRefused(_ k: String) { refusedLock.lock(); refused[k] = nil; refusedLock.unlock() }
 
     /// `askKey`: for a camera on a recorder that can be asked for a complete picture (see `KeyWatch`).
-    func play(_ url: URL, _ creds: Credentials?, askKey: (() -> Void)? = nil) {
+    /// `recorderRequest`: for a recorder's own footage, the number `recorderUnreachable` sends if it cannot be reached.
+    /// `usingFallback`: a paired server's recording asked for in its place; if that fails too, it is not asked again.
+    /// `showFrom`: for a server's recording, the exact moment (seconds since 1970) the picture is to carry on from:
+    /// what the server sends before it is decoded without being shown.
+    func play(_ url: URL, _ creds: Credentials?, recorderRequest: Int? = nil, usingFallback: Bool = false, showFrom: Double? = nil, askKey: (() -> Void)? = nil) {
         q.async {
             self.askKey = askKey
+            self.showFrom = showFrom
+            self.recorderRequest = recorderRequest
+            self.usingFallback = usingFallback
             // the same stream with a changed login is a new request
             guard url != self.url || creds != self.creds || (self.client == nil && self.server == nil) else { return }
             // what another stream sent says nothing about this one (a new try at the same stream keeps what is known,
@@ -157,13 +212,32 @@ final class LivePlayer: ObservableObject {
 
     func stop() {
         q.async {
-            self.gen += 1
-            self.client?.stop(); self.client = nil; self.url = nil
-            self.server?.stop(); self.server = nil
-            self.serverAudio?.stop(); self.serverAudio = nil
-            self.sound.stop(); self.rSound = nil
-            DispatchQueue.main.async { self.live = false }
+            self.letGo()
+            self.endStepping()
+            self.lastShown = nil
+            self.lock.lock(); self.shownTime = nil; self.shownKeyTime = nil; self.lock.unlock()
+            DispatchQueue.main.async { self.live = false; if self.held { self.held = false } }
         }
+    }
+
+    /// Holds a recording at the picture on screen: nothing more is asked for, and the picture stays. (With no
+    /// picture yet, there is none to keep in view: what is said in its place stays.)
+    func hold() {
+        q.async {
+            self.letGo()
+            let has = self.drawn > 0 || self.window != nil
+            DispatchQueue.main.async { self.live = false; if self.held != has { self.held = has } }
+        }
+    }
+
+    /// Whatever is playing is let go; the picture on screen stays. On the player's queue.
+    private func letGo() {
+        gen += 1
+        recorderRequest = nil; usingFallback = false
+        client?.stop(); client = nil; url = nil
+        server?.stop(); server = nil
+        serverAudio?.stop(); serverAudio = nil
+        sound.stop(); rSound = nil
     }
 
     /// Another try now (a server's password saved afresh), also after a refusal.
@@ -183,6 +257,7 @@ final class LivePlayer: ObservableObject {
     private(set) var downSince: Double?
 
     private static let log = Logger(subsystem: "com.stephentemkin.camdwell", category: "stream")
+    private static let connecting = "Connecting…"
     private func say(_ s: String, live: Bool) {
         let host = url?.host ?? ""
         DispatchQueue.main.async {
@@ -191,6 +266,8 @@ final class LivePlayer: ObservableObject {
             if self.status != s { LivePlayer.log.notice("\(host, privacy: .public) \(self.recordAs == nil ? "view" : "wall", privacy: .public): \(s, privacy: .public)") }
             if self.status != s { self.status = s }
             if self.live != live { self.live = live }
+            // a held picture stays in view while the recording is asked for again, until there is something else to show or say
+            if self.held, s != LivePlayer.connecting { self.held = false }
             if live { self.downSince = nil } else if self.downSince == nil { self.downSince = Date().timeIntervalSince1970 }
         }
     }
@@ -202,14 +279,22 @@ final class LivePlayer: ObservableObject {
         server?.stop(); server = nil
         serverAudio?.stop(); serverAudio = nil
         format = nil; waitKey = true; keys.reset()
-        lock.lock(); drawnCount = 0; lock.unlock()
+        lock.lock(); drawnCount = 0; shownTime = nil; shownKeyTime = nil; lock.unlock()
+        lastShown = nil
+        endStepping()
         meter.reset()
         // what the last address served, and what it said about sound, are not carried over to the next
-        DispatchQueue.main.async { self.kbps = 0; if !self.served.isEmpty { self.served = "" }; if !self.soundNote.isEmpty { self.soundNote = "" }; if self.ended { self.ended = false } }
+        // (a recording that carries on from a held picture keeps that picture in view until its next one comes)
+        let carrying = showFrom != nil
+        DispatchQueue.main.async {
+            self.kbps = 0
+            if !self.served.isEmpty { self.served = "" }; if !self.soundNote.isEmpty { self.soundNote = "" }; if !self.gaveUp.isEmpty { self.gaveUp = "" }
+            if self.ended { self.ended = false }; if self.held, !carrying { self.held = false }
+        }
         guard let url else { return }
         if url.scheme == "http" || url.scheme == "https" {
             guard !refusedLogin else { return }
-            say("Connecting…", live: false)
+            say(LivePlayer.connecting, live: false)
             connectServer(url, g)
             return
         }
@@ -220,7 +305,7 @@ final class LivePlayer: ObservableObject {
             q.asyncAfter(deadline: .now() + rest) { if g == self.gen { self.connect() } }
             return
         }
-        say("Connecting…", live: false)
+        say(LivePlayer.connecting, live: false)
         let c = RTSPClient(url: url, credentials: creds, queue: q)
         c.onParams = { [weak self] codec, sets in
             guard let self, g == self.gen else { return }
@@ -258,7 +343,7 @@ final class LivePlayer: ObservableObject {
                 if let id = self.recordAs { Detection.shared.keyframe(id, codec: codec, sets: sets, nals: nals) } }
             if key, self.keys.gap > 0 { let t = self.keys.note; DispatchQueue.main.async { if self.trouble != t { self.trouble = t } } }
             self.lock.lock(); self.count += 1; let first = self.count == 1; self.lock.unlock()
-            if first || !self.live { self.failures = 0; LivePlayer.clearRefused(loginKey); self.say("Live", live: true); DispatchQueue.main.async { if self.full { self.full = false } } }
+            if first || !self.live { self.recorderRequest = nil; self.failures = 0; LivePlayer.clearRefused(loginKey); self.say("Live", live: true); DispatchQueue.main.async { if self.full { self.full = false } } }
             if self.replaying { return }
             if self.waitKey { if !key { return }; self.waitKey = false }
             // shown at the camera's own pace, a moment behind, so frames that arrive in clumps do not freeze and rush
@@ -277,9 +362,12 @@ final class LivePlayer: ObservableObject {
             let refused = c?.loginRefused == true, noRoom = c?.refusedViewer == true
             DispatchQueue.main.async { if self.full != noRoom { self.full = noRoom } }
             LivePlayer.log.notice("\(url.host ?? "", privacy: .public) steps: \((c?.trail ?? []).joined(separator: "; "), privacy: .public)")
-            self.say(refused ? "The camera refused its login. The password may have been changed." : "No picture: \(why). Trying again…", live: false)
+            self.say(refused ? "The camera refused its login. The password may have been changed." : "No picture: \(LivePlayer.bare(why)). Trying again…", live: false)
             // A refused login is asked again only rarely: cameras count wrong passwords and lock the account, and one
             // try every half hour stays under every count we know of. Anything else is retried, less and less often.
+            if !refused, c?.initialConnectionFailed == true, let request = self.recorderRequest {
+                DispatchQueue.main.async { [weak self] in self?.recorderUnreachable.send(request) }
+            }
             self.failures += 1
             let wait = refused ? LivePlayer.noteRefused(loginKey) : min(3.0 * Double(self.failures), 30)
             self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
@@ -303,7 +391,8 @@ final class LivePlayer: ObservableObject {
             self.waitKey = true
             self.lock.lock(); self.keyCodec = codec; self.keySets = sets; self.keyNals = []; self.lock.unlock()
         }
-        c.onAU = { [weak self] nals, key in
+        // `at`: for recorded footage, the moment the picture was recorded
+        let show: ([Data], Bool, Double?) -> Void = { [weak self] nals, key, at in
             guard let self, g == self.gen, let fmt = self.format else { return }
             self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
             if key { self.lock.lock(); self.keyNals = nals; self.lock.unlock() }
@@ -316,12 +405,36 @@ final class LivePlayer: ObservableObject {
             let r = self.layer.sampleBufferRenderer
             if r.status == .failed { r.flush(); self.waitKey = true; return }
             r.enqueue(sb)
-            self.lock.lock(); self.drawnCount += 1; let firstDrawn = self.drawnCount == 1; self.lock.unlock()
+            self.lastShown = nals
+            self.lock.lock(); self.drawnCount += 1; let firstDrawn = self.drawnCount == 1; if let at { self.shownTime = at; if key { self.shownKeyTime = at } }; self.lock.unlock()
             if firstDrawn { self.serverSound() }
+        }
+        c.onAU = { show($0, $1, nil) }
+        c.onPicture = show
+        if url.path.hasPrefix("/play/"), let from = showFrom {
+            c.showFrom = from
+            // the pictures before the moment wanted: decoded so that the first one shown can be, and not shown
+            c.onLeadIn = { [weak self] nals, key, at in
+                guard let self, g == self.gen, let fmt = self.format, !self.replaying else { return }
+                if key { self.lock.lock(); self.shownKeyTime = at; self.lock.unlock() }
+                if self.waitKey { if !key { return }; self.waitKey = false }
+                guard let sb = LivePlayer.sample(nals, key: key, fmt, hidden: true) else { return }
+                let r = self.layer.sampleBufferRenderer
+                if r.status == .failed { r.flush(); self.waitKey = true; return }
+                r.enqueue(sb)
+            }
         }
         c.onClose = { [weak self, weak c] why in
             guard let self, g == self.gen else { return }
             let refused = c?.loginRefused == true
+            // a paired server asked in a recorder's place, that cannot play the recording either, is not asked again and again
+            if self.usingFallback, !refused, self.drawn == 0 {
+                self.server = nil
+                let words = "Your Camdwell server could not play this recording either: \(LivePlayer.bare(why))."
+                self.say(words, live: false)
+                DispatchQueue.main.async { self.gaveUp = words }
+                return
+            }
             // recorded footage that has run out is not asked for again and again
             if !refused, url.path.hasPrefix("/play/"), self.drawn > 0 {
                 self.say("This recording has played to its end.", live: false)
@@ -329,7 +442,7 @@ final class LivePlayer: ObservableObject {
                 DispatchQueue.main.async { self.ended = true }
                 return
             }
-            self.say(refused ? (why == ServerStream.refusedNote ? why : "No picture: \(why).") : "No picture: \(why). Trying again…", live: false)
+            self.say(refused ? (why == ServerStream.refusedNote ? why : "No picture: \(LivePlayer.bare(why)).") : "No picture: \(LivePlayer.bare(why)). Trying again…", live: false)
             // a refused sign-in is not tried again by itself: a server shuts everyone out after a few wrong passwords
             if refused { self.refusedLogin = true; return }
             self.failures += 1
@@ -369,6 +482,14 @@ final class LivePlayer: ObservableObject {
     private func serverSound() {
         guard let url, let server else { return }
         if url.path.hasPrefix("/play/") {
+            // Sound has one speed. Faster or slower footage plays without it, and says so when the speaker is on.
+            let rate = PlaybackSpeed.rate(of: url)
+            if rate != 1 {
+                serverAudio?.stop(); serverAudio = nil
+                let words = soundOn ? "Sound plays at 1× only. It is off at \(PlaybackSpeed.label(rate))." : ""
+                DispatchQueue.main.async { if self.soundNote != words { self.soundNote = words } }
+                return
+            }
             // recorded footage: its sound is asked for from the moment the first picture was recorded
             if soundOn, drawn > 0 {
                 if serverAudio == nil, let t = server.startTime ?? items(url)["t"].flatMap({ Double($0) }),
@@ -443,7 +564,8 @@ final class LivePlayer: ObservableObject {
         q.async {
             self.lock.lock(); let cur = self.seekGen; self.lock.unlock()
             guard cur == g, let id = self.replayAs ?? self.recordAs else { return }
-            if !self.replaying { self.replaying = true; self.layer.sampleBufferRenderer.flush() }
+            // (pictures held for stepping through a server's recording belong to what the layer showed before)
+            if !self.replaying { self.replaying = true; self.endStepping(); self.layer.sampleBufferRenderer.flush() }
             self.sound.flush()
             self.rSound = exact ? Recorder.shared.soundReader(id, from: t) : nil
             guard let k = Recorder.shared.keyframe(id, atOrBefore: t), t - k.t <= LivePlayer.gap else {
@@ -518,7 +640,8 @@ final class LivePlayer: ObservableObject {
 
     /// One compressed frame wrapped for the video layer, marked to be shown as soon as it is decoded.
     /// With `at`, the frame is shown at that moment on the host clock instead (live pictures, evened out by `Pacer`).
-    static func sample(_ nals: [Data], key: Bool, _ fmt: CMVideoFormatDescription, at pts: CMTime? = nil) -> CMSampleBuffer? {
+    /// `hidden`: the frame is decoded and not shown (the frames a later one depends on, when stepping through a recording).
+    static func sample(_ nals: [Data], key: Bool, _ fmt: CMVideoFormatDescription, at pts: CMTime? = nil, hidden: Bool = false) -> CMSampleBuffer? {
         var total = 0
         for n in nals { total += 4 + n.count }
         var bb: CMBlockBuffer?
@@ -540,8 +663,209 @@ final class LivePlayer: ObservableObject {
             let d = unsafeBitCast(CFArrayGetValueAtIndex(arr, 0), to: CFMutableDictionary.self)
             if pts == nil { CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()) }
             if !key { CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_NotSync).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()) }
+            if hidden { CFDictionarySetValue(d, Unmanaged.passUnretained(kCMSampleAttachmentKey_DoNotDisplay).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()) }
         }
         return sb
+    }
+}
+
+// MARK: one picture at a time
+
+/// Stepping through a recording kept by a Camdwell server, one picture forward or back, as on the iPhone.
+///
+/// A picture can only be decoded after those before it, back to the last complete one. So the pictures around the one
+/// on screen are fetched once (the server sends a stretch from the complete picture before the moment asked for) and
+/// held; a step decodes what it needs from them without showing it, then shows the one picture. More is fetched only
+/// at either end of what is held.
+extension LivePlayer {
+    /// The recording a `/play/` address is of: the address without the moment and the speed asked for.
+    static func stepBase(_ url: URL) -> URL {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        c.queryItems = (c.queryItems ?? []).filter { $0.name != "t" && $0.name != "rate" }
+        return c.url ?? url
+    }
+
+    /// Shows the picture `by` places from the one on screen (1 the next, -1 the one before) of the recording at `url`
+    /// (a server's `/play/` address), which is held at about `time`. Whatever was playing is held first. Steps asked
+    /// for while pictures are being fetched are made after, in order.
+    func step(_ by: Int, in url: URL, at time: Double) {
+        q.async {
+            guard url.path.hasPrefix("/play/"), by != 0, !self.replaying else { return }
+            // Whatever was playing is held, and so is a recording that had run out.
+            if self.server != nil || self.client != nil || self.url != nil {
+                self.letGo()
+                DispatchQueue.main.async { self.live = false }
+            }
+            DispatchQueue.main.async { if !self.held { self.held = true } }
+            let base = LivePlayer.stepBase(url)
+            if self.stepBase != base {
+                self.endStepping()
+                self.stepBase = base
+                // the player's own word for the picture on screen is exact; the caller's is to the nearest moment it knew
+                self.stepFrom = self.shownAt ?? time
+            }
+            self.stepsOwed = max(-12, min(12, self.stepsOwed + by))
+            if self.stepStream == nil { self.makeSteps() }
+        }
+    }
+
+    /// Makes the steps owed from the pictures held, fetching more where they run out. On the player's queue.
+    fileprivate func makeSteps() {
+        while stepsOwed != 0 {
+            let dir = stepsOwed > 0 ? 1 : -1
+            guard let w = window else {
+                // the first step: the pictures around the one on screen, which is known again by its bytes
+                fetch(.around(time: stepFrom), same: lastShown)
+                return
+            }
+            switch w.step(dir) {
+            case .decode(let hidden, let show):
+                guard put(hidden, show) else { stepsOwed = 0; tellStep(note: "That picture could not be shown."); return }
+                stepsOwed -= dir
+            case .later(let after): fetch(.later(after: after), same: w.pictures.last?.payload); return
+            case .earlier(let before): fetch(.earlier(before: before), same: w.pictures.first?.payload); return
+            }
+        }
+        tellStep(note: "")
+    }
+
+    /// Decodes pictures `hidden` of the window without showing them, then shows picture `show`.
+    @discardableResult fileprivate func put(_ hidden: Range<Int>, _ show: Int) -> Bool {
+        guard let w = window, let fmt = stepFormat, w.pictures.indices.contains(show) else { return false }
+        let r = layer.sampleBufferRenderer
+        let keyAt = w.pictures[...show].lastIndex { $0.key } ?? 0
+        var from = hidden.lowerBound
+        // a decoder that failed, or was flushed, starts again from the complete picture
+        if r.status == .failed || r.requiresFlushToResumeDecoding { r.flush(); from = keyAt }
+        for i in from..<show {
+            guard let sb = LivePlayer.sample(w.pictures[i].payload, key: w.pictures[i].key, fmt, hidden: true) else { return false }
+            r.enqueue(sb)
+        }
+        let p = w.pictures[show]
+        guard let sb = LivePlayer.sample(p.payload, key: p.key, fmt) else { return false }
+        r.enqueue(sb)
+        window?.shown(show)
+        lastShown = p.payload
+        lock.lock(); shownTime = p.time; shownKeyTime = w.pictures[keyAt].time; lock.unlock()
+        return true
+    }
+
+    /// Asks the server for a stretch of the recording and gathers its pictures as fast as they come. `same`: the
+    /// picture the answer is measured from (on screen, or at the end of those held), known again by its bytes.
+    fileprivate func fetch(_ want: StepCollector<[Data]>.Want, same: [Data]?) {
+        guard let base = stepBase, var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { stepsOwed = 0; tellStep(note: ""); return }
+        // stepping on past what is held asks for more at a time: each answer begins again at the complete picture
+        var ahead = 40
+        if case .later = want { ahead = 100 }
+        var collector = StepCollector<[Data]>(want, same: same.map { held in { $0 == held } }, ahead: ahead)
+        parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "t", value: String(format: "%.3f", collector.ask)),
+                                                       URLQueryItem(name: "rate", value: String(Int(PlaybackSpeed.fastest)))]
+        guard let url = parts.url else { stepsOwed = 0; tellStep(note: ""); return }
+        stepRun += 1
+        let run = stepRun
+        let c = ServerStream(url: url, queue: q, unpaced: true)
+        var fmt: CMVideoFormatDescription?
+        var finished = false
+        let began = CFAbsoluteTimeGetCurrent()
+        var heard = began
+        // every callback is on the player's queue
+        let finish: (String?) -> Void = { [weak self, weak c] problem in
+            guard let self, run == self.stepRun, !finished else { return }
+            finished = true
+            c?.stop(); self.stepStream = nil
+            collector.ended()
+            let answer = collector
+            collector = StepCollector<[Data]>(want)             // the pictures are not kept by this closure after
+            self.took(answer, fmt, problem)
+        }
+        c.onParams = { codec, sets in fmt = LivePlayer.describe(codec, sets) }
+        c.onPicture = { [weak self] nals, key, at in
+            guard let self, run == self.stepRun, !finished, let at else { return }
+            heard = CFAbsoluteTimeGetCurrent()
+            if collector.arrived(StepPicture(time: at, key: key, payload: nals)) { finish(nil) }
+        }
+        c.onClose = { why in finish(why) }
+        stepStream = c
+        DispatchQueue.main.async { if !self.stepBusy { self.stepBusy = true } }
+        // Given up when nothing has come for a while (a slow link that is still delivering is waited for), or after
+        // half a minute whatever comes.
+        func watch() {
+            q.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, run == self.stepRun, !finished else { return }
+                let now = CFAbsoluteTimeGetCurrent()
+                if now - heard >= 6 || now - began >= 30 { finish(LivePlayer.stepTooLong) } else { watch() }
+            }
+        }
+        watch()
+        c.start()
+    }
+
+    /// An answer is in: its pictures join those held, and the steps owed go on.
+    fileprivate func took(_ c: StepCollector<[Data]>, _ fmt: CMVideoFormatDescription?, _ problem: String?) {
+        let forward = stepsOwed > 0
+        var added = 0, first = false
+        // The recording stopping here is one thing; an answer that never came, or stopped part way, is another.
+        let low = problem?.lowercased() ?? ""
+        let ended = problem == nil || low.contains("end of this stretch") || low.contains("recorded") || low.contains("no recording")
+        // An answer cut off before it reached the picture it is measured from is not used: what it holds would be
+        // joined on in the wrong place, and a step would then skip pictures without saying so.
+        let usable = !c.cutShort || ended
+        switch usable ? c.want : nil {
+        case nil: if case .around = c.want { first = true }
+        case .around:
+            first = true
+            if let fmt, let a = c.anchor, let w = StepWindow(pictures: c.pictures, index: a) { window = w; stepFormat = fmt; added = c.pictures.count }
+        case .later:
+            if let fmt, let held = stepFormat, CMFormatDescriptionEqual(fmt, otherFormatDescription: held) { added = window?.append(c.fresh) ?? 0 }
+        case .earlier:
+            if let fmt, let held = stepFormat, CMFormatDescriptionEqual(fmt, otherFormatDescription: held) { added = window?.prepend(c.fresh) ?? 0 }
+        }
+        #if DEVTOOLS
+        print(String(format: "dev: step fetch got=%d added=%d anchor=%@ from=%.3f first=%.3f last=%.3f window=%d index=%d problem=%@", c.pictures.count, added,
+                     "\(c.anchor.map(String.init) ?? "-")", stepFrom, c.pictures.first?.time ?? 0, c.pictures.last?.time ?? 0, window?.pictures.count ?? 0, window?.index ?? -1, problem ?? "-")); fflush(stdout)
+        #endif
+        guard added == 0 else { makeSteps(); return }
+        stepsOwed = 0
+        if !ended, let problem { tellStep(note: "The picture could not be fetched: \(LivePlayer.bare(problem)).") }
+        else if first { tellStep(note: "There is no recording at this moment to step through.") }
+        else { tellStep(note: forward ? "This is the last picture of this stretch of the recording." : "This is the first picture of this stretch of the recording.") }
+    }
+
+    static let stepTooLong = "the server took too long to answer"
+
+    /// A reason as it goes into a sentence: without the full stop a server ends its own words with.
+    static func bare(_ why: String) -> String {
+        var w = why.trimmingCharacters(in: .whitespaces)
+        while w.hasSuffix(".") { w.removeLast() }
+        return w
+    }
+
+    /// Says on the main thread where stepping stands: no longer fetching, why not when a step failed, and the moment
+    /// of the picture now on screen.
+    fileprivate func tellStep(note: String) {
+        let t = window?.time
+        #if DEVTOOLS
+        print(String(format: "dev: step at=%.3f index=%d of %d note=%@", t ?? 0, window?.index ?? -1, window?.pictures.count ?? 0, note)); fflush(stdout)
+        #endif
+        DispatchQueue.main.async {
+            if self.stepBusy { self.stepBusy = false }
+            if self.stepNote != note { self.stepNote = note }
+            if let t, self.stepTime != t { self.stepTime = t }
+        }
+    }
+
+    /// The recording plays on, or is let go: the pictures held for stepping are too. On the player's queue.
+    fileprivate func endStepping() {
+        stepRun += 1
+        stepStream?.stop(); stepStream = nil
+        let had = window != nil || stepBase != nil
+        window = nil; stepFormat = nil; stepBase = nil; stepsOwed = 0
+        guard had else { return }
+        DispatchQueue.main.async {
+            if self.stepBusy { self.stepBusy = false }
+            if !self.stepNote.isEmpty { self.stepNote = "" }
+            if self.stepTime != nil { self.stepTime = nil }
+        }
     }
 }
 

@@ -76,6 +76,7 @@ struct TimelineBar: View {
     @EnvironmentObject var pb: Playback
     /// With a camera open large (and another on the wall to step to) the plain arrow keys move between cameras, so the ten-second steps take Shift.
     var camOpen = false
+    @ObservedObject private var wc = WallCommands.shared
     /// The time under the pointer while it is over the bar.
     @State private var hover: Double?
 
@@ -84,8 +85,10 @@ struct TimelineBar: View {
         let start = min(Recorder.shared.start(), now - 60)
         let span = max(now - start, 60)
         HStack(spacing: 12) {
+            // (while the camera open large shows a recorder's or server's footage, the space key holds that instead)
             Button { pb.playPause() } label: { Image(systemName: (pb.live || pb.playing) ? "pause.fill" : "play.fill").frame(width: 16) }
-                .keyboardShortcut(.space, modifiers: []).help("Pause and look back (space)")
+                .keyboardShortcut(wc.lookingBack ? nil : KeyboardShortcut(.space, modifiers: []))
+                .help(wc.lookingBack ? "Pause and look back through this Mac's own recording" : "Pause and look back (space)")
             Button { pb.step(-10) } label: { Image(systemName: "gobackward.10") }.buttonStyle(.plain)
                 .keyboardShortcut(.leftArrow, modifiers: camOpen ? [.shift] : []).help(camOpen ? "Back 10 seconds (⇧←)" : "Back 10 seconds (←)")
             Button { pb.step(10) } label: { Image(systemName: "goforward.10") }.buttonStyle(.plain)

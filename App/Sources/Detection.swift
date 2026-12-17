@@ -223,55 +223,218 @@ struct EventMarks: View {
 }
 
 /// What the cameras saw, newest first. Choosing one shows that camera at that moment.
+/// One row of the Events window: movement this Mac noticed, or an event a paired Camdwell server keeps.
+struct EventRow: Identifiable {
+    let id: String
+    /// The camera on this Mac; nil for one that has been removed.
+    let camera: UUID?
+    let start: Double
+    let end: Double
+    let labels: [String: Double]
+    let hasPicture: Bool
+    /// This Mac's own event; nil for a server's.
+    var mac: CamEvent? = nil
+    /// The server that keeps the event, and the event's name there; nil for this Mac's own.
+    var server: String? = nil
+    var serverEvent = ""
+}
+
+/// What the cameras saw in the last three days: movement this Mac noticed in what it records, and the events kept
+/// by a Camdwell server it is paired with (as in Recent Events on the iPhone). A click plays the moment.
 struct EventsView: View {
     @EnvironmentObject var lib: Library
     @ObservedObject private var det = Detection.shared
     @AppStorage("detect") private var detect = true
     @State private var camera = ""
     @State private var knownOnly = false
+    /// The paired servers' events, whether they are being asked for, and what to say when a server did not answer.
+    @State private var kept = [EventRow]()
+    @State private var loading = false
+    @State private var note = ""
+    @State private var request = 0
     var open: (SavedCamera, CamEvent) -> Void
+    /// Shows a camera playing its server's recording from a moment.
+    var openServer: (SavedCamera, Date) -> Void = { _, _ in }
     var close: () -> Void
 
-    private var shown: [CamEvent] {
-        det.recent.reversed().filter { (camera.isEmpty || $0.camera == camera) && (!knownOnly || !$0.labels.isEmpty) }.prefix(300).map { $0 }
+    /// The cameras whose recording a paired Camdwell server keeps, with the server and their name there.
+    private var paired: [(camera: SavedCamera, base: String, id: String)] {
+        lib.cameras.compactMap { cam in lib.lookBackServer(cam).map { (cam, $0.base, $0.id) } }
+    }
+
+    private var shown: [EventRow] {
+        let mine = det.recent.map { e in
+            EventRow(id: "mac " + e.id, camera: UUID(uuidString: e.camera), start: e.start, end: e.end, labels: e.labels, hasPicture: e.hasPicture, mac: e)
+        }
+        return (mine + kept).filter { (camera.isEmpty || $0.camera?.uuidString == camera) && (!knownOnly || !$0.labels.isEmpty) }
+            .sorted { $0.start > $1.start }.prefix(300).map { $0 }
+    }
+
+    private var words: String {
+        if paired.isEmpty {
+            return detect ? "Movement your cameras saw in the last three days. Click one to watch it." : "Noticing movement is switched off. Turn it on in Settings, under Detection."
+        }
+        return detect ? "Movement your cameras saw in the last three days, on this Mac and on your Camdwell server. Click one to watch it."
+            : "Movement your Camdwell server saw in the last three days. Click one to watch it. Noticing movement on this Mac is switched off in Settings, under Detection."
     }
 
     var body: some View {
+        // (worked out once each time the window is drawn: both go through every camera or event)
+        let rows = shown, servers = !paired.isEmpty
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Events").font(.title2.weight(.semibold))
                 Spacer()
+                if servers {
+                    if loading { ProgressView().controlSize(.small) }
+                    Button { load() } label: { Image(systemName: "arrow.clockwise") }.disabled(loading)
+                        .help("Ask your Camdwell server for its events again").accessibilityLabel("Refresh the server's events")
+                }
                 Picker("", selection: $camera) {
                     Text("Every camera").tag("")
                     ForEach(lib.cameras) { Text($0.name).tag($0.id.uuidString) }
-                }.labelsHidden().frame(width: 190)
+                }.labelsHidden().frame(width: 190).accessibilityLabel("Show events of")
                 Toggle("Only people and animals", isOn: $knownOnly).toggleStyle(.checkbox)
             }
-            Text(detect ? "Movement your cameras saw in the last three days. Click one to watch it." : "Noticing movement is switched off. Turn it on in Settings, under Detection.")
-                .font(.callout).foregroundStyle(.secondary)
-            List(shown, id: \.id) { e in
-                let cam = lib.cameras.first { $0.id.uuidString == e.camera }
-                HStack(spacing: 12) {
-                    EventPicture(event: e).frame(width: 128, height: 72).clipShape(.rect(cornerRadius: 6))
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(cam?.name ?? "A camera that was removed").font(.headline)
-                        Text(Date(timeIntervalSince1970: e.start), format: .dateTime.weekday().hour().minute().second()).monospacedDigit().foregroundStyle(.secondary)
-                            + Text(" · \(max(1, Int(e.end - e.start))) s").foregroundStyle(.secondary)
-                        HStack(spacing: 4) {
-                            if e.labels.isEmpty { EventTag(text: "movement", color: .orange) }
-                            ForEach(e.labels.sorted { $0.value > $1.value }, id: \.key) { EventTag(text: $0.key, color: .blue) }
+            Text(words).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !note.isEmpty { Label(note, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.yellow).fixedSize(horizontal: false, vertical: true) }
+            List(rows) { e in
+                let cam = lib.cameras.first { $0.id == e.camera }
+                // where it was seen is said once a server is paired: until then there is only this Mac
+                let place = !servers ? "" : e.server == nil ? "on this Mac" : "on your Camdwell server"
+                let length = max(1, Int(e.end - e.start))
+                Button {
+                    guard let cam else { return }
+                    if let m = e.mac { open(cam, m) } else { openServer(cam, Date(timeIntervalSince1970: e.start)) }
+                } label: {
+                    HStack(spacing: 12) {
+                        Group {
+                            if let m = e.mac, m.hasPicture { EventPicture(event: m) }
+                            else if e.mac == nil, e.hasPicture, let base = e.server { ServerEventPicture(base: base, id: e.serverEvent) }
+                            else { ZStack { Color(white: 0.16); Image(systemName: "photo").font(.title2).foregroundStyle(.white.opacity(0.35)) } }      // no picture was kept
                         }
+                        .frame(width: 128, height: 72).clipShape(.rect(cornerRadius: 6)).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(cam?.name ?? "A camera that was removed").font(.headline)
+                            Text(Date(timeIntervalSince1970: e.start), format: .dateTime.weekday().hour().minute().second()).monospacedDigit().foregroundStyle(.secondary)
+                                + Text(" · \(length) s").foregroundStyle(.secondary)
+                                + Text(place.isEmpty ? "" : " · " + place).foregroundStyle(.secondary)
+                            HStack(spacing: 4) {
+                                if e.labels.isEmpty { EventTag(text: "movement", color: .orange) }
+                                ForEach(e.labels.sorted { $0.value > $1.value }, id: \.key) { EventTag(text: $0.key, color: .blue) }
+                            }
+                        }
+                        Spacer()
+                        if cam != nil { Image(systemName: "play.circle").font(.title2).foregroundStyle(.secondary).accessibilityHidden(true) }
                     }
-                    Spacer()
+                    .contentShape(.rect)
                 }
-                .contentShape(.rect)
-                .onTapGesture { if let cam { open(cam, e) } }
+                .buttonStyle(.plain).disabled(cam == nil)
+                .help(cam == nil ? "This camera is no longer in Camdwell" : "Watch this event")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(EventsView.spoken(camera: cam?.name, start: e.start, seconds: length, labels: e.labels, place: place))
+                .accessibilityHint(cam == nil ? "" : "Plays the event.")
             }
-            .overlay { if shown.isEmpty { Text("Nothing yet.").foregroundStyle(.secondary) } }
+            .overlay { if rows.isEmpty { Text(loading ? "Asking your Camdwell server…" : !note.isEmpty ? "" : servers ? "No events were found in the last three days." : "Nothing yet.").foregroundStyle(.secondary) } }
             HStack { Spacer(); Button("Close") { close() }.keyboardShortcut(.cancelAction) }
         }
         .padding(16)
         .frame(width: 640, height: 560)
+        .task { load() }
+    }
+
+    /// Asks every paired server for the events of the last three days. Off the main thread: it waits on the network.
+    private func load() {
+        let cameras = paired
+        guard !loading, !cameras.isEmpty else { return }
+        request += 1
+        let mine = request
+        loading = true; note = ""
+        let from = Int(Date().addingTimeInterval(-3 * 86_400).timeIntervalSince1970), to = Int(Date().timeIntervalSince1970 + 60)
+        DispatchQueue.global(qos: .userInitiated).async {
+            var rows = [EventRow](), failed = [String]()
+            for (base, members) in Dictionary(grouping: cameras, by: \.base) {
+                let r = ServerLink.shared.call(base, "/api/events?from=\(from)&to=\(to)")
+                guard r.status == 200 else { failed.append(URL(string: base)?.host ?? base); continue }
+                let local = Dictionary(members.map { ($0.id, $0.camera.id) }, uniquingKeysWith: { first, _ in first })
+                rows += EventsView.rows(r.json, server: base, cameras: local)
+            }
+            rows.sort { $0.start > $1.start }
+            rows = Array(rows.prefix(300))
+            let said = failed.isEmpty ? "" : "Could not get events from your Camdwell server (" + failed.sorted().joined(separator: ", ") + "). Check that it can be reached, or update it."
+            DispatchQueue.main.async {
+                guard request == mine else { return }
+                kept = rows; note = said; loading = false
+                #if DEVTOOLS
+                print("dev: events mac=\(det.recent.count) server=\(rows.count) pictures=\(rows.filter(\.hasPicture).count) labelled=\(rows.filter { !$0.labels.isEmpty }.count) note=\(said)"); fflush(stdout)
+                if CommandLine.arguments.contains("--dev-events-open"), let e = rows.first, let cam = lib.cameras.first(where: { $0.id == e.camera }) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { print("dev: events open \(cam.name) at \(Int(e.start))"); fflush(stdout); openServer(cam, Date(timeIntervalSince1970: e.start)) }
+                }
+                #endif
+            }
+        }
+    }
+
+    /// A row as VoiceOver says it: "Yard, Thursday 14:32:05, 12 seconds, person, on your Camdwell server".
+    static func spoken(camera: String?, start: Double, seconds: Int, labels: [String: Double], place: String) -> String {
+        let when = Date(timeIntervalSince1970: start).formatted(.dateTime.weekday(.wide).hour().minute().second())
+        let what = labels.isEmpty ? "movement" : labels.sorted { $0.value > $1.value }.map(\.key).joined(separator: ", ")
+        return [camera ?? "A camera that was removed", when, "\(seconds) second\(seconds == 1 ? "" : "s")", what, place].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    /// A server's answer to `/api/events` as rows. `cameras`: the camera on this Mac for each of the server's names.
+    /// An event of a camera this Mac does not have, or one whose name is not the sixteen hex digits a server gives
+    /// (it goes into the address its picture is asked from), is left out.
+    static func rows(_ json: [String: Any], server base: String, cameras: [String: UUID]) -> [EventRow] {
+        (json["events"] as? [[String: Any]] ?? []).compactMap { raw in
+            guard let id = raw["id"] as? String, id.count == 16, id.allSatisfy(\.isHexDigit),
+                  let cam = (raw["camera"] as? String).flatMap({ cameras[$0] }),
+                  let start = (raw["start"] as? NSNumber)?.doubleValue, let end = (raw["end"] as? NSNumber)?.doubleValue, end >= start else { return nil }
+            let labels = (raw["labels"] as? [String: NSNumber] ?? [:]).mapValues(\.doubleValue)
+            return EventRow(id: base + " " + id, camera: cam, start: start, end: end, labels: labels, hasPicture: raw["picture"] as? Bool == true, server: base, serverEvent: id)
+        }
+    }
+}
+
+/// The pictures of a server's events already fetched, and the few requests for more that run at a time.
+private enum ServerEventPictures {
+    /// Small pictures, a bounded number of them: the list is scrolled through, not kept.
+    static let cache: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.countLimit = 200; return c }()
+    private static let work: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 4; q.qualityOfService = .utility; return q }()
+    private final class Gone: @unchecked Sendable {
+        private let lock = NSLock(); private var gone = false
+        var yes: Bool { get { lock.lock(); defer { lock.unlock() }; return gone } set { lock.lock(); gone = newValue; lock.unlock() } }
+    }
+
+    /// One event's picture. The request waits for the network, so it runs on a queue of its own (four at a time), and
+    /// one whose row has scrolled away before its turn is not sent at all.
+    static func fetch(_ base: String, _ id: String) async -> Data? {
+        let gone = Gone()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<Data?, Never>) in
+                work.addOperation { done.resume(returning: gone.yes ? nil : ServerLink.shared.image(base, "/event/\(id).jpg")) }
+            }
+        } onCancel: { gone.yes = true }
+    }
+}
+
+private struct ServerEventPicture: View {
+    let base: String
+    let id: String
+    @State private var image: NSImage?
+    var body: some View {
+        ZStack {
+            Color.black
+            if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
+        }
+        .task(id: base + " " + id) {
+            let key = "\(base) \(id)" as NSString
+            if let had = ServerEventPictures.cache.object(forKey: key) { image = had; return }
+            image = nil
+            guard let d = await ServerEventPictures.fetch(base, id), let got = NSImage(data: d) else { return }
+            ServerEventPictures.cache.setObject(got, forKey: key)
+            if !Task.isCancelled { image = got }
+        }
     }
 }
 

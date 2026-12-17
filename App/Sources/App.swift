@@ -140,6 +140,9 @@ final class WallCommands: ObservableObject {
     @Published var ask: UUID?
     /// True while the wall (not the setup pages) is on screen.
     @Published var shown = false
+    /// True while the camera open large shows a recorder's or server's footage: the space key then holds that
+    /// recording, not the wall's own.
+    @Published var lookingBack = false
     var rename: (SavedCamera) -> Void = { _ in }
     var move: (SavedCamera, String) -> Void = { _, _ in }
     var moveToNew: (SavedCamera) -> Void = { _ in }
@@ -326,6 +329,12 @@ struct WallView: View {
                 showEvents = false
                 enlarged = cam
                 pb.scrub(to: e.start - 3, final: true); pb.playing = true
+            }, openServer: { cam, at in
+                showEvents = false
+                // the camera is shown on its own wall, large, playing its server's recording from that moment
+                if lib.group(of: cam) != lib.wall { lib.show(wall: lib.group(of: cam)) }
+                enlarged = cam
+                LookBackRequest.ask(cam.id, at)
             }, close: { showEvents = false }).environmentObject(lib)
         }
         .sheet(isPresented: $showRecordings) {
@@ -368,6 +377,7 @@ struct WallView: View {
         }
         #if DEVTOOLS
         .onReceive(NotificationCenter.default.publisher(for: DevTest.recordingsNote)) { _ in showRecordings = true }
+        .onReceive(NotificationCenter.default.publisher(for: DevTest.eventsNote)) { _ in showEvents = true }
         #endif
         .onChange(of: enlarged) { _, cam in WallCommands.shared.open = cam }
         .onReceive(WallCommands.shared.$ask) { id in
@@ -453,7 +463,8 @@ struct TileView: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             StreamView(player: player)
-            if !player.live {
+            // (a recording held at one picture has no stream, and its picture is the one to see)
+            if !player.live, !player.held {
                 if let under, under !== player, under.live {
                     StreamView(player: under)
                 } else {
@@ -545,6 +556,46 @@ struct EnlargedView: View {
     @State private var fuller = false
     /// Goes up with every stream asked for, so that a wait for an earlier one does not act on this one.
     @State private var asked = 0
+    /// How fast the recording plays: 1 as it was recorded. Only a recording a Camdwell server plays itself can vary.
+    @State private var speed = 1.0
+    /// The moment the recording is held at, while it is held.
+    @State private var pausedAt: Date?
+    /// The exact moment the recording is to carry on from when it plays on (after a hold, a step, a change of speed).
+    @State private var carryOnFrom: Date?
+    /// The paired server's copy of this camera, while its recording is played because the recorder could not be reached.
+    @State private var fallback: SavedCamera?
+    /// Why looking back could not start, when it could not.
+    @State private var lookNote = ""
+    /// The longest the picture may stand still while a server sends what comes before the moment to carry on from.
+    static let longestStandstill = 1.0
+
+    /// The camera whose recording is played: this one, or its copy on a paired server (see `fallback`).
+    private var source: SavedCamera { fallback ?? cam }
+    /// Whether the recording playing can go faster or slower and be stepped through: one a Camdwell server plays itself.
+    private var canVary: Bool { lib.variableSpeed(source) }
+    /// The paired server's copy of this camera, for when its recorder cannot be reached. Only a camera already paired
+    /// to that very server, over a safe address, is used: the server's saved login goes with the request.
+    private var pairedRecording: SavedCamera? {
+        guard cam.server == nil, let base = cam.recServer, let id = cam.recID,
+              let paired = lib.cameras.first(where: { $0.server == base && $0.serverID == id && $0.serverRecords == true }),
+              PlaybackFallback.validEndpoint(base, cameraID: id), ServerLink.shared.account(base) != nil else { return nil }
+        return paired
+    }
+    /// The screen locks, the Mac goes to sleep or its screens do: nobody is watching a recording.
+    private static let away: AnyPublisher<Void, Never> = Publishers.Merge3(
+        DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsLocked")).map { _ in () },
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification).map { _ in () },
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification).map { _ in () })
+        .receive(on: DispatchQueue.main).eraseToAnyPublisher()
+
+    /// What is said in place of a recording's picture while there is none.
+    private var waiting: String? {
+        guard recorded else { return nil }
+        if player.ended { return "This recording has played to its end." }
+        if !player.gaveUp.isEmpty { return player.gaveUp }
+        if pausedAt != nil { return "The recording is paused." }
+        return "Asking for this time… If nothing appears, there is no footage from then, or it cannot be reached."
+    }
 
     private var wantHD: Bool { StreamChoice.wantsHD(pref, cam) }
     /// The wall's player of this camera while its picture stands in for this view's own (which has none yet, or cannot
@@ -575,10 +626,10 @@ struct EnlargedView: View {
         if w.soundOn != (sound && borrowed) { w.soundOn = sound && borrowed }
     }
     /// Whether what is on screen now has another stream to change to. (This Mac's own recording is of the lighter stream only.)
-    private var canSwap: Bool { recorded ? lib.twoRecorded(cam) : pb.live && lib.twoStreams(cam) }
+    private var canSwap: Bool { recorded ? lib.twoRecorded(source) : pb.live && lib.twoStreams(cam) }
     /// Which stream is on screen, where that is known.
     private var quality: String {
-        if recorded { return fuller ? "hd" : lib.twoRecorded(cam) ? (pref.isEmpty || wantHD ? "hd" : "sd") : "" }
+        if recorded { return fuller ? "hd" : lib.twoRecorded(source) ? (pref.isEmpty || wantHD ? "hd" : "sd") : "" }
         if !pb.live { return "sd" }
         return lighter ? "sd" : lib.twoStreams(cam) ? (wantHD ? "hd" : "sd") : ""
     }
@@ -628,6 +679,16 @@ struct EnlargedView: View {
                 if fuller {
                     Label("This recorder has only full-quality footage for this camera.", systemImage: "info.circle").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
+                if !lookNote.isEmpty {
+                    Label(lookNote, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.yellow).lineLimit(1).help(lookNote)
+                }
+                if recorded, fallback != nil {
+                    Label(tight ? "From your server" : "Played by your Camdwell server", systemImage: "network").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        .help("This camera's recorder could not be reached, so its recording is played by your Camdwell server instead.")
+                }
+                if recorded, !player.soundNote.isEmpty {
+                    Label(player.soundNote, systemImage: "speaker.slash").font(.callout).foregroundStyle(.secondary).lineLimit(1).help(player.soundNote)
+                }
                 Spacer()
                 // the first thing to give way when the window is narrow
                 Text(EnlargedView.about(cam)).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
@@ -653,15 +714,16 @@ struct EnlargedView: View {
             .padding(.horizontal, 12).padding(.top, 10)
             .background(GeometryReader { g in Color.clear.onAppear { tight = g.size.width < 1120 }.onChange(of: g.size.width) { _, w in tight = w < 1120 } })
             // while recorded footage is asked for, the live picture must not stand in for it
-            TileView(cam: cam, player: player, large: true, under: recorded ? nil : lib.player(cam),
-                     waiting: recorded ? "Asking the recorder for this time… If nothing appears, it has no footage from then, or cannot be reached." : nil)
+            TileView(cam: cam, player: player, large: true, under: recorded ? nil : lib.player(cam), waiting: waiting)
                 .padding(.horizontal, 10)
                 .onTapGesture(count: 2) { close() }
             // (not while the wall's own clock is looking back through this Mac's recording: its bar is the one in charge then)
             if lib.canLookBack(cam), pb.live || recorded {
                 // the recorder's or server's footage, looked back through as on the iPhone
-                LookBackStrip(cam: cam, recorded: recorded, position: position(at:),
-                              play: { lookWhen = $0; playRecorded() }, live: { playLive() })
+                LookBackStrip(cam: cam, server: lib.lookBackServer(source), recorded: recorded, player: player, canVary: canVary,
+                              paused: pausedAt != nil, speed: speed, position: position(at:),
+                              play: { lookWhen = $0; playRecorded() }, live: { playLive() },
+                              pause: { if pausedAt == nil { pause() } else { resume() } }, setSpeed: setSpeed, step: stepPicture)
                     .padding(.horizontal, 14).padding(.vertical, 4)
             }
             if cam.ptzProfile != nil, cam.ptzService != nil {
@@ -673,6 +735,8 @@ struct EnlargedView: View {
         .foregroundStyle(.white)
         .modifier(EnhanceSwitch(camera: cam.id.uuidString, on: $enhanceOn))
         .onAppear {
+            // (the view of the camera before may have left this set: it goes away after this one has appeared)
+            WallCommands.shared.lookingBack = recorded
             player.replayAs = cam.id.uuidString; player.enhanceFor = cam.id.uuidString
             player.replaySound = pb.rate == 1; hear()
             Players.enlarged = { [weak player] in player }
@@ -680,12 +744,33 @@ struct EnlargedView: View {
             else { player.status = "This camera's login is missing from the Keychain. Remove it and add it again." }
             waitForHD()
             // opened from the Recordings window to play a moment of the recorder's or server's footage
-            if let at = LookBackRequest.take(cam.id) { lookWhen = at; playRecorded() }
+            if let at = LookBackRequest.take(cam.id) { lookWhen = at; speed = 1; carryOnFrom = nil; playRecorded() }
         }
         .onReceive(NotificationCenter.default.publisher(for: LookBackRequest.note)) { _ in
-            if let at = LookBackRequest.take(cam.id) { lookWhen = at; playRecorded() }
+            if let at = LookBackRequest.take(cam.id) { lookWhen = at; speed = 1; carryOnFrom = nil; playRecorded() }
         }
         .onChange(of: player.live) { _, live in if live, recorded { askedAt = Date() } }      // the recording's clock runs from its first picture
+        // a picture stepped to says exactly when it was recorded: the strip and the clock follow it
+        .onChange(of: player.stepTime) { _, t in if let t, recorded, pausedAt != nil { pausedAt = Date(timeIntervalSince1970: t) } }
+        // the recorder could not be reached at all: the paired server's own recording of this camera is played instead
+        .onReceive(player.recorderUnreachable) { request in
+            guard request == asked, recorded, pausedAt == nil, fallback == nil, !player.live, let paired = pairedRecording else { return }
+            fallback = paired; fuller = false
+            startRecordingStream(paired)
+        }
+        // nobody watches a recording on a locked or sleeping Mac: it is held where it is, to be played on afterwards
+        .onReceive(EnlargedView.away) { _ in pause(evenWaiting: true) }
+        // Played faster than it was recorded, a recording catches up with the present. From there it is the live
+        // picture, at the pace things happen: shown as that, not left looking like a recording at speed.
+        .task(id: recorded && speed > 1) {
+            guard recorded, speed > 1 else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                if recorded, speed > 1, pausedAt == nil, player.live, Date().timeIntervalSince(position(at: Date())) < 2.5 { playLive(); return }
+            }
+        }
+        .onChange(of: recorded) { _, on in WallCommands.shared.lookingBack = on }
         .onChange(of: sound) { _, _ in hear() }
         .onChange(of: player.live) { _, _ in hear() }
         .onChange(of: player.hasSound) { _, _ in hear() }
@@ -696,11 +781,31 @@ struct EnlargedView: View {
         .onChange(of: pb.rate) { _, r in player.replaySound = r == 1 }
         // when an arrow key brings the next camera, its view may already have put its own player here
         .onDisappear {
-            player.stop(); if Players.enlarged?() === player { Players.enlarged = nil }
+            // (only while this view's player is still the one in place: the next camera's view may already be looking back)
+            player.stop(); if Players.enlarged?() === player { Players.enlarged = nil; WallCommands.shared.lookingBack = false }
+            asked += 1                                      // nothing waited for is acted on after this
             // (looked up, never made: the camera may just have been removed, or its wall put away)
             if let w = Players.wall[cam.id], w !== player, w.soundOn { w.soundOn = false }
         }
         #if DEVTOOLS
+        .onReceive(NotificationCenter.default.publisher(for: DevTest.playNote)) { n in
+            guard let cmd = n.object as? String else { return }
+            let p = cmd.split(separator: " ").map(String.init), last = p.count > 1 ? p[1] : ""
+            switch p.first ?? "" {
+            case "pause": pause()
+            case "resume": resume()
+            case "speed": setSpeed(Double(last) ?? 1)
+            case "step": stepPicture(Int(last) ?? 1)
+            case "away": pause(evenWaiting: true)
+            case "live": playLive()
+            case "back": lookWhen = Date().addingTimeInterval(-(Double(last) ?? 60)); playRecorded()
+            default: break
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                print(String(format: "dev: play %@: recorded=%@ paused=%@ speed=%g live=%@ held=%@ at=%.3f shown=%.3f step=%.3f busy=%@ fallback=%@ note=%@ sound=%@", cmd, "\(recorded)", "\(pausedAt != nil)", speed, "\(player.live)", "\(player.held)",
+                             position(at: Date()).timeIntervalSince1970, player.shownAt ?? 0, player.stepTime ?? 0, "\(player.stepBusy)", "\(fallback != nil)", player.stepNote, player.soundNote)); fflush(stdout)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: DevTest.lookBackNote)) { n in
             if let ago = n.object as? Double { if ago > 0 { lookWhen = Date().addingTimeInterval(-ago); playRecorded() } else { playLive() } }
             DispatchQueue.main.asyncAfter(deadline: .now() + 14) { print("dev: enlarged recorded=\(recorded) live=\(player.live) drawn=\(player.drawn) served=\(player.served) sound=\(player.hasSound) soundNote=\(player.soundNote) ended=\(player.ended) status=\(player.status)"); fflush(stdout) }
@@ -717,23 +822,84 @@ struct EnlargedView: View {
     }
 
     private func playRecorded() {
+        asked += 1
+        startRecordingStream(source)
+    }
+    private func startRecordingStream(_ from: SavedCamera) {
         // until HD or SD has been chosen, the source plays what it would by itself
-        let light = !pref.isEmpty && !wantHD && lib.twoRecorded(cam)
-        guard let (url, c) = lib.lookBack(cam, from: lookWhen, main: pref.isEmpty ? nil : !light) else { return }
-        recorded = true; lighter = false; fuller = false; askedAt = Date(); asked += 1
-        player.play(url, c)
+        let light = !pref.isEmpty && !wantHD && lib.twoRecorded(from)
+        guard let (first, c) = lib.lookBack(from, from: lookWhen, main: pref.isEmpty ? nil : !light) else {
+            carryOnFrom = nil
+            lookNote = "This camera's recording cannot be asked for that time."
+            return
+        }
+        lookNote = ""
+        recorded = true; lighter = false; fuller = false; askedAt = Date(); pausedAt = nil
+        let direct = first.scheme == "rtsp"
+        // a recording the server plays itself is asked for at the speed chosen; anything else plays at its own pace
+        let varies = first.path.hasPrefix("/play/") && lib.variableSpeed(from)
+        if !varies, speed != 1 { speed = 1 }
+        var url = varies ? PlaybackSpeed.url(first, rate: speed) : first
+        // Carrying on from a held picture: the server is asked for the moment to the thousandth, and what it sends
+        // before that moment is not shown. A server sends the first second of footage at once and the rest at the
+        // speed asked for, so the picture would stand still while the stretch before arrives: that is only done when
+        // the wait is short. Otherwise the stretch from the complete picture before is played again.
+        let carry = carryOnFrom; carryOnFrom = nil
+        var showFrom: Double?
+        if varies, let carry, let lead = player.leadIn(to: carry.timeIntervalSince1970), lead / speed - 1 <= EnlargedView.longestStandstill,
+           var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            parts.queryItems = (parts.queryItems ?? []).map { $0.name == "t" ? URLQueryItem(name: "t", value: String(format: "%.3f", carry.timeIntervalSince1970)) : $0 }
+            if let exact = parts.url { url = exact; showFrom = carry.timeIntervalSince1970 }
+        }
+        #if DEVTOOLS
+        print("dev: playback route=\(direct ? "direct" : (fallback != nil ? "fallback" : "server")) rate=\(speed) exact=\(showFrom != nil) at=\(Int(lookWhen.timeIntervalSince1970))"); fflush(stdout)
+        #endif
+        player.play(url, c, recorderRequest: direct ? asked : nil, usingFallback: fallback != nil, showFrom: showFrom)
         // A recorder asked for lighter footage it does not keep sends nothing: after a fair wait its full-quality
         // footage is played, and it is not asked for the lighter again. (A Camdwell server does this itself.)
         guard light, url.scheme == "rtsp" else { return }
         let mine = asked
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak player] in
-            guard let player, mine == asked, recorded, player.drawn == 0, let (full, c) = lib.lookBack(cam, from: lookWhen, main: true) else { return }
+            guard let player, mine == asked, recorded, pausedAt == nil, fallback == nil, player.drawn == 0, let (full, c) = lib.lookBack(cam, from: lookWhen, main: true) else { return }
             if let host = cam.nvrHost { StreamChoice.noteNoLighter(host) }
             fuller = true
-            player.play(full, c)
+            player.play(full, c, recorderRequest: mine)
         }
     }
+    /// Holds the recording at the picture on screen. With no picture yet there is nothing to hold, unless
+    /// `evenWaiting`: then what was asked for is let go, to be asked for again when it is played on.
+    private func pause(evenWaiting: Bool = false) {
+        guard recorded, pausedAt == nil, player.live || (evenWaiting && !player.ended && player.gaveUp.isEmpty) else { return }
+        pausedAt = position(at: Date())
+        player.hold()
+    }
+    /// Plays a held recording on from its picture.
+    private func resume() {
+        guard let p = pausedAt else { return }
+        lookWhen = p; carryOnFrom = p
+        playRecorded()
+    }
+    /// Plays the recording slower or faster. Playing, it carries on from where the picture is; held, the speed is
+    /// taken up when it plays on.
+    private func setSpeed(_ to: Double) {
+        let to = PlaybackSpeed.nearest(to)
+        guard recorded, canVary, to != speed else { return }
+        let at = position(at: Date())
+        speed = to
+        if pausedAt == nil { lookWhen = at; carryOnFrom = at; playRecorded() }
+    }
+    /// One picture forward (1) or back (-1) in a recording the server plays itself. A recording that is playing is
+    /// held first, at the picture on screen.
+    private func stepPicture(_ by: Int) {
+        guard recorded, canVary else { return }
+        let at = position(at: Date())
+        let light = !pref.isEmpty && !wantHD && lib.twoRecorded(source)
+        guard let (url, _) = lib.lookBack(source, from: at, main: pref.isEmpty ? nil : !light), url.path.hasPrefix("/play/") else { return }
+        if pausedAt == nil { pausedAt = at }
+        player.step(by, in: url, at: at.timeIntervalSince1970)
+    }
     private func playLive() {
+        fallback = nil; pausedAt = nil; speed = 1; carryOnFrom = nil; lookNote = ""
         recorded = false; lighter = false; fuller = false
         if let (url, c) = lib.stream(cam, main: wantHD) { player.play(url, c, askKey: lib.keyAsk(cam, main: wantHD)) }
         waitForHD()
@@ -741,8 +907,12 @@ struct EnlargedView: View {
     /// Where in the recorder's footage the picture is at a given moment: the present while live. (The footage's clock
     /// runs from its first picture, see `askedAt`.)
     private func position(at now: Date) -> Date {
+        if let p = pausedAt { return p }
         guard recorded else { return now }
-        return player.live ? lookWhen.addingTimeInterval(now.timeIntervalSince(askedAt)) : lookWhen
+        guard player.live else { return lookWhen }
+        // a server's recording says when each of its pictures was recorded: exact at any speed, and when the link is slow
+        if let t = player.shownAt { return Date(timeIntervalSince1970: t) }
+        return lookWhen.addingTimeInterval(now.timeIntervalSince(askedAt) * (canVary ? speed : 1))
     }
     /// A camera on a slow link may never get a complete full-quality picture through: after a fair wait, show its lighter one.
     private func waitForHD() {
@@ -758,7 +928,8 @@ struct EnlargedView: View {
     /// The HD or SD button: the other stream of what is on screen, a recording from where its picture has got to.
     private func swap() {
         if recorded {
-            if player.live { lookWhen = lookWhen.addingTimeInterval(Date().timeIntervalSince(askedAt)) }
+            // (the other stream's complete pictures fall elsewhere: it plays from the one before this moment)
+            lookWhen = position(at: Date())
             playRecorded()
         } else if pb.live { playLive() }
     }
@@ -968,6 +1139,9 @@ enum DevTest {
     }
 
     static let lookBackNote = Notification.Name("devLookBack")
+
+    static let playNote = Notification.Name("camdwellDevPlay")
+    static let eventsNote = Notification.Name("camdwellDevEvents")
     static let recordingsNote = Notification.Name("devRecordings")
     static let clipNote = Notification.Name("devClip")
     static func arg(_ n: String) -> String? {
@@ -1111,10 +1285,21 @@ enum DevTest {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0) { print("dev: link opened \(WallCommands.shared.open?.name ?? "nothing") on wall \(lib.wall)"); fflush(stdout) }
             }
         }
+        // `--dev-events <seconds>`: opens the Events window that long after launch (it says what it listed).
+        // `--dev-events-open`: with it, clicks the newest of a server's events four seconds after they are listed.
+        if let at = arg("--dev-events").flatMap({ Double($0) }) { DispatchQueue.main.asyncAfter(deadline: .now() + at) { NotificationCenter.default.post(name: eventsNote, object: nil) } }
         // `--dev-recordings`: opens the Recordings window (it says what it listed)
         if args.contains("--dev-recordings") { DispatchQueue.main.asyncAfter(deadline: .now() + 10) { NotificationCenter.default.post(name: recordingsNote, object: nil) } }
         if let ago = arg("--dev-lookback-ui").flatMap({ Double($0) }) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 12) { NotificationCenter.default.post(name: lookBackNote, object: ago) }
+        }
+        // `--dev-play "30:speed 2;40:pause;42:step 1;50:resume"`: with `--dev-lookback-ui`, works the recording's
+        // controls that many seconds after launch (pause, resume, speed <n>, step <n>, away, live, back <seconds>)
+        // and says each time where the recording stands.
+        for part in (arg("--dev-play") ?? "").split(separator: ";") {
+            let bits = part.split(separator: ":", maxSplits: 1).map(String.init)
+            guard bits.count == 2, let at = Double(bits[0]) else { continue }
+            DispatchQueue.main.asyncAfter(deadline: .now() + at) { NotificationCenter.default.post(name: playNote, object: bits[1]) }
         }
         // `--dev-lookback`: plays ~2 minutes ago from the first camera that has a recorder, and reports whether footage decoded
         if args.contains("--dev-lookback") {
