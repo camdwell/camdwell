@@ -292,7 +292,18 @@ When the device locks, the app stops every camera, including one floating in pic
 ### What to Test (TestFlight, build 34)
 New in this build, for recordings kept by a Camdwell server: playback speed (the menu beside Pause, quarter speed to four times), one-picture steps (the two buttons beside it, hold to keep stepping), and Recent Events (wall menu at the top). Cameras now stop when the device locks. Please tell us the camera make and model if stepping is slow, skips a picture, or Play jumps back after a pause.
 
-### Before submitting (open, 17 Dec)
+### Submission, 17 Dec 2026
+- Stephen's word: "cancel the header video item and submit 1.0.23 and re-submit once apple has approved the build".
+- Header video item (Camdwell-Header.mp4, Asset Library, submitted 15 Dec 9:41 PM) cancelled: its row shows
+  "Removed"; in the Asset Library the video shows "Add for Review" again.
+- **10:51 SUBMITTED: iOS 1.0.23 (34), 1 item, Waiting for Review.** Release: automatic after approval, all users
+  at once (as Apple set it on the new version; not changed). No declaration was asked.
+- Re-submit of the header video after approval: hourly scheduled task
+  `camdwell-1023-approval-header-video-resubmit` (Asset Library > Camdwell-Header.mp4 > Add for Review > Submit;
+  Telegram; switches itself off).
+- The custom product page item of 12 Dec is still Waiting for Review.
+
+### Notes made before submitting (17 Dec)
 - Two items are still Waiting for Review (header video, submitted 15 Dec; custom product page, 12 Dec). On 13 Dec
   Apple refused a third with "maximum number of submissions allowed in review": one may have to be cancelled.
 - Media: nothing new made for 1.0.23; the 1.0.21 screenshots, previews and header carry over.
