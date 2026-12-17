@@ -216,15 +216,15 @@ turn and zoom and looking back through a recorder, and can bring in the camera l
 Camera List). It is free for up to four cameras; Camdwell Plus is a single purchase that shows as many as you have. It does
 not record: it plays what a Camdwell server or a recorder kept.
 
-Version 1.0.21 adds one-minute and five-minute views of the timeline, 10-second skips, and playback that carries on
+Version 1.0.21 added one-minute and five-minute views of the timeline, 10-second skips, and playback that carries on
 through your paired Camdwell server if the connection to a recorder fails; a clip saved that way keeps the camera's
 sound. Version 1.0.20 added monitor mode for a device left showing your cameras, saving a clip while looking back,
 picture in picture, and Home Screen and Lock Screen widgets. A Home Screen widget keeps the latest picture of its
 camera on the device, for that widget only.
 
-Coming in version 1.0.23, which is with Apple for review: for recordings kept by a Camdwell server, playback at a
-quarter of the speed up to four times, and steps of one picture at a time; a Recent Events screen; and cameras that
-stop playing when the device locks.
+Version 1.0.23 adds, for recordings kept by a Camdwell server, playback at a quarter of the speed up to four times,
+and steps of one picture at a time; a Recent Events screen that lists the movement the server recorded; and cameras
+that stop playing when the device locks.
 
 The source is in the `iOS` folder; see Building from source.
 
