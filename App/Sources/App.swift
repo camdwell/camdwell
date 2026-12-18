@@ -562,6 +562,8 @@ struct EnlargedView: View {
     @State private var pausedAt: Date?
     /// The exact moment the recording is to carry on from when it plays on (after a hold, a step, a change of speed).
     @State private var carryOnFrom: Date?
+    /// A recording stopped coming and is asked for once more from its last picture: no picture has come since.
+    @State private var stopWait = false
     /// The paired server's copy of this camera, while its recording is played because the recorder could not be reached.
     @State private var fallback: SavedCamera?
     /// Why looking back could not start, when it could not.
@@ -594,6 +596,7 @@ struct EnlargedView: View {
         if player.ended { return "This recording has played to its end." }
         if !player.gaveUp.isEmpty { return player.gaveUp }
         if pausedAt != nil { return "The recording is paused." }
+        if stopWait { return "The recording stopped coming. Asking for it again from its last picture…" }
         return "Asking for this time… If nothing appears, there is no footage from then, or it cannot be reached."
     }
 
@@ -749,7 +752,7 @@ struct EnlargedView: View {
         .onReceive(NotificationCenter.default.publisher(for: LookBackRequest.note)) { _ in
             if let at = LookBackRequest.take(cam.id) { lookWhen = at; speed = 1; carryOnFrom = nil; playRecorded() }
         }
-        .onChange(of: player.live) { _, live in if live, recorded { askedAt = Date() } }      // the recording's clock runs from its first picture
+        .onChange(of: player.live) { _, live in if live, recorded { askedAt = Date(); stopWait = false } }      // the recording's clock runs from its first picture
         // a picture stepped to says exactly when it was recorded: the strip and the clock follow it
         .onChange(of: player.stepTime) { _, t in if let t, recorded, pausedAt != nil { pausedAt = Date(timeIntervalSince1970: t) } }
         // the recorder could not be reached at all: the paired server's own recording of this camera is played instead
@@ -757,6 +760,13 @@ struct EnlargedView: View {
             guard request == asked, recorded, pausedAt == nil, fallback == nil, !player.live, let paired = pairedRecording else { return }
             fallback = paired; fuller = false
             startRecordingStream(paired)
+        }
+        // a recording stopped coming: it is asked for once more from its last picture, and carries on if there is more
+        .onReceive(player.stopped) { at in
+            guard recorded, pausedAt == nil else { return }
+            let from = Date(timeIntervalSince1970: at)
+            lookWhen = from; carryOnFrom = from
+            playRecorded(afterStop: true)
         }
         // nobody watches a recording on a locked or sleeping Mac: it is held where it is, to be played on afterwards
         .onReceive(EnlargedView.away) { _ in pause(evenWaiting: true) }
@@ -802,8 +812,8 @@ struct EnlargedView: View {
             default: break
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                print(String(format: "dev: play %@: recorded=%@ paused=%@ speed=%g live=%@ held=%@ at=%.3f shown=%.3f step=%.3f busy=%@ fallback=%@ note=%@ sound=%@", cmd, "\(recorded)", "\(pausedAt != nil)", speed, "\(player.live)", "\(player.held)",
-                             position(at: Date()).timeIntervalSince1970, player.shownAt ?? 0, player.stepTime ?? 0, "\(player.stepBusy)", "\(fallback != nil)", player.stepNote, player.soundNote)); fflush(stdout)
+                print(String(format: "dev: play %@: recorded=%@ paused=%@ speed=%g live=%@ held=%@ at=%.3f shown=%.3f step=%.3f busy=%@ fallback=%@ note=%@ sound=%@ ended=%@ status=%@", cmd, "\(recorded)", "\(pausedAt != nil)", speed, "\(player.live)", "\(player.held)",
+                             position(at: Date()).timeIntervalSince1970, player.shownAt ?? 0, player.stepTime ?? 0, "\(player.stepBusy)", "\(fallback != nil)", player.stepNote, player.soundNote, "\(player.ended)", player.status)); fflush(stdout)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: DevTest.lookBackNote)) { n in
@@ -821,19 +831,23 @@ struct EnlargedView: View {
         return [what, place].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    private func playRecorded() {
+    private func playRecorded(afterStop: Bool = false) {
         asked += 1
-        startRecordingStream(source)
+        startRecordingStream(source, afterStop: afterStop)
     }
-    private func startRecordingStream(_ from: SavedCamera) {
+    /// `afterStop`: this recording stopped coming, and is asked for once more from its last picture (see
+    /// `LivePlayer.stopped`). A paired server that had been playing it in a recorder's place is then not given up
+    /// on when it sends no picture: it is asked like any other server.
+    private func startRecordingStream(_ from: SavedCamera, afterStop: Bool = false) {
         // until HD or SD has been chosen, the source plays what it would by itself
         let light = !pref.isEmpty && !wantHD && lib.twoRecorded(from)
         guard let (first, c) = lib.lookBack(from, from: lookWhen, main: pref.isEmpty ? nil : !light) else {
-            carryOnFrom = nil
+            carryOnFrom = nil; stopWait = false
             lookNote = "This camera's recording cannot be asked for that time."
+            if afterStop { player.stop() }                      // nothing is coming any more, and nothing will be asked
             return
         }
-        lookNote = ""
+        lookNote = ""; stopWait = afterStop
         recorded = true; lighter = false; fuller = false; askedAt = Date(); pausedAt = nil
         let direct = first.scheme == "rtsp"
         // a recording the server plays itself is asked for at the speed chosen; anything else plays at its own pace
@@ -846,7 +860,10 @@ struct EnlargedView: View {
         // the wait is short. Otherwise the stretch from the complete picture before is played again.
         let carry = carryOnFrom; carryOnFrom = nil
         var showFrom: Double?
-        if varies, let carry, let lead = player.leadIn(to: carry.timeIntervalSince1970), lead / speed - 1 <= EnlargedView.longestStandstill,
+        // (A recording that stopped coming is asked for exactly however long that wait: its last picture is on
+        // screen, and nothing before it is to be seen again.)
+        if varies || afterStop, first.path.hasPrefix("/play/"), let carry, let lead = player.leadIn(to: carry.timeIntervalSince1970),
+           afterStop || lead / speed - 1 <= EnlargedView.longestStandstill,
            var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             parts.queryItems = (parts.queryItems ?? []).map { $0.name == "t" ? URLQueryItem(name: "t", value: String(format: "%.3f", carry.timeIntervalSince1970)) : $0 }
             if let exact = parts.url { url = exact; showFrom = carry.timeIntervalSince1970 }
@@ -854,7 +871,7 @@ struct EnlargedView: View {
         #if DEVTOOLS
         print("dev: playback route=\(direct ? "direct" : (fallback != nil ? "fallback" : "server")) rate=\(speed) exact=\(showFrom != nil) at=\(Int(lookWhen.timeIntervalSince1970))"); fflush(stdout)
         #endif
-        player.play(url, c, recorderRequest: direct ? asked : nil, usingFallback: fallback != nil, showFrom: showFrom)
+        player.play(url, c, recorderRequest: direct ? asked : nil, usingFallback: fallback != nil && !afterStop, showFrom: showFrom, afterStop: afterStop)
         // A recorder asked for lighter footage it does not keep sends nothing: after a fair wait its full-quality
         // footage is played, and it is not asked for the lighter again. (A Camdwell server does this itself.)
         guard light, url.scheme == "rtsp" else { return }

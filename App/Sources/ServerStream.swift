@@ -18,6 +18,8 @@ private struct Boxes {
         if off > 0 { buf.removeFirst(off) }
         return true
     }
+    /// Part of a box has arrived and the rest has not.
+    var partial: Bool { !buf.isEmpty }
     static func find(_ tag: String, in b: ArraySlice<UInt8>) -> Int? {
         let t = Array(tag.utf8)
         guard b.count >= 4 else { return nil }
@@ -48,7 +50,8 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
     private var boxes = Boxes()
     private var codec = RTSPClient.Codec.h264
     private var closed = false
-    private var status = 0
+    /// What the server answered (200 when it sent the stream); 0 when it was never reached.
+    private(set) var status = 0
     private var problem = Data()
     private var retried = false
     /// For recorded footage, in place of `onAU`: each picture with the moment it was recorded (seconds since 1970),
@@ -76,6 +79,11 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
     private var waiting = 0
     /// Why the stream ended, kept while its last pictures still wait their turn and said once they have been shown.
     private var endWhy: String?
+    /// The link is known to have failed: the connection gave an error (nothing came for too long, say, or the
+    /// server was not reached), or the last piece came only in part. (Not every failure shows: a link that is reset,
+    /// or a server shut down while it sends, looks the same from here as a stream that has ended. So a recording
+    /// that stops is asked for once more by the player.)
+    private(set) var cutOff = false
 
     /// `unpaced`: recorded pictures are wanted as fast as they come, not at the pace they were recorded (a step to one
     /// picture reads a stretch of the recording without showing it).
@@ -170,7 +178,9 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
             let said = ((try? JSONSerialization.jsonObject(with: problem)) as? [String: Any])?["error"] as? String
             fail(said.map { $0.prefix(1).lowercased() + $0.dropFirst() } ?? "the server answered \(status)")
         } else {
-            let why = error.map { $0.localizedDescription } ?? (paced ? "that is the end of this stretch of recording" : "the server ended the picture")
+            cutOff = error != nil || boxes.partial
+            let why = error.map { $0.localizedDescription } ?? (boxes.partial ? "the last picture came only in part"
+                : paced ? "that is the end of this stretch of recording" : "the server ended the picture")
             // recorded pictures arrive up to a second before they are due: the last of them are shown before the end is said
             if paced, waiting > 0 { endWhy = why } else { fail(why) }
         }

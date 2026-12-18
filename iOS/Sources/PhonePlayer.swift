@@ -69,6 +69,26 @@ final class LivePlayer: ObservableObject {
     let recorderUnreachable = PassthroughSubject<Int, Never>()
     private var recorderRequest: Int?
     private var usingFallback = false
+    /// A server's recording stopped coming. That may be its end, a link that failed, or a server that was shut down,
+    /// and these cannot always be told apart. So it is asked for once more from its last picture, and is at its end
+    /// only when nothing further comes. This sends the moment of the last picture shown (seconds since 1970), so
+    /// that it can be asked for from there.
+    let stopped = PassthroughSubject<Double, Never>()
+    /// How many times `play` has been called (under `lock`): the news that a recording stopped is dropped if
+    /// something else was asked for since.
+    private var asks = 0
+    /// The latest call to `play` that the player's queue has taken up, by its number in `asks`: the stream that is
+    /// coming answers that call, whether it was begun for it or was already the one asked for. On the player's queue.
+    private var streamAsk = 0
+    /// The moment of the last picture shown when the recording last stopped coming (see `stopped`). Cleared by
+    /// `play`, unless what it asks for is that recording once more. On the player's queue.
+    private var stopAt: Double?
+    /// The recording now asked for is one that stopped coming, asked for once more from its last picture. On the
+    /// player's queue.
+    private var afterStop = false
+    /// A recording stopped coming and is being asked for once more: its last picture stays in view, with nothing said
+    /// over it, until the next picture comes or anything but "Connecting…" is said.
+    @Published var keeping = false
     private var url: URL?
     private var creds: Credentials?
     private let lock = NSLock()
@@ -152,9 +172,14 @@ final class LivePlayer: ObservableObject {
     /// `askKey`: for a camera on a recorder that can be asked for a complete picture (see `KeyWatch`).
     /// `showFrom`: for a server's recording, the exact moment (seconds since 1970) the picture is to carry on from:
     /// what the server sends before it is decoded without being shown.
-    func play(_ url: URL, _ creds: Credentials?, recorderRequest: Int? = nil, usingFallback: Bool = false, showFrom: Double? = nil, askKey: (() -> Void)? = nil) {
+    /// `afterStop`: this is the recording that stopped coming, asked for once more from its last picture (see `stopped`).
+    func play(_ url: URL, _ creds: Credentials?, recorderRequest: Int? = nil, usingFallback: Bool = false, showFrom: Double? = nil, afterStop: Bool = false, askKey: (() -> Void)? = nil) {
+        lock.lock(); asks += 1; let mine = asks; lock.unlock()
         q.async {
+            self.streamAsk = mine
             self.showFrom = showFrom
+            self.afterStop = afterStop
+            if !afterStop { self.stopAt = nil }
             self.askKey = askKey
             self.recorderRequest = recorderRequest
             self.usingFallback = usingFallback
@@ -204,7 +229,7 @@ final class LivePlayer: ObservableObject {
             self.endStepping()
             if !keepPicture { self.gop = []; self.gopFormat = nil; self.lock.lock(); self.shownTime = nil; self.shownKeyTime = nil; self.lock.unlock() }
             self.sound.stop()
-            DispatchQueue.main.async { self.live = false }
+            DispatchQueue.main.async { self.live = false; if self.keeping { self.keeping = false } }
         }
     }
 
@@ -278,6 +303,7 @@ final class LivePlayer: ObservableObject {
         DispatchQueue.main.async {
             if self.halted != halted { self.halted = halted }
             if self.status != s { self.status = s }
+            if self.keeping, s != "Connecting…" { self.keeping = false }
             if self.live != live { self.live = live }
             if live { self.downSince = nil } else if self.downSince == nil { self.downSince = Date().timeIntervalSince1970 }
         }
@@ -297,7 +323,12 @@ final class LivePlayer: ObservableObject {
         lock.lock(); drawnCount = 0; shownTime = nil; shownKeyTime = nil; lock.unlock()
         endStepping()
         meter.reset()
-        DispatchQueue.main.async { self.kbps = 0; self.served = ""; if self.ended { self.ended = false } }
+        // (a recording that carries on from an exact moment keeps its picture in view until its next one comes)
+        let carrying = showFrom != nil
+        DispatchQueue.main.async {
+            self.kbps = 0; self.served = ""
+            if self.ended { self.ended = false }; if self.keeping, !carrying { self.keeping = false }
+        }
         guard let url else { return }
         say("Connecting…", live: false)
         if url.scheme?.hasPrefix("http") == true { connectServer(url, g); return }
@@ -479,15 +510,43 @@ final class LivePlayer: ObservableObject {
                 self.say("Remote playback unavailable. \(LivePlayer.plain(why))", live: false, halted: true)
                 return
             }
+            // A recording that stops coming is asked for once more from its last picture (see `stopped`): it has
+            // played to its end only when nothing further comes.
+            if !refused, url.path.hasPrefix("/play/") {
+                let broke = c?.cutOff == true
+                // (not while a video is being saved from it: that ends with the stream, as it always did)
+                if self.drawn > 0, self.clip == nil, let at = self.shownAt, at > (self.stopAt ?? -.infinity) + 1 {
+                    self.stopAt = at
+                    self.server = nil
+                    let ask = self.streamAsk
+                    // a link known to have failed is said; otherwise the last picture stays in view while it is asked
+                    if broke { self.say("No picture: \(LivePlayer.plain(why)). Trying again…", live: false) }
+                    DispatchQueue.main.async {
+                        if !broke, !self.keeping { self.keeping = true }
+                        self.lock.lock(); let now = self.asks; self.lock.unlock()
+                        if now == ask { self.stopped.send(at) }
+                    }
+                    return
+                }
+                // asked once more and nothing further came (the server sent no picture past the last one, or
+                // answered that it has none): recorded footage that has run out is not asked for again and again
+                if self.drawn > 0 || (self.afterStop && !broke && (c?.status == 200 || c?.status == 404)) {
+                    self.server = nil                           // so that the same moment can be asked for again
+                    if broke, self.drawn > 0 {
+                        // the link failed and it is not asked for again (it failed twice at the same picture, or a
+                        // video was being saved): said as what it is, and left there
+                        self.say("This recording broke off: \(LivePlayer.plain(why)).", live: false, halted: true)
+                        return
+                    }
+                    self.say("This recording has played to its end.", live: false)
+                    DispatchQueue.main.async { self.ended = true }
+                    return
+                }
+            }
             self.say(refused && why == ServerStream.refusedNote ? why : "No picture: \(LivePlayer.plain(why))." + (refused ? "" : " Trying again…"), live: false, halted: refused)
             // a refused sign-in is not tried again by itself: a server shuts everyone out after a few wrong passwords
             if refused { self.refusedLogin = true; if let u = self.url { LivePlayer.setRefused(LivePlayer.key(u, self.creds), true) }; return }
             self.failures += 1
-            // recorded footage that has run out is not asked for again and again
-            if url.path.hasPrefix("/play/"), self.drawn > 0 {
-                self.server = nil                               // so that the same moment can be asked for again
-                DispatchQueue.main.async { self.ended = true }; return
-            }
             let wait = min(3.0 * Double(self.failures), 30)
             self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
         }

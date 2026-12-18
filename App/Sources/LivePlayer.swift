@@ -90,6 +90,23 @@ final class LivePlayer: ObservableObject {
     private var recorderRequest: Int?
     /// The exact moment a server's recording is to carry on from (see `play`). On the player's queue.
     private var showFrom: Double?
+    /// A server's recording stopped coming. That may be its end, a link that failed, or a server that was shut down,
+    /// and these cannot always be told apart. So it is asked for once more from its last picture, and is at its end
+    /// only when nothing further comes. This sends the moment of the last picture shown (seconds since 1970), so
+    /// that it can be asked for from there.
+    let stopped = PassthroughSubject<Double, Never>()
+    /// How many times `play` has been called (under `lock`): the news that a recording stopped is dropped if
+    /// something else was asked for since.
+    private var asks = 0
+    /// The latest call to `play` that the player's queue has taken up, by its number in `asks`: the stream that is
+    /// coming answers that call, whether it was begun for it or was already the one asked for. On the player's queue.
+    private var streamAsk = 0
+    /// The moment of the last picture shown when the recording last stopped coming (see `stopped`). Cleared by
+    /// `play`, unless what it asks for is that recording once more. On the player's queue.
+    private var stopAt: Double?
+    /// The recording now asked for is one that stopped coming, asked for once more from its last picture. On the
+    /// player's queue.
+    private var afterStop = false
     /// The picture on screen as the server sent it: a step knows it again by its bytes. On the player's queue.
     fileprivate var lastShown: [Data]?
     // Stepping through a recording one picture at a time (see the extension at the end). All on the player's queue.
@@ -192,10 +209,15 @@ final class LivePlayer: ObservableObject {
     /// `usingFallback`: a paired server's recording asked for in its place; if that fails too, it is not asked again.
     /// `showFrom`: for a server's recording, the exact moment (seconds since 1970) the picture is to carry on from:
     /// what the server sends before it is decoded without being shown.
-    func play(_ url: URL, _ creds: Credentials?, recorderRequest: Int? = nil, usingFallback: Bool = false, showFrom: Double? = nil, askKey: (() -> Void)? = nil) {
+    /// `afterStop`: this is the recording that stopped coming, asked for once more from its last picture (see `stopped`).
+    func play(_ url: URL, _ creds: Credentials?, recorderRequest: Int? = nil, usingFallback: Bool = false, showFrom: Double? = nil, afterStop: Bool = false, askKey: (() -> Void)? = nil) {
+        lock.lock(); asks += 1; let mine = asks; lock.unlock()
         q.async {
+            self.streamAsk = mine
             self.askKey = askKey
             self.showFrom = showFrom
+            self.afterStop = afterStop
+            if !afterStop { self.stopAt = nil }
             self.recorderRequest = recorderRequest
             self.usingFallback = usingFallback
             // the same stream with a changed login is a new request
@@ -435,12 +457,38 @@ final class LivePlayer: ObservableObject {
                 DispatchQueue.main.async { self.gaveUp = words }
                 return
             }
-            // recorded footage that has run out is not asked for again and again
-            if !refused, url.path.hasPrefix("/play/"), self.drawn > 0 {
-                self.say("This recording has played to its end.", live: false)
-                self.server = nil                               // so that the same moment can be asked for again
-                DispatchQueue.main.async { self.ended = true }
-                return
+            // A recording that stops coming is asked for once more from its last picture (see `stopped`): it has
+            // played to its end only when nothing further comes.
+            if !refused, url.path.hasPrefix("/play/") {
+                let broke = c?.cutOff == true
+                if self.drawn > 0, let at = self.shownAt, at > (self.stopAt ?? -.infinity) + 1 {
+                    self.stopAt = at
+                    self.server = nil
+                    let ask = self.streamAsk
+                    // a link known to have failed is said; otherwise the last picture is held in view while it is asked
+                    if broke { self.say("No picture: \(LivePlayer.bare(why)). Trying again…", live: false) }
+                    DispatchQueue.main.async {
+                        if !broke, !self.held { self.held = true }
+                        self.lock.lock(); let now = self.asks; self.lock.unlock()
+                        if now == ask { self.stopped.send(at) }
+                    }
+                    return
+                }
+                // asked once more and nothing further came (the server sent no picture past the last one, or
+                // answered that it has none): recorded footage that has run out is not asked for again and again
+                if self.drawn > 0 || (self.afterStop && !broke && (c?.status == 200 || c?.status == 404)) {
+                    self.server = nil                           // so that the same moment can be asked for again
+                    if broke, self.drawn > 0 {
+                        // the link failed twice at the same picture: said as what it is, and left there
+                        let words = "This recording broke off: \(LivePlayer.bare(why))."
+                        self.say(words, live: false)
+                        DispatchQueue.main.async { self.gaveUp = words }
+                        return
+                    }
+                    self.say("This recording has played to its end.", live: false)
+                    DispatchQueue.main.async { self.ended = true }
+                    return
+                }
             }
             self.say(refused ? (why == ServerStream.refusedNote ? why : "No picture: \(LivePlayer.bare(why)).") : "No picture: \(LivePlayer.bare(why)). Trying again…", live: false)
             // a refused sign-in is not tried again by itself: a server shuts everyone out after a few wrong passwords

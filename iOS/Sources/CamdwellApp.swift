@@ -424,7 +424,7 @@ struct TileView: View {
             if paused {
                 Image(systemName: "pause.fill").font(.largeTitle).foregroundStyle(.white.opacity(0.85)).padding(18).background(.black.opacity(0.45), in: .circle)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("Paused")
-            } else if !player.live {
+            } else if !player.live, !player.keeping {
                 if let under, under !== player, under.live {
                     StreamView(player: under, tick: tick)
                 } else {

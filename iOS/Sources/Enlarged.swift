@@ -238,6 +238,15 @@ struct EnlargedScreen: View {
         .onChange(of: player.stepTime) { _, t in if let t, recorded, pausedAt != nil { pausedAt = Date(timeIntervalSince1970: t) } }
         // a step that could not be made is said aloud too: the note below the buttons is easily missed by ear
         .onChange(of: player.stepNote) { _, note in if !note.isEmpty { UIAccessibility.post(notification: .announcement, argument: note) } }
+        // a recording stopped coming: it is asked for once more from its last picture, and carries on if there is more
+        .onReceive(player.stopped) { at in
+            guard recorded, pausedAt == nil else { return }
+            let from = Date(timeIntervalSince1970: at)
+            lookWhen = from; carryOnFrom = from
+            // (a video about to be saved from this recording still belongs to it: its request number stays)
+            if clipPlaying == nil { asked += 1 }
+            startRecordingStream(playbackCamera, afterStop: true)
+        }
         // Once this view's own picture is here the tile's is let go: many cameras serve only two or three viewers at a
         // time, and a phone on mobile data should not pay for a picture nobody can see. The tile connects again on return.
         .onReceive(player.recorderUnreachable) { request in
@@ -1156,10 +1165,14 @@ struct EnlargedScreen: View {
         startRecordingStream(playbackCamera)
     }
 
-    private func startRecordingStream(_ source: SavedCamera) {
+    /// `afterStop`: this recording stopped coming, and is asked for once more from its last picture (see
+    /// `LivePlayer.stopped`). A paired server that had been playing it in a recorder's place is then not given up
+    /// on when it sends no picture: it is asked like any other server.
+    private func startRecordingStream(_ source: SavedCamera, afterStop: Bool = false) {
         let light = !pref.isEmpty && !wantHD && lib.twoRecorded(source)
         guard let (asked0, c) = lib.lookBack(source, from: lookWhen, main: pref.isEmpty ? nil : !light) else {
             carryOnFrom = nil
+            if afterStop { player.stop(keepPicture: true) }     // nothing is coming any more, and nothing will be asked
             lookNote = current.nvrHost != nil && !lib.canLookBack(current) ? "Looking back needs this camera's recorder login, which is not saved on this device."
                 : "This camera has no recorder to look back through, or its recording cannot be asked for that time."
             return
@@ -1177,7 +1190,10 @@ struct EnlargedScreen: View {
         // the wait is short. Otherwise the stretch from the complete picture before is played again, as it always was.
         let from = carryOnFrom; carryOnFrom = nil
         var showFrom: Double?
-        if varies, let from, let lead = player.leadIn(to: from.timeIntervalSince1970), lead / speed - 1 <= EnlargedScreen.longestStandstill,
+        // (A recording that stopped coming is asked for exactly however long that wait: its last picture is on
+        // screen, and nothing before it is to be seen again.)
+        if varies || afterStop, asked0.path.hasPrefix("/play/"), let from, let lead = player.leadIn(to: from.timeIntervalSince1970),
+           afterStop || lead / speed - 1 <= EnlargedScreen.longestStandstill,
            var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             parts.queryItems = (parts.queryItems ?? []).map { $0.name == "t" ? URLQueryItem(name: "t", value: String(format: "%.3f", from.timeIntervalSince1970)) : $0 }
             if let exact = parts.url { url = exact; showFrom = from.timeIntervalSince1970 }
@@ -1185,7 +1201,7 @@ struct EnlargedScreen: View {
         #if DEVTOOLS
         DevTest.say("playback route=\(direct ? "direct" : (fallback != nil ? "fallback" : "server")) request=\(asked) timestamp=\(Int(lookWhen.timeIntervalSince1970))")
         #endif
-        player.play(url, c, recorderRequest: direct ? asked : nil, usingFallback: fallback != nil, showFrom: showFrom)
+        player.play(url, c, recorderRequest: direct ? asked : nil, usingFallback: fallback != nil && !afterStop, showFrom: showFrom, afterStop: afterStop)
         // A recorder asked for lighter footage it does not keep sends nothing: after a fair wait its full-quality
         // footage is played, and it is not asked for the lighter again. (A Camdwell server does this itself.)
         guard light, url.scheme == "rtsp" else { return }
