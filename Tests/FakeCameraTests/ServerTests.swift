@@ -392,7 +392,7 @@ struct ServerTests {
         #expect(play.status == 200)
         let b = Self.boxes(play.body)
         #expect(b.prefix(2) == ["ftyp", "moov"] && b.contains("moof") && b.contains("mdat"), "look-back sent \(b.prefix(6))")
-        // a viewer that keeps its own clock asks for each picture's true length: the same stream, from the same moment
+        // a viewer that keeps its own clock asks for each picture's true length: still a whole stream
         let whole = s.ask("GET", "/play/\(id).mp4?t=\(moment)&gaps=1", limit: 30_000)
         let wb = Self.boxes(whole.body)
         #expect(whole.status == 200 && wb.prefix(2) == ["ftyp", "moov"] && wb.contains("moof") && wb.contains("mdat"), "look-back with true lengths sent \(wb.prefix(6))")

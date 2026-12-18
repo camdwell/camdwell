@@ -126,7 +126,7 @@ within 15 seconds before it.
 | `t` | The moment to start from. Required. |
 | `rate` | Speed, from 0.25 to 16. The default is 1. |
 | `q` | `full` asks for the full-quality recording. Any other value, or none, lets Camdwell choose. |
-| `gaps` | `1` writes each picture's true length, a break in the recording included (up to 15 seconds). Without it a picture is said to last a second at most. |
+| `gaps` | `1` writes each picture's true length, a break in the recording included (up to 15 seconds). Without it, or with any other value, a picture is said to last a second at most. |
 
 A recording can have breaks, when a camera dropped off its network for a few seconds. Camdwell plays across a break
 of up to 15 seconds and ends the stream at a longer one. A player that adds up the lengths of the pictures to know

@@ -84,7 +84,7 @@ final class PlaybackSpeedTests: XCTestCase {
         func clock(whole: Bool) -> Double { gaps.reduce(0) { $0 + PictureLength.seconds(ticks: Double(PictureLength.ticks(gap: $1, whole: whole))) } }
         XCTAssertEqual(clock(whole: true), truth, accuracy: 0.001)                   // asked for: the clock is where the picture is
         XCTAssertEqual(clock(whole: false), truth - 8.5, accuracy: 0.001)           // not asked for: all but a second of the break is lost
-        // what an older server writes (a second at most) is counted as before; nonsense is not counted at all
+        // what an older server writes (a second at most) is counted as before; a broken or negative length is not counted at all
         XCTAssertEqual(PictureLength.seconds(ticks: 90_000), 1)
         XCTAssertEqual(PictureLength.seconds(ticks: 3600), 0.04)
         XCTAssertEqual(PictureLength.seconds(ticks: 4_000_000_000), PictureLength.longest)

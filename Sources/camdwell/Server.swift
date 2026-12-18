@@ -1575,7 +1575,7 @@ final class Server {
         }
         let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(k.t)\r\nX-Quality: sd\r\nX-Mime: \(track.mime)\r\n\r\n"
         guard tcpWrite(r.fd, Data(head.utf8) + FMP4.initSegment(track)) else { return }
-        let whole = PictureLength.wantsWhole(r.query[PictureLength.asking])              // a viewer that keeps its own clock is told how long each break was
+        let whole = PictureLength.wantsWhole(r.query[PictureLength.asking])              // a viewer that keeps its own clock is told how long each break was, when it asks
         var f = k, seq: UInt32 = 0, time: UInt64 = 0
         let began = Date().timeIntervalSince1970
         let reader = rec.frameReader(id)                                                    // one open file for this viewer, not one for every picture
