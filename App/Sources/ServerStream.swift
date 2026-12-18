@@ -72,9 +72,9 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
     /// How far into the stretch the pace is counted from (see `showFrom`).
     private var paceFrom = 0.0
     private var duration = 3600.0
-    /// Recorded pictures given their moment to be shown, and not shown yet.
+    /// Recorded pictures waiting for their moment to be shown (one handed over at once is not counted).
     private var waiting = 0
-    /// The stream is over while its last pictures wait their turn: why it ended, said once they have been shown.
+    /// Why the stream ended, kept while its last pictures still wait their turn and said once they have been shown.
     private var endWhy: String?
 
     /// `unpaced`: recorded pictures are wanted as fast as they come, not at the pace they were recorded (a step to one
