@@ -46,8 +46,8 @@ targets:
       properties:
         CFBundleDisplayName: Camdwell
         CFBundleName: Camdwell
-        CFBundleShortVersionString: "1.0.23"
-        CFBundleVersion: "34"
+        CFBundleShortVersionString: "1.0.24"
+        CFBundleVersion: "35"
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIRequiresFullScreen: false
@@ -101,8 +101,8 @@ targets:
       path: Widgets/Info.plist
       properties:
         CFBundleDisplayName: Camdwell
-        CFBundleShortVersionString: "1.0.23"
-        CFBundleVersion: "34"
+        CFBundleShortVersionString: "1.0.24"
+        CFBundleVersion: "35"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
