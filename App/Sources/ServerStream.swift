@@ -72,6 +72,10 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
     /// How far into the stretch the pace is counted from (see `showFrom`).
     private var paceFrom = 0.0
     private var duration = 3600.0
+    /// Recorded pictures given their moment to be shown, and not shown yet.
+    private var waiting = 0
+    /// The stream is over while its last pictures wait their turn: why it ended, said once they have been shown.
+    private var endWhy: String?
 
     /// `unpaced`: recorded pictures are wanted as fast as they come, not at the pace they were recorded (a step to one
     /// picture reads a stretch of the recording without showing it).
@@ -166,7 +170,9 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
             let said = ((try? JSONSerialization.jsonObject(with: problem)) as? [String: Any])?["error"] as? String
             fail(said.map { $0.prefix(1).lowercased() + $0.dropFirst() } ?? "the server answered \(status)")
         } else {
-            fail(error.map { $0.localizedDescription } ?? (paced ? "that is the end of this stretch of recording" : "the server ended the picture"))
+            let why = error.map { $0.localizedDescription } ?? (paced ? "that is the end of this stretch of recording" : "the server ended the picture")
+            // recorded pictures arrive up to a second before they are due: the last of them are shown before the end is said
+            if paced, waiting > 0 { endWhy = why } else { fail(why) }
         }
     }
 
@@ -231,7 +237,13 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
         let wait = unpaced ? 0 : PlaybackSpeed.wait(media: media - paceFrom, elapsed: now - began, rate: rate)
         media += PictureLength.seconds(ticks: duration)
         if wait > 0.005 {
-            q.asyncAfter(deadline: .now() + wait) { [weak self] in if let self, !self.closed { self.hand(nals, key, at) } }
+            waiting += 1
+            q.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self else { return }
+                self.waiting -= 1
+                if !self.closed { self.hand(nals, key, at) }
+                if self.waiting == 0, let why = self.endWhy { self.endWhy = nil; self.fail(why) }
+            }
         } else { hand(nals, key, at) }
     }
 

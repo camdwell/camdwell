@@ -909,6 +909,8 @@ struct EnlargedView: View {
     private func position(at now: Date) -> Date {
         if let p = pausedAt { return p }
         guard recorded else { return now }
+        // a recording that has played to its end stays at its last picture
+        if player.ended, let t = player.shownAt { return Date(timeIntervalSince1970: t) }
         guard player.live else { return lookWhen }
         // a server's recording says when each of its pictures was recorded: exact at any speed, and when the link is slow
         if let t = player.shownAt { return Date(timeIntervalSince1970: t) }
