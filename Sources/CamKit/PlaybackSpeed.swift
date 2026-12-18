@@ -66,6 +66,45 @@ public enum PlaybackSpeed {
     }
 }
 
+/// How long one picture of a server's recording is said to last.
+///
+/// A recording has breaks: a camera that dropped off its network for some seconds, pictures that never arrived. The
+/// server plays across a break of up to `longest` seconds and ends the stretch at a longer one. A viewer that adds up
+/// the lengths of the pictures to know which moment it is showing has to be told how long each break was, or its
+/// clock falls behind the picture by all but a second of every break. A web page plays the lengths just as they are
+/// written, so it is told at most `brief` unless the address asks for the true length (`gaps=1` on a `/play/` address).
+public enum PictureLength {
+    /// The longest break a stretch of recording is played across, in seconds.
+    public static let longest = 15.0
+    /// The most a picture is said to last when the true length was not asked for, in seconds.
+    public static let brief = 1.0
+    /// The name of the part of a `/play/` address that asks for true lengths.
+    public static let asking = "gaps"
+
+    /// Whether what an address says under `asking` asks for true lengths.
+    public static func wantsWhole(_ value: String?) -> Bool { value == "1" }
+
+    /// The length the server writes (1/90000 s) for a picture that the next one follows `gap` seconds later.
+    /// `whole`: the viewer asked for the true length. Never nothing, never more than a stretch plays across.
+    public static func ticks(gap: Double, whole: Bool) -> UInt32 {
+        guard gap.isFinite else { return 1 }
+        return UInt32(max(1, (min(max(gap, 0), whole ? longest : brief) * 90_000).rounded()))
+    }
+
+    /// The seconds a viewer counts for a picture whose length the server wrote as `ticks` (1/90000 s).
+    public static func seconds(ticks: Double) -> Double {
+        guard ticks.isFinite else { return 0 }
+        return min(max(ticks, 0), longest * 90_000) / 90_000
+    }
+
+    /// The address asking for true lengths. A server that does not know the question answers as it always did.
+    public static func url(_ url: URL) -> URL {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        c.queryItems = (c.queryItems ?? []).filter { $0.name != asking } + [URLQueryItem(name: asking, value: "1")]
+        return c.url ?? url
+    }
+}
+
 /// One picture of a recording, with the moment it was recorded.
 public struct StepPicture<Payload> {
     public let time: Double

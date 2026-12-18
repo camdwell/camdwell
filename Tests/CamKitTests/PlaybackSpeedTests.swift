@@ -54,6 +54,52 @@ final class PlaybackSpeedTests: XCTestCase {
         XCTAssertEqual(PlaybackSpeed.position(start: 100, elapsed: 3, rate: 4), 112)
         XCTAssertEqual(PlaybackSpeed.position(start: 100, elapsed: -1, rate: 4), 100)
     }
+
+    func testAPictureIsSaidToLastAsLongAsItDidWhenThatIsAskedFor() {
+        // an ordinary picture is written the same either way
+        XCTAssertEqual(PictureLength.ticks(gap: 0.04, whole: false), 3600)
+        XCTAssertEqual(PictureLength.ticks(gap: 0.04, whole: true), 3600)
+        // a break in the recording: a second at most for a web page, its true length for a viewer that asked
+        XCTAssertEqual(PictureLength.ticks(gap: 9.5, whole: false), 90_000)
+        XCTAssertEqual(PictureLength.ticks(gap: 9.5, whole: true), 855_000)
+        // never longer than a stretch plays across, never nothing, and nonsense does no harm
+        XCTAssertEqual(PictureLength.ticks(gap: 400, whole: true), UInt32(PictureLength.longest * 90_000))
+        XCTAssertEqual(PictureLength.ticks(gap: 0, whole: true), 1)
+        XCTAssertEqual(PictureLength.ticks(gap: -3, whole: false), 1)
+        XCTAssertEqual(PictureLength.ticks(gap: .nan, whole: true), 1)
+        XCTAssertEqual(PictureLength.ticks(gap: .infinity, whole: true), 1)
+        // lengths a hair under a whole count (times are sums of fractions) are not cut down by one
+        XCTAssertEqual(PictureLength.ticks(gap: 1000.04 - 1000, whole: true), 3600)
+        XCTAssertTrue(PictureLength.wantsWhole("1"))
+        XCTAssertFalse(PictureLength.wantsWhole(nil))
+        XCTAssertFalse(PictureLength.wantsWhole("nan"))
+    }
+
+    func testAViewersClockKeepsToThePictureAcrossABreak() {
+        // 25 pictures a second for two seconds, nothing for 9.5 s (the camera dropped off), then two seconds more
+        var gaps = [Double](repeating: 0.04, count: 50)
+        gaps[49] = 9.5
+        gaps += [Double](repeating: 0.04, count: 50)
+        let truth = gaps.reduce(0, +)
+        func clock(whole: Bool) -> Double { gaps.reduce(0) { $0 + PictureLength.seconds(ticks: Double(PictureLength.ticks(gap: $1, whole: whole))) } }
+        XCTAssertEqual(clock(whole: true), truth, accuracy: 0.001)                   // asked for: the clock is where the picture is
+        XCTAssertEqual(clock(whole: false), truth - 8.5, accuracy: 0.001)           // not asked for: all but a second of the break is lost
+        // what an older server writes (a second at most) is counted as before; nonsense is not counted at all
+        XCTAssertEqual(PictureLength.seconds(ticks: 90_000), 1)
+        XCTAssertEqual(PictureLength.seconds(ticks: 3600), 0.04)
+        XCTAssertEqual(PictureLength.seconds(ticks: 4_000_000_000), PictureLength.longest)
+        XCTAssertEqual(PictureLength.seconds(ticks: -5), 0)
+        XCTAssertEqual(PictureLength.seconds(ticks: .nan), 0)
+    }
+
+    func testTheAddressAsksForTrueLengthsOnce() throws {
+        let u = try XCTUnwrap(URL(string: "http://192.0.2.1:8719/play/a.mp4?t=100&tz=7200&q=hd"))
+        let asked = PictureLength.url(u)
+        XCTAssertEqual(asked.absoluteString, "http://192.0.2.1:8719/play/a.mp4?t=100&tz=7200&q=hd&gaps=1")
+        XCTAssertEqual(PictureLength.url(asked), asked)
+        // the speed is changed without losing it
+        XCTAssertTrue(PlaybackSpeed.url(asked, rate: 2).absoluteString.contains("gaps=1"))
+    }
 }
 
 final class StepWindowTests: XCTestCase {

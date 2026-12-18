@@ -211,11 +211,12 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
         guard paced else { onAU?(nals, key); return }
         let now = Date().timeIntervalSince1970
         if began == 0 { began = now }
-        // when this picture was recorded: the first one's moment, and the lengths of those since
+        // when this picture was recorded: the first one's moment, and the lengths of those since (a server asked
+        // with `gaps=1` writes a break in the recording at its true length; an older one says a second at most)
         let at = startTime.map { $0 + media }
         if let from = showFrom, let lead = onLeadIn, let at, at < from - StepTime.slack {
             // before the moment wanted: decoded unseen, and not counted in the pace of what follows
-            media += min(duration, 90_000) / 90_000
+            media += PictureLength.seconds(ticks: duration)
             ledIn = true
             lead(nals, key, at)
             return
@@ -228,7 +229,7 @@ final class ServerStream: NSObject, URLSessionDataDelegate {
             began = now + 0.25; paceFrom = media
         }
         let wait = unpaced ? 0 : PlaybackSpeed.wait(media: media - paceFrom, elapsed: now - began, rate: rate)
-        media += min(duration, 90_000) / 90_000
+        media += PictureLength.seconds(ticks: duration)
         if wait > 0.005 {
             q.asyncAfter(deadline: .now() + wait) { [weak self] in if let self, !self.closed { self.hand(nals, key, at) } }
         } else { hand(nals, key, at) }

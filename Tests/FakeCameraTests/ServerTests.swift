@@ -392,6 +392,10 @@ struct ServerTests {
         #expect(play.status == 200)
         let b = Self.boxes(play.body)
         #expect(b.prefix(2) == ["ftyp", "moov"] && b.contains("moof") && b.contains("mdat"), "look-back sent \(b.prefix(6))")
+        // a viewer that keeps its own clock asks for each picture's true length: the same stream, from the same moment
+        let whole = s.ask("GET", "/play/\(id).mp4?t=\(moment)&gaps=1", limit: 30_000)
+        let wb = Self.boxes(whole.body)
+        #expect(whole.status == 200 && wb.prefix(2) == ["ftyp", "moov"] && wb.contains("moof") && wb.contains("mdat"), "look-back with true lengths sent \(wb.prefix(6))")
         let preview = s.ask("GET", "/preview/\(id).jpg?t=\(moment)", limit: 2_000_000)
         if MP4WriterTests.ffprobe != nil {
             #expect(preview.status == 200 && preview.body.prefix(2) == Data([0xff, 0xd8]) && preview.head.contains("Content-Type: image/jpeg"))
@@ -412,7 +416,7 @@ struct ServerTests {
         #expect(((after["health"] as? [[String: Any]])?.first { $0["camera"] as? String == id }?["errors"] as? Int) == 0)
 
         // moments and speeds that are not numbers are turned away without harm
-        for q in ["t=nan", "t=inf", "t=-1", "t=1e13", "t=1e300", "t=\(moment)&rate=nan", "t=\(moment)&rate=inf"] {
+        for q in ["t=nan", "t=inf", "t=-1", "t=1e13", "t=1e300", "t=\(moment)&rate=nan", "t=\(moment)&rate=inf", "t=\(moment)&gaps=nan", "t=\(moment)&gaps=1e300"] {
             _ = s.ask("GET", "/play/\(id).mp4?\(q)", limit: 4_000, seconds: 3)
             _ = s.ask("GET", "/audio/\(id).snd?\(q)", limit: 2_000, seconds: 3)
             _ = s.ask("GET", "/mux?ids=\(id)&\(q)", limit: 4_000, seconds: 3)

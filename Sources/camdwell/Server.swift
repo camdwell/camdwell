@@ -1575,6 +1575,7 @@ final class Server {
         }
         let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(k.t)\r\nX-Quality: sd\r\nX-Mime: \(track.mime)\r\n\r\n"
         guard tcpWrite(r.fd, Data(head.utf8) + FMP4.initSegment(track)) else { return }
+        let whole = PictureLength.wantsWhole(r.query[PictureLength.asking])              // a viewer that keeps its own clock is told how long each break was
         var f = k, seq: UInt32 = 0, time: UInt64 = 0
         let began = Date().timeIntervalSince1970
         let reader = rec.frameReader(id)                                                    // one open file for this viewer, not one for every picture
@@ -1582,7 +1583,7 @@ final class Server {
             guard f.pv == k.pv, let nals = reader.read(f) else { return }                  // the picture's settings changed: the page asks again from here
             var next = rec.next(id, after: f)
             if next == nil { for _ in 0..<20 { usleep(100_000); next = rec.next(id, after: f); if next != nil { break } } }     // caught up with now: wait a moment
-            let dur = next.map { UInt32(min(max(($0.t - f.t) * 90_000, 1), 90_000)) } ?? 3600
+            let dur = next.map { PictureLength.ticks(gap: $0.t - f.t, whole: whole) } ?? 3600
             guard tcpWrite(r.fd, FMP4.fragment(sequence: seq, time: time, duration: dur, nals: nals, key: f.key)) else { return }
             seq &+= 1; time += UInt64(dur)
             guard let n = next, n.t - f.t <= 15 else { return }                              // the end of this stretch of recording
@@ -1727,13 +1728,14 @@ final class Server {
         let first = cur.t
         let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nCache-Control: no-store\r\nX-Start: \(first)\r\nX-Quality: hd\r\nX-Mime: \(track.mime)\r\n\r\n"
         guard tcpWrite(r.fd, Data(head.utf8) + FMP4.initSegment(track)) else { return }
+        let whole = PictureLength.wantsWhole(r.query[PictureLength.asking])
         var seq: UInt32 = 0, time: UInt64 = 0
         let began = Date().timeIntervalSince1970
         while true {
             guard let nals = cur.read() else { return }
             let was = cur.t, key = cur.key
             let more = step(cur)
-            let dur = more ? UInt32(min(max((cur.t - was) * 90_000, 1), 90_000)) : 3600
+            let dur = more ? PictureLength.ticks(gap: cur.t - was, whole: whole) : 3600
             guard tcpWrite(r.fd, FMP4.fragment(sequence: seq, time: time, duration: dur, nals: nals, key: key)) else { return }
             seq &+= 1; time += UInt64(dur)
             guard more, cur.t - was <= 15 else { return }
@@ -2061,7 +2063,7 @@ final class Server {
                 guard let nals = cur.read() else { break }
                 let was = cur.t, key = cur.key
                 let more = step(cur)
-                let dur = more ? UInt32(min(max((cur.t - was) * 90_000, 1), 90_000)) : 3600
+                let dur = more ? PictureLength.ticks(gap: cur.t - was, whole: false) : 3600
                 guard emit(0, FMP4.fragment(sequence: seq, time: time, duration: dur, nals: nals, key: key)) else { return }
                 seq &+= 1; time += UInt64(dur)
                 guard more, cur.t - was <= 15 else { break }
@@ -2080,7 +2082,7 @@ final class Server {
             guard f.pv == k.pv, let nals = reader.read(f) else { break }
             var next = rec.next(id, after: f)
             if next == nil { for _ in 0..<20 { usleep(100_000); next = rec.next(id, after: f); if next != nil { break } } }
-            let dur = next.map { UInt32(min(max(($0.t - f.t) * 90_000, 1), 90_000)) } ?? 3600
+            let dur = next.map { PictureLength.ticks(gap: $0.t - f.t, whole: false) } ?? 3600
             guard emit(0, FMP4.fragment(sequence: seq, time: time, duration: dur, nals: nals, key: f.key)) else { return }
             seq &+= 1; time += UInt64(dur)
             guard let n = next, n.t - f.t <= 15 else { break }

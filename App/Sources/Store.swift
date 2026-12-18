@@ -631,8 +631,10 @@ final class Library: ObservableObject {
         // A camera this device reaches itself, with a recorder whose login is saved here, is looked back through that
         // recorder directly: its footage comes with its sound, which a server passing the footage on does not carry.
         if let (base, id) = lookBackServer(cam) {
-            // the server's own recording, from the nearest complete picture at or before that moment
-            guard let u = URL(string: "\(base)/play/\(id).mp4?t=\(Int(from.timeIntervalSince1970))&tz=\(TimeZone.current.secondsFromGMT(for: from))" + (main.map { $0 ? "&q=hd" : "&q=sd" } ?? "")) else { return nil }
+            // the server's own recording, from the nearest complete picture at or before that moment. (`gaps=1`: each
+            // picture comes with its true length, a break in the recording included, so the clock here keeps to the picture.)
+            guard let u = URL(string: "\(base)/play/\(id).mp4?t=\(Int(from.timeIntervalSince1970))&tz=\(TimeZone.current.secondsFromGMT(for: from))" + (main.map { $0 ? "&q=hd" : "&q=sd" } ?? "")
+                              + "&\(PictureLength.asking)=1") else { return nil }
             return (u, Credentials(user: "", password: ""))
         }
         guard let host = cam.nvrHost, let full = cam.nvrTrack, let s = nvrSecret(host) else { return nil }
