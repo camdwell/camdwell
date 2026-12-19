@@ -60,6 +60,8 @@ struct RecordingsView: View {
     @State private var sortOrder = [KeyPathComparator(\RecordingRow.start, order: .reverse)]
     @State private var selection: RecordingRow.ID?
     @State private var loading = false
+    /// The answer is taking long enough to say why.
+    @State private var slow = false
     @State private var notes = [String]()
     @State private var asked = 0
     @State private var saving = Set<String>()
@@ -78,6 +80,7 @@ struct RecordingsView: View {
             HStack {
                 Text("Recordings").font(.title2.weight(.semibold))
                 Spacer()
+                if loading, slow, !rows.isEmpty { Text("Still loading: the server is reading through its recordings.").font(.callout).foregroundStyle(.secondary) }
                 if loading { ProgressView().controlSize(.small) }
                 Button { load() } label: { Image(systemName: "arrow.clockwise") }.help("Look again").disabled(loading)
             }
@@ -162,7 +165,10 @@ struct RecordingsView: View {
             if let r = rows.first(where: { ids.contains($0.id) }) { watch(r) }
         }
         .overlay {
-            if rows.isEmpty { Text(loading ? "Loading…" : "Nothing was recorded then.").foregroundStyle(.secondary) }
+            if rows.isEmpty {
+                Text(loading ? (slow ? RecordingsView.slowWords : "Loading…") : "Nothing was recorded then.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 40)
+            }
         }
     }
 
@@ -196,6 +202,9 @@ struct RecordingsView: View {
         }
     }
 
+    /// Said in place of "Loading…" once the wait is long.
+    static let slowWords = "Still loading. The server is reading through its recordings, which can take a few minutes the first time."
+
     /// Asks every place that keeps a recording what it holds between the two days, off the main thread.
     private func load() {
         let cal = Calendar.current
@@ -211,6 +220,8 @@ struct RecordingsView: View {
         asked += 1
         let mine = asked
         loading = true
+        slow = false
+        if !servers.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 8) { if mine == asked, loading { slow = true } } }
         DispatchQueue.global(qos: .userInitiated).async {
             var out = [RecordingPiece](), ev = [String: [Double]](), problems = [String]()
             for id in here {
@@ -224,10 +235,12 @@ struct RecordingsView: View {
             for (base, list) in servers {
                 // one camera is asked for by its name there; otherwise the server lists them all
                 let q = !one.isEmpty && list.count == 1 ? "&camera=" + (list[0].1.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "") : ""
-                let r = ServerLink.shared.call(base, "/api/recordings?from=\(Int(f))&to=\(Int(t))" + q)
+                // a server reads through its recording the first time it is asked, which can take minutes: it is waited for
+                let r = ServerLink.shared.callPatiently(base, "/api/recordings?from=\(Int(f))&to=\(Int(t))" + q)
                 let host = URL(string: base)?.host ?? base
                 guard r.status == 200 else {
                     problems.append(r.status == 404 ? "\(host) is a Camdwell server too old to list its recordings: update it to see them here."
+                                    : r.slow ? "\(host) is still working out what it holds, so its recordings are not listed yet. Look again in a minute."
                                     : r.status == 0 ? "\(host) did not answer, so its recordings are not listed." : "\(host) answered \(r.status), so its recordings are not listed.")
                     continue
                 }
@@ -246,6 +259,7 @@ struct RecordingsView: View {
             DispatchQueue.main.async {
                 guard mine == asked else { return }
                 loading = false
+                slow = false
                 pieces = out; events = ev; notes = problems
                 arrange()
             }

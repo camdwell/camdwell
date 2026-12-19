@@ -26,6 +26,12 @@ final class ServerLink: NSObject {
     private var flights = [String: [Waiter]]()
     /// Made once, before anything can ask (requests come from several queues at once).
     private var session: URLSession!
+    /// For the few questions a server can take minutes over: what it holds, and where it has footage. It reads
+    /// through its recording the first time it is asked, and goes on doing so when the asker gives up, so that an
+    /// asker who waits gets the answer and one who does not only has to ask again.
+    private var patient: URLSession!
+    /// How long such a question may go without an answer.
+    static let longWait: TimeInterval = 300
 
     override init() {
         super.init()
@@ -33,6 +39,10 @@ final class ServerLink: NSObject {
         c.timeoutIntervalForRequest = 20
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: c, delegate: self, delegateQueue: nil)
+        let p = URLSessionConfiguration.default
+        p.timeoutIntervalForRequest = ServerLink.longWait
+        p.requestCachePolicy = .reloadIgnoringLocalCacheData
+        patient = URLSession(configuration: p, delegate: self, delegateQueue: nil)
     }
 
     /// "camdwell.example.net" becomes "https://camdwell.example.net"; a bare local address is taken as plain http.
@@ -102,13 +112,16 @@ final class ServerLink: NSObject {
         return URL(string: to, relativeTo: h.url)?.absoluteURL
     }
 
-    private func send(_ r: URLRequest) -> (status: Int, data: Data, from: URL?, error: String) {
+    private func send(_ asked: URLRequest, patiently: Bool = false) -> (status: Int, data: Data, from: URL?, error: String, timedOut: Bool) {
         let done = DispatchSemaphore(value: 0)
-        var out = (status: 0, data: Data(), from: URL?.none, error: "")
-        session.dataTask(with: r) { d, resp, e in
+        var out = (status: 0, data: Data(), from: URL?.none, error: "", timedOut: false)
+        var r = asked
+        if patiently { r.timeoutInterval = ServerLink.longWait }       // the request's own limit is a minute otherwise
+        (patiently ? patient! : session!).dataTask(with: r) { d, resp, e in
             // an answer that Cloudflare Access turned towards its sign-in page counts as having come from there
             let access = ServerLink.redirectTarget(resp).flatMap { ServerLink.isAccess($0) ? $0 : nil }
-            out = ((resp as? HTTPURLResponse)?.statusCode ?? 0, d ?? Data(), access ?? resp?.url, e?.localizedDescription ?? "")
+            out = ((resp as? HTTPURLResponse)?.statusCode ?? 0, d ?? Data(), access ?? resp?.url, e?.localizedDescription ?? "",
+                   (e as? URLError)?.code == .timedOut)
             done.signal()
         }.resume()
         done.wait()
@@ -235,6 +248,28 @@ final class ServerLink: NSObject {
         if r.status == 401, signIn(base) == .ok { r = send(request(u, method: method, body: body)) }
         return (r.status, (try? JSONSerialization.jsonObject(with: r.data)) as? [String: Any] ?? [:])
     }
+
+    /// As `call`, for a question the server may need minutes for (see `patient`): it waits that long. `slow` says
+    /// that no answer came in that time, or that something in between stopped waiting for the server (a gateway's
+    /// 504, Cloudflare's 524). Such a server can be reached and is still at work, which is not one that is away:
+    /// so a server that does not answer a quick question first is not waited for, and one that has stopped
+    /// answering by the end of the wait is not called slow.
+    func callPatiently(_ base: String, _ path: String) -> (status: Int, json: [String: Any], slow: Bool) {
+        guard let u = URL(string: base + path), answers(base) else { return (0, [:], false) }
+        var r = send(request(u), patiently: true)
+        if r.status == 401, signIn(base) == .ok { r = send(request(u), patiently: true) }
+        let slow = ServerLink.slow(r.status, timedOut: r.timedOut) && (r.status != 0 || answers(base))
+        return (r.status, (try? JSONSerialization.jsonObject(with: r.data)) as? [String: Any] ?? [:], slow)
+    }
+
+    /// Whether anything answers at the server's address just now (whatever it says).
+    private func answers(_ base: String) -> Bool {
+        guard let u = URL(string: base + "/api/state") else { return false }
+        return send(request(u)).status != 0
+    }
+
+    /// Whether an answer, or the lack of one, means the server was reached and had not finished.
+    static func slow(_ status: Int, timedOut: Bool) -> Bool { (status == 0 && timedOut) || status == 504 || status == 524 }
 
     /// Fetches a small server image, signing in once if the saved session has expired.
     /// Call from a background queue because the request waits for the network.

@@ -581,6 +581,8 @@ struct EnlargedScreen: View {
     /// and span that was asked for.
     @State private var footage = [ClosedRange<Double>]()
     @State private var footageFor = ""
+    /// The question about footage that is on its way, so that it is not sent twice.
+    @State private var footageAsking = ""
     /// The narrowest a look-back button may be: it grows with the text size, so that words are never cut or run over a neighbour.
     @ScaledMetric(relativeTo: .footnote) private var cellMin: CGFloat = 92
 
@@ -1224,11 +1226,17 @@ struct EnlargedScreen: View {
         if !footageFor.hasPrefix("\(playbackCamera.id) \(hours) \(scale) ") { footage = [] }
         footageFor = key
         guard let s = lib.lookBackServer(playbackCamera) else { return }
+        // a server reads through its recording the first time it is asked, which can take minutes: the answer is
+        // waited for, and the minute's tick does not send the same question after it
+        guard footageAsking != key else { return }
+        footageAsking = key
         DispatchQueue.global(qos: .utility).async {
-            let r = ServerLink.shared.call(s.base, "/api/footage?from=\(from)")
-            guard r.status == 200 else { return }
-            let spans = FootageBand.spans(r.json, camera: s.id)
-            DispatchQueue.main.async { if footageFor == key { footage = spans } }
+            let r = ServerLink.shared.callPatiently(s.base, "/api/footage?from=\(from)")
+            let spans = r.status == 200 ? FootageBand.spans(r.json, camera: s.id) : nil
+            DispatchQueue.main.async {
+                if footageAsking == key { footageAsking = "" }
+                if let spans, footageFor == key { footage = spans }
+            }
         }
     }
 
