@@ -31,8 +31,8 @@ targets:
       properties:
         CFBundleDisplayName: Camdwell
         CFBundleName: Camdwell
-        CFBundleShortVersionString: "0.5.22"
-        CFBundleVersion: "40"
+        CFBundleShortVersionString: "0.5.23"
+        CFBundleVersion: "41"
         CFBundleIconFile: AppIcon
         NSHighResolutionCapable: true
         # a click on a camera's widget: camdwell://camera/<id>
@@ -80,8 +80,8 @@ targets:
       path: Widgets/Info.plist
       properties:
         CFBundleDisplayName: Camdwell
-        CFBundleShortVersionString: "0.5.22"
-        CFBundleVersion: "40"
+        CFBundleShortVersionString: "0.5.23"
+        CFBundleVersion: "41"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
