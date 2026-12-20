@@ -424,6 +424,15 @@ struct TileView: View {
             if paused {
                 Image(systemName: "pause.fill").font(.largeTitle).foregroundStyle(.white.opacity(0.85)).padding(18).background(.black.opacity(0.45), in: .circle)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("Paused")
+            } else if player.ended {
+                // the last picture stays in view and nothing is being tried: no spinner, and the words (when they are
+                // not said beside the picture) on a dark ground, so that they can be read over it
+                let w = waiting ?? player.status
+                if !w.isEmpty {
+                    Label(w, systemImage: "stop.circle").font(.caption).foregroundStyle(.white).multilineTextAlignment(.center)
+                        .padding(.horizontal, 12).padding(.vertical, 7).background(.black.opacity(0.55), in: .capsule).padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else if !player.live, !player.keeping {
                 if let under, under !== player, under.live {
                     StreamView(player: under, tick: tick)

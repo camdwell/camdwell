@@ -293,10 +293,17 @@ final class LivePlayer: ObservableObject {
     static func plain(_ why: String) -> String {
         let w = why.lowercased()
         if w.contains("no h.264/h.265") || w.contains("video track") { return "this camera sends a kind of video Camdwell cannot show" }
-        if w.contains("as many viewers") { return why }
+        if w.contains("as many viewers") { return bare(why) }
         if w.contains("timed out") || w.contains("no answer") { return "the camera did not answer" }
         if w.contains("refused") && w.contains("connection") { return "the camera is not accepting connections" }
-        return why
+        return bare(why)
+    }
+
+    /// Words without the full stop they came with: the sentence they are put into ends with its own.
+    static func bare(_ why: String) -> String {
+        var w = why.trimmingCharacters(in: .whitespaces)
+        while w.hasSuffix(".") { w.removeLast() }
+        return w
     }
 
     private func say(_ s: String, live: Bool, halted: Bool = false) {
@@ -507,7 +514,7 @@ final class LivePlayer: ObservableObject {
             let refused = c?.loginRefused == true
             if self.usingFallback, !refused, self.drawn == 0 {
                 self.server = nil
-                self.say("Remote playback unavailable. \(LivePlayer.plain(why))", live: false, halted: true)
+                self.say("Remote playback unavailable. \(LivePlayer.plain(why)).", live: false, halted: true)
                 return
             }
             // A recording that stops coming is asked for once more from its last picture (see `stopped`): it has

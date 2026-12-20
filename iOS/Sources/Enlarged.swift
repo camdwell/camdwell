@@ -429,6 +429,9 @@ struct EnlargedScreen: View {
     /// explanation while it is still being asked.
     private var waitingWords: String? {
         guard recorded else { return nil }
+        // a recording that has played to its end says so under the picture; only where that line is out of view
+        // (the picture filling the screen) is it said over the picture
+        if player.ended { return filling ? player.status : "" }
         if player.halted || !player.status.hasPrefix("Connecting") { return player.status }
         return "Asking the recorder for this time… If nothing appears, it has no footage from then, or cannot be reached."
     }
