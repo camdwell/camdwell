@@ -121,7 +121,7 @@ struct LookBackStrip: View {
                 Label(player.stepNote, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
             // a Camdwell server hands a stretch of its full-quality recording over as a file
-            if recorded || !marks.isEmpty, server != nil { clipRow }
+            if recorded || !marks.isEmpty, canClip { clipRow }
         }
         .onChange(of: cam.id) { _, _ in marks.clear(); clipNote = ""; scale = .overview }
         // back at the live picture, the strip shows the hours again
@@ -147,6 +147,7 @@ struct LookBackStrip: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: DevTest.clipNote)) { n in
             guard let path = n.object as? String, recorded else { print("dev: clip not looking back"); fflush(stdout); return }
+            guard canClip else { print("dev: clip not offered here"); fflush(stdout); return }
             let t = position(Date()).timeIntervalSince1970
             marks.markStart(t - 20); marks.markEnd(t)
             print("dev: clip marks \(clipWords)"); fflush(stdout)
@@ -336,6 +337,10 @@ struct LookBackStrip: View {
             .accessibilityAdjustableAction { dir in skip(Double(scale.step) * (dir == .increment ? 1 : -1)) }
         }
     }
+
+    /// Whether a stretch of this camera's recording can be saved as a clip: only where a Camdwell server plays its own
+    /// recording of it. One that the server passes on from a recorder is not kept there, so there is nothing to hand over.
+    private var canClip: Bool { server != nil && canVary }
 
     /// Start Here, End Here and Save Clip, with a line that says what is marked.
     private var clipRow: some View {
