@@ -135,6 +135,7 @@ struct CameraWidgetView: View {
 
     private func words(name: String, line: String, lock: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
+            // the same colour as the app's Color.camdwellTint, which the widget cannot see
             Image(systemName: lock ? "lock.fill" : "video.fill").font(.title3).foregroundStyle(Color(red: 0.47, green: 0.66, blue: 1.0))
                 .widgetAccentable().accessibilityHidden(true)
             Spacer(minLength: 0)

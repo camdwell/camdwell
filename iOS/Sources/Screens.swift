@@ -543,7 +543,7 @@ struct ServerScreen: View {
         Form {
             Section {
                 TextField("camdwell.example.net", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).accessibilityLabel("Server address")
-                SecureField("The server's password", text: $password).textContentType(.password).accessibilityLabel("The server's password")
+                SecureField("The server's password", text: $password).textContentType(.password).accessibilityLabel("Server password")
             } header: { Text("Server") } footer: {
                 Text("The address you open the server's page at, and the password you sign in to that page with. The password is kept in this device's Keychain. A wrong password is not tried again by itself: the server shuts out sign-ins for five minutes after five wrong ones.")
             }

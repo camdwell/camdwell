@@ -14,6 +14,10 @@ import StoreKit
     /// What the App Store offers; nil until it has answered (or when the purchase is not on sale yet).
     @Published private(set) var product: Product?
     @Published var note = ""
+    /// A purchase was begun on Camdwell's page in the App Store: the purchase screen is to open and carry it on.
+    @Published var asked = false
+    /// How many purchase screens are up: one that is open carries such a purchase on itself.
+    var screens = 0
     @Published private(set) var busy = false
     /// True while the price is being asked for again.
     @Published private(set) var loading = false
@@ -43,15 +47,22 @@ import StoreKit
         guard updates == nil else { return }
         updates = Task { for await t in Transaction.updates { if case .verified(let v) = t { await v.finish() }; await self.refresh() } }
         Task { await self.refresh(); await self.load() }       // what is owned first: asking for the price can wait on the network
-        // a purchase begun on Camdwell's page in the App Store (where Camdwell Plus can be shown by itself) opens the app
-        // and is finished here, the same way as one begun on the purchase screen
+        // a purchase begun on Camdwell's page in the App Store (where Camdwell Plus can be shown by itself) opens the app.
+        // It is carried on by the purchase screen, so that how it went is seen, also by someone who has Plus already.
         intents = Task {
             for await intent in PurchaseIntent.intents where intent.product.id == Plus.productID {
                 self.product = intent.product; self.offered = true
                 await self.refresh()
-                if !self.unlocked { self.buy() }
+                self.asked = true
             }
         }
+    }
+
+    /// The purchase screen is up: what was begun in the App Store goes on from here.
+    func carryOn() {
+        guard asked, !busy else { return }       // (while a restore runs it waits, and is called again after it)
+        asked = false
+        if !unlocked { buy() }
     }
 
     private func load() async {
@@ -113,6 +124,8 @@ import StoreKit
 /// What Camdwell Plus is, its price, and the buttons to buy or restore it.
 struct PlusScreen: View {
     @ObservedObject private var plus = Plus.shared
+    @ObservedObject private var gate = Gate.shared
+    @AppStorage("lockOnOpen") private var lockOnOpen = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -148,6 +161,9 @@ struct PlusScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
-        .onAppear { plus.start(); plus.again() }
+        .onAppear { plus.start(); plus.again(); plus.screens += 1 }
+        .onDisappear { plus.screens -= 1 }
+        // a purchase begun in the App Store goes on from here, once the lock (if there is one) is open
+        .task(id: plus.asked && !plus.busy && !(lockOnOpen && gate.locked)) { if !(lockOnOpen && gate.locked) { plus.carryOn() } }
     }
 }

@@ -176,7 +176,7 @@ struct EnlargedScreen: View {
                 if panel {
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        ScrollView {
+                        controlsScroll {
                             VStack(spacing: 12) {
                                 HStack {
                                     Spacer()
@@ -199,7 +199,7 @@ struct EnlargedScreen: View {
                             header.padding(.horizontal, 12).padding(.top, 6).zIndex(1)
                             HStack(alignment: .top, spacing: 12) {
                                 video
-                                ScrollView { controls.padding(.trailing, 12) }.frame(width: 380)
+                                controlsScroll { controls.padding(.trailing, 12) }.frame(width: 380)
                             }
                             .padding(.leading, 12)
                         }
@@ -209,7 +209,7 @@ struct EnlargedScreen: View {
                             header.padding(.horizontal, 12).padding(.top, 6).zIndex(1)
                             video
                             // on a tablet the controls keep a width a hand can reach across
-                            ScrollView { controls.padding(.horizontal, 12).frame(maxWidth: 560).frame(maxWidth: .infinity) }
+                            controlsScroll { controls.padding(.horizontal, 12).frame(maxWidth: 560).frame(maxWidth: .infinity) }
                         }
                         .frame(width: g.size.width, height: g.size.height)
                     }
@@ -352,6 +352,20 @@ struct EnlargedScreen: View {
         #endif
     }
 
+    /// The controls under (or beside) the picture. When a clip is begun they move up, so that the timeline with the
+    /// clip's handles and the buttons under it are on screen together, whatever they were pushed down by.
+    private func controlsScroll<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        let inside = content()
+        return ScrollViewReader { p in
+            ScrollView { inside }
+                // what became of a clip is brought into view, as little as that takes
+                .onChange(of: clipNote) { _, says in
+                    if !says.isEmpty { DispatchQueue.main.async { withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .default) { p.scrollTo("clipNote") } } }
+                }
+                .onChange(of: marks.isEmpty) { _, none in if !none { withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .default) { p.scrollTo("timeline", anchor: .top) } } }
+        }
+    }
+
     private struct Named: Identifiable { let id: String }
 
     /// A round button that sits over the picture.
@@ -360,7 +374,7 @@ struct EnlargedScreen: View {
             Image(systemName: icon).font(.title3.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(.white.opacity(faint ? 0.8 : 1)).frame(width: 44, height: 44)
                 .background(.black.opacity(faint ? 0.35 : 0.45), in: .circle).contentShape(.circle)
         }
-            .accessibilityLabel(says)
+            .accessibilityLabel(says).accessibilityShowsLargeContentViewer { Label(says, systemImage: icon) }
     }
 
     private var header: some View {
@@ -371,7 +385,7 @@ struct EnlargedScreen: View {
         return HStack(spacing: tight ? 2 : 12) {
             if !filling {
                 Button { dismiss() } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: dot, height: dot).background(.white.opacity(0.12), in: .circle).frame(width: 44, height: 44).contentShape(.rect) }
-                    .accessibilityLabel("Back to all cameras").keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Back to all cameras").accessibilityShowsLargeContentViewer { Label("Back to all cameras", systemImage: "chevron.down") }.keyboardShortcut(.cancelAction)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(cam.name).font(.headline).lineLimit(2).minimumScaleFactor(0.7)
@@ -389,7 +403,7 @@ struct EnlargedScreen: View {
                     Image(systemName: sound ? "speaker.wave.2.fill" : "speaker.slash.fill").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: dot, height: dot)
                         .background(sound ? AnyShapeStyle(Color.solidTint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
                 }
-                .accessibilityLabel(sound ? "Sound is on. Turn it off" : "Sound is off. Turn it on")
+                .accessibilityLabel(sound ? "Sound is on. Turn it off" : "Sound is off. Turn it on").accessibilityShowsLargeContentViewer { Label(sound ? "Sound is on. Turn it off" : "Sound is off. Turn it on", systemImage: sound ? "speaker.wave.2.fill" : "speaker.slash.fill") }
                 if sound {
                     // the enhancer is switched like the speaker beside it; its amounts are on a button under the picture, which
                     // is there while it is on. The first time it is switched on the amounts are shown, so they are found.
@@ -400,7 +414,7 @@ struct EnlargedScreen: View {
                         Image(systemName: "waveform").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: dot, height: dot)
                             .background(enhanceOn ? AnyShapeStyle(Color.solidTint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
                     }
-                    .accessibilityLabel(enhanceOn ? "Sound enhancer is on. Turn it off" : "Sound enhancer is off. Turn it on")
+                    .accessibilityLabel(enhanceOn ? "Sound enhancer is on. Turn it off" : "Sound enhancer is off. Turn it on").accessibilityShowsLargeContentViewer { Label(enhanceOn ? "Sound enhancer is on. Turn it off" : "Sound enhancer is off. Turn it on", systemImage: "waveform") }
                     .sheet(isPresented: $enhancing) {
                         ScrollView { EnhancerPanel(camera: cam.id.uuidString, name: cam.name) }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
                             .presentationBackground(Color(uiColor: .secondarySystemBackground))
@@ -413,12 +427,12 @@ struct EnlargedScreen: View {
                         .background(pip.state.floating ? AnyShapeStyle(Color.solidTint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .disabled(!player.live && !pip.state.floating)
-                .accessibilityLabel(pip.state.floating ? "The camera is floating. Bring it back" : "Float the camera over other apps")
+                .accessibilityLabel(pip.state.floating ? "The camera is floating. Bring it back" : "Float the camera over other apps").accessibilityShowsLargeContentViewer { Label(pip.state.floating ? "The camera is floating. Bring it back" : "Float the camera over other apps", systemImage: pip.state.floating ? "pip.exit" : "pip.enter") }
                 .accessibilityHint(player.live || pip.state.floating ? "" : "Available once the camera is playing.")
             }
             if !filling {
                 Button { withAnimation { full = true; bare = false } } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: dot, height: dot).background(.white.opacity(0.12), in: .circle).frame(width: 44, height: 44).contentShape(.rect) }
-                    .accessibilityLabel("Fill the screen with the picture")
+                    .accessibilityLabel("Fill the screen with the picture").accessibilityShowsLargeContentViewer { Label("Fill the screen with the picture", systemImage: "arrow.up.left.and.arrow.down.right") }
             }
         }
     }
@@ -578,6 +592,18 @@ struct EnlargedScreen: View {
     @State private var scrubbing: Date?
     /// The strip's stretch of time, held still while the handle is dragged.
     @State private var dragWindow: (begin: Date, end: Date)?
+    /// The stretch of time an enlarged strip stays on while a clip is being marked, so that the two marks stand still
+    /// under the finger while the recording plays (see `holdStrip`).
+    @State private var stripHeld: (begin: Date, end: Date)?
+    /// The clip mark being dragged, and where it was when it was taken hold of.
+    @State private var trimming: ClipEdge?
+    @State private var trimFrom = 0.0
+    /// How far the finger had already gone when the mark was taken hold of: nothing, unless the other mark was being
+    /// dragged until then.
+    @State private var trimSlack: CGFloat = 0
+    @State private var trimOther = false
+    @GestureState private var gripStart = false
+    @GestureState private var gripEnd = false
     @State private var scrubPreview: UIImage?
     @State private var scrubPreviewAt: Date?
     @State private var scrubPreviewWork: DispatchWorkItem?
@@ -598,38 +624,60 @@ struct EnlargedScreen: View {
         let flow = [GridItem(.adaptive(minimum: cellMin), spacing: 8)]
         return VStack(spacing: 12) {
             if recorded {
+                Label("Enlarge the timeline to minutes", systemImage: "plus.magnifyingglass").font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8).id("timeline").padding(.top, -8).padding(.bottom, -4).accessibilityHidden(true)
                 Picker("Timeline zoom", selection: $scale) {
                     Text("Overview").tag(PlaybackScale.overview)
+                    Text("10 min").tag(PlaybackScale.tenMinutes)
                     Text("5 min").tag(PlaybackScale.fiveMinutes)
                     Text("1 min").tag(PlaybackScale.minute)
                 }
                 .pickerStyle(.segmented)
-                .accessibilityHint("Change the visible time span without moving playback")
+                .accessibilityHint("Shows more or less time. The picture stays where it is")
             }
             timeline
             // Each of these does two things at a touch: the timeline shows that much time, and the picture goes back
             // that far and plays. (They are buttons, not a picker, so that touching the one already chosen acts too.)
             // side by side while they fit, one under another when the text is set large
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { ForEach(EnlargedScreen.ranges, id: \.0) { h, label in rangeButton(h, label) } }
-                VStack(spacing: 8) { ForEach(EnlargedScreen.ranges, id: \.0) { h, label in rangeButton(h, label) } }
+            // (not while a clip is being marked: they would leave it, and the clip's own buttons need the room)
+            if marks.isEmpty || !recorded {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { ForEach(EnlargedScreen.ranges, id: \.0) { h, label in rangeButton(h, label) } }
+                    VStack(spacing: 8) { ForEach(EnlargedScreen.ranges, id: \.0) { h, label in rangeButton(h, label) } }
+                }
             }
             if !lookNote.isEmpty { Label(lookNote, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.yellow).frame(maxWidth: .infinity, alignment: .leading) }
             if recorded {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { liveButton; pauseButton; if canVary { speedMenu }; Spacer(minLength: 0); if canVary { stepButtons } }
+                    // (room is kept for the sign that a picture is being fetched, so that the row does not change under it)
+                    HStack(spacing: 10) { liveButton; pauseButton; if canVary { speedMenu() }; Spacer(minLength: canVary && !player.stepBusy ? 28 : 0); if canVary { stepButtons } }
+                    // a smaller phone: closer together and the speed without its symbol, still on one row
+                    HStack(spacing: 6) { liveButton; pauseButton; if canVary { speedMenu(symbol: false) }; Spacer(minLength: canVary && !player.stepBusy ? 28 : 0); if canVary { stepButtons } }
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 10) { liveButton; pauseButton; if canVary { speedMenu } }
+                        HStack(spacing: 10) { liveButton; pauseButton; if canVary { speedMenu() } }
                         if canVary { stepButtons }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // the largest text sizes: no more than two on a row, so that no word is broken
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) { liveButton; pauseButton }
+                        if canVary { speedMenu(); stepButtons }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if canVary, !player.stepNote.isEmpty {
                     Label(player.stepNote, systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                // Keep equal jumps opposite one another, even when only three buttons would fit.
-                skipPair(scale.step)
-                if scale != .minute { skipPair(scale == .fiveMinutes ? 60 : 600) }
+                // Equal jumps stand opposite one another: all on one row where they fit, else a row for each size of jump.
+                let far = scale == .minute ? nil : scale == .overview ? 600 : 60
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        if let far { skipButton(-far) }
+                        skipButton(-scale.step); skipButton(scale.step)
+                        if let far { skipButton(far) }
+                    }
+                    VStack(spacing: 12) { skipPair(scale.step); if let far { skipPair(far) } }
+                }
                 clipRow
             }
             // an exact moment, further back than the timeline shows
@@ -655,7 +703,10 @@ struct EnlargedScreen: View {
         .task(id: "\(playbackCamera.id) \(hours) \(scale) \(footageFrom())") {
             while !Task.isCancelled { askFootage(); try? await Task.sleep(nanoseconds: 60_000_000_000) }
         }
-        .onChange(of: scale) { _, _ in scrubbing = nil; dragWindow = nil }
+        .onChange(of: scale) { _, _ in endTrim(); scrubbing = nil; dragWindow = nil; holdStrip() }
+        // a drag of a clip mark that the system took away (a call, a scroll) ends like one let go of
+        .onChange(of: gripStart) { _, on in if !on { endTrim(.start) } }
+        .onChange(of: gripEnd) { _, on in if !on { endTrim(.end) } }
         // Played faster than it was recorded, a recording catches up with the present. From there it is the live
         // picture, at the pace things happen: said as that, not left looking like a recording at speed.
         .task(id: recorded && speed > 1) {
@@ -663,7 +714,7 @@ struct EnlargedScreen: View {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 if Task.isCancelled { return }
-                if recorded, speed > 1, pausedAt == nil, player.live, clipPlaying == nil, Date().timeIntervalSince(position(at: Date())) < 2.5 {
+                if recorded, speed > 1, pausedAt == nil, player.live, clipPlaying == nil, trimming == nil, scrubbing == nil, Date().timeIntervalSince(position(at: Date())) < 2.5 {
                     #if DEVTOOLS
                     DevTest.say(String(format: "caught up with the present at %gx: live picture", speed))
                     #endif
@@ -674,7 +725,7 @@ struct EnlargedScreen: View {
         .task(id: clipPlaying) { if let job = clipPlaying { await keepAsItPlays(job) } }
         // a clip saved as it plays can take ten minutes: the screen must not lock under it, which would end it early
         .onChange(of: clipPlaying != nil || clipFetching) { _, busy in holdScreen(busy) }
-        .onDisappear { scrubbing = nil; dragWindow = nil; holdScreen(false) }
+        .onDisappear { trimming = nil; scrubbing = nil; dragWindow = nil; holdScreen(false) }
     }
 
     // MARK: saving a stretch of the recording
@@ -684,21 +735,25 @@ struct EnlargedScreen: View {
         let flow = [GridItem(.adaptive(minimum: cellMin * 1.45), spacing: 8)]      // wide enough for a picture and two words
         let busy = clipFetching || clipSaving || clipPlaying != nil
         return VStack(alignment: .leading, spacing: 8) {
+            // (first, so that the buttons a mark brings with it do not come up under a finger on a length)
+            Text("Clip length").font(.footnote).foregroundStyle(.secondary).padding(.bottom, -3).accessibilityHidden(true)
+            lengthRow.disabled(busy)
             LazyVGrid(columns: flow, spacing: 8) {
                 Button { mark(start: true) } label: { clipLabel("Start Here", "arrow.left.to.line") }
                     .accessibilityLabel("Start the clip here").accessibilityHint("Marks the moment now playing as the start of a clip to save")
                 Button { mark(start: false) } label: { clipLabel("End Here", "arrow.right.to.line") }
                     .accessibilityLabel("End the clip here").accessibilityHint("Marks the moment now playing as the end of a clip to save")
                 if marks.length != nil {
-                    Button { saveClip() } label: { clipLabel("Save Clip", "square.and.arrow.down") }.tint(.accentColor)
+                    Button { saveClip() } label: { clipLabel("Save Clip", "square.and.arrow.down") }.buttonStyle(.borderedProminent).tint(Color.solidTint)
                         .accessibilityLabel("Save the clip to Photos")
                 }
                 if !marks.isEmpty {
-                    Button { marks.clear(); clipNote = "" } label: { clipLabel("Clear", "xmark") }.accessibilityLabel("Clear the clip marks")
+                    Button { marks.clear(); clipNote = ""; holdStrip() } label: { clipLabel("Clear", "xmark") }.accessibilityLabel("Clear the clip marks")
                 }
             }
             .buttonStyle(.bordered).font(.footnote).disabled(busy)
-            if !clipWords.isEmpty { Text(clipWords).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+            if let f = marks.from, let t = marks.to { edgeRow(f, t).disabled(busy) }
+            else if !clipWords.isEmpty { Text(clipWords).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
             if clipFetching {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -707,10 +762,10 @@ struct EnlargedScreen: View {
                     Button("Cancel") { ServerLink.shared.cancelDownload() }.font(.footnote).buttonStyle(.bordered).accessibilityLabel("Cancel fetching the clip")
                 }
             }
-            if !clipNote.isEmpty { Text(clipNote).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
-            // nothing marked and nothing to say: what the two buttons are for
+            if !clipNote.isEmpty { Text(clipNote).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).id("clipNote") }
+            // nothing marked and nothing to say: what the buttons are for
             if marks.isEmpty, clipNote.isEmpty, clipFile == nil, !busy {
-                Text("Mark a start and an end to save a clip.").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                Text("Mark a start and an end, or touch a length to make a clip that starts here.").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
             if let f = clipFile, !busy { ShareLink(item: f) { Label("Share the Clip", systemImage: "square.and.arrow.up") }.font(.footnote).buttonStyle(.bordered) }
         }
@@ -720,7 +775,106 @@ struct EnlargedScreen: View {
         Label(title, systemImage: icon).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, minHeight: 34)
     }
 
-    /// What is marked, in words: "Clip: 14:32:05 to 14:34:15 · 2 min 10 s".
+    /// The lengths a clip is most often wanted at, up to the ten minutes any recording can be saved at. One touch makes
+    /// the clip that long, from its start mark or from the moment now playing.
+    private static let lengths: [(Double, String)] = [(30, "30 s"), (60, "1 min"), (120, "2 min"), (300, "5 min"), (600, "10 min")]
+    private var lengthRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { lengthButtons }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: cellMin), spacing: 6)], spacing: 6) { lengthButtons }
+        }
+    }
+    private var lengthButtons: some View {
+        ForEach(EnlargedScreen.lengths, id: \.0) { n, label in
+            let on = marks.length.map { abs($0 - n) < 0.5 } ?? false
+            // (narrow sides, so that five stand side by side on a small phone)
+            Button { setLength(n) } label: {
+                Text(label).lineLimit(1).fixedSize().frame(maxWidth: .infinity, minHeight: 44).padding(.horizontal, 4)
+                    .background(on ? AnyShapeStyle(Color.solidTint) : AnyShapeStyle(.white.opacity(0.14)), in: .rect(cornerRadius: 10)).contentShape(.rect)
+            }
+            .buttonStyle(.plain).font(.footnote.weight(on ? .semibold : .regular))
+            .accessibilityLabel("Make the clip \(ClipMarks.words(n)) long")
+            .accessibilityInputLabels([ClipMarks.words(n), label, "Make the clip \(ClipMarks.words(n)) long"])
+            .accessibilityHint(marks.isEmpty ? "The clip starts at the moment now playing" : "")
+            .accessibilityAddTraits(on ? .isSelected : [])
+        }
+    }
+
+    /// Where the clip starts and ends, each a button that goes there, and how long it is. With VoiceOver a swipe up or
+    /// down moves that mark by a second, which is what dragging its handle does.
+    private func edgeRow(_ f: Double, _ t: Double) -> some View {
+        let length = Text(ClipMarks.words(t - f)).font(.footnote).foregroundStyle(.secondary).accessibilityLabel("The clip is \(ClipMarks.words(t - f)) long")
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { edgeButton(.start, f); Text("to").font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true); edgeButton(.end, t); Spacer(minLength: 4); length.lineLimit(1).fixedSize() }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) { edgeButton(.start, f); Text("to").font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true); edgeButton(.end, t) }
+                length
+            }
+            VStack(alignment: .leading, spacing: 8) { edgeButton(.start, f, whole: false); edgeButton(.end, t, whole: false); length }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func edgeButton(_ edge: ClipEdge, _ at: Double, whole: Bool = true) -> some View {
+        let words = EnlargedScreen.clock(Date(timeIntervalSince1970: at), now: Date())
+        return Button { goToMark(edge) } label: { Text(words).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).fixedSize(horizontal: whole, vertical: false).frame(minHeight: 30) }
+            .buttonStyle(.bordered).tint(.yellow).font(.footnote)
+            .accessibilityLabel(edge == .start ? "Start of the clip" : "End of the clip").accessibilityValue(words)
+            .accessibilityHint("Goes to that moment. Swipe up or down to move the mark by one second")
+            .accessibilityAdjustableAction { way in move(edge, to: at + (way == .increment ? 1 : -1)); clipNote = "" }
+            .accessibilityIdentifier(edge == .start ? "clipStart" : "clipEnd")
+    }
+
+    private func setLength(_ n: Double) {
+        let playing = position(at: Date()).timeIntervalSince1970
+        // marks left more than an hour away belong to something looked at before: the length is meant for what is seen now
+        if let t = marks.from ?? marks.to, abs(t - playing) > 3600 { marks.clear() }
+        marks.setLength(n, playing: playing, latest: Date().timeIntervalSince1970)
+        clipNote = (marks.length ?? n) < n - 0.5 ? "The clip ends at the present moment, so it is shorter than the length you chose." : ""
+        if scale == .overview { scale = .tenMinutes }
+        holdStrip()
+        Haptic.tap()
+        UIAccessibility.post(notification: .announcement, argument: clipNote.isEmpty ? clipWords : clipWords + ". " + clipNote)
+    }
+
+    private func move(_ edge: ClipEdge, to t: Double) {
+        if edge == .start { marks.moveStart(t) } else { marks.moveEnd(t, latest: Date().timeIntervalSince1970) }
+    }
+
+    /// Shows the picture at a mark. (Never the last moment before now, which would be the live picture.)
+    private func goToMark(_ edge: ClipEdge) {
+        guard let t = edge == .start ? marks.from : marks.to else { return }
+        lookWhen = Date(timeIntervalSince1970: min(t, Date().timeIntervalSince1970 - 2))
+        playRecorded()
+        holdStrip(playing: lookWhen)        // (the player still answers with the picture before, for a moment)
+    }
+
+    /// Settles which stretch of time an enlarged strip stays on while a clip is being marked.
+    private func holdStrip(playing: Date? = nil) {
+        guard scale != .overview, !marks.isEmpty else { stripHeld = nil; return }
+        let now = Date(), w = marks.window(span: scale.span(hours: hours), playing: (playing ?? position(at: now)).timeIntervalSince1970, now: now.timeIntervalSince1970)
+        stripHeld = (Date(timeIntervalSince1970: w.begin), Date(timeIntervalSince1970: w.end))
+    }
+
+    /// A clip mark was let go of: the picture goes to it, and a mark left at the edge of the strip gets room again.
+    /// (`of`: only when it is this mark that was held.) A mark that did not move leaves the picture as it is.
+    private func endTrim(_ of: ClipEdge? = nil) {
+        guard let edge = trimming, of == nil || of == edge else { return }
+        trimming = nil
+        trimOther = gripStart || gripEnd
+        let w = dragWindow
+        scrubPreviewWork?.cancel(); scrubPreviewWork = nil; scrubPreviewRequest = UUID()
+        scrubbing = nil; dragWindow = nil; scrubPreview = nil; scrubPreviewAt = nil
+        guard let t = edge == .start ? marks.from : marks.to, t != trimFrom else { return }
+        goToMark(edge)
+        UIAccessibility.post(notification: .announcement, argument: clipWords)
+        if let w {
+            let room = w.end.timeIntervalSince(w.begin) * 0.04, at = Date(timeIntervalSince1970: t)
+            if at.timeIntervalSince(w.begin) > room, w.end.timeIntervalSince(at) > room { stripHeld = w }
+        }
+    }
+
+    /// What is marked, in words: "Clip: 14:32:05 to 14:34:15 · 2 minutes 10 seconds".
     private var clipWords: String {
         let now = Date()
         func when(_ t: Double) -> String { EnlargedScreen.clock(Date(timeIntervalSince1970: t), now: now) }
@@ -732,10 +886,14 @@ struct EnlargedScreen: View {
 
     private func mark(start: Bool) {
         let t = position(at: Date()).timeIntervalSince1970
+        let fresh = marks.isEmpty
         if start { marks.markStart(t) } else { marks.markEnd(t) }
         clipNote = ""
+        // the first mark enlarges the timeline: over hours, the handles of a clip of minutes would lie on one another
+        if fresh, scale == .overview { scale = .tenMinutes }
+        holdStrip()
         Haptic.tap()
-        // said aloud too: the line under the buttons is all that otherwise shows a mark was made
+        // said aloud too: for someone who cannot see the mark appear
         UIAccessibility.post(notification: .announcement, argument: clipWords)
     }
 
@@ -745,6 +903,7 @@ struct EnlargedScreen: View {
         guard let f = marks.from, let t = marks.to else { clipNote = marks.problem(.played) ?? ""; return }
         if let p = marks.problem(.fetched) { clipNote = p; return }          // too short, or longer than either way allows
         clipNote = ""
+        PhotoShelf.savedAt = Date()
         if let old = clipFile { try? FileManager.default.removeItem(at: old) }      // the last clip's own copy; Photos has it
         clipFile = nil
         guard let s = lib.lookBackServer(playbackCamera), let id = s.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
@@ -896,7 +1055,58 @@ struct EnlargedScreen: View {
     }
 
     private func window(at now: Date) -> (begin: Date, end: Date) {
-        scale.window(hours: hours, position: position(at: now), now: now)
+        let at = position(at: now)
+        if scale != .overview, !marks.isEmpty, let h = stripHeld, at >= h.begin.addingTimeInterval(-1), at <= h.end.addingTimeInterval(1) { return h }
+        return scale.window(hours: hours, position: at, now: now)
+    }
+
+    /// The yellow handle of a clip mark, in the lane under the strip. It hangs outside the clip, so that the two of a
+    /// short clip do not cover each other, and is taken hold of without touching the white handle above it.
+    private func clipHandle(_ edge: ClipEdge, _ t: Double, _ w: CGFloat, _ begin: Date, _ end: Date) -> some View {
+        let span = end.timeIntervalSince(begin), x = w * CGFloat((t - begin.timeIntervalSince1970) / span), wide: CGFloat = 46
+        return Image(systemName: edge == .start ? "arrow.left.to.line" : "arrow.right.to.line").font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
+            .frame(width: wide - 4, height: 28)
+            .background(.yellow, in: UnevenRoundedRectangle(topLeadingRadius: edge == .start ? 8 : 0, bottomLeadingRadius: 8, bottomTrailingRadius: 8, topTrailingRadius: edge == .start ? 0 : 8))
+            .scaleEffect(trimming == edge ? 1.12 : 1, anchor: edge == .start ? .topTrailing : .topLeading)
+            .frame(width: wide, height: 44, alignment: edge == .start ? .topTrailing : .topLeading)
+            .contentShape(.rect)
+            .offset(x: handleAt(edge, x, w, wide, begin, span))
+            // measured on the screen, not on the handle, which moves along under the finger
+            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .updating(edge == .start ? $gripStart : $gripEnd) { _, on, _ in on = true }
+                .onChanged { v in
+                    if trimming == nil {
+                        // up or down is a scroll that happened to begin on the handle
+                        guard abs(v.translation.width) > abs(v.translation.height) else { return }
+                        trimSlack = trimOther ? v.translation.width : 0; trimOther = false
+                        trimming = edge; trimFrom = t; dragWindow = (begin, end); Haptic.tap()
+                    }
+                    guard trimming == edge else { return }
+                    let to = trimFrom + Double((v.translation.width - trimSlack) / max(w, 1)) * span
+                    move(edge, to: min(max(to.rounded(), begin.timeIntervalSince1970), end.timeIntervalSince1970))
+                    clipNote = ""
+                    if let m = edge == .start ? marks.from : marks.to {
+                        let at = Date(timeIntervalSince1970: m)
+                        if scrubbing != at { scrubbing = at; requestScrubPreview(at) }
+                    }
+                }
+                .onEnded { _ in endTrim(edge) })
+    }
+
+    /// Where a handle is drawn: outside the clip and never off the strip; and beside the other one, not on it, when a
+    /// short clip lies at an end of the strip.
+    private func handleAt(_ edge: ClipEdge, _ x: CGFloat, _ w: CGFloat, _ wide: CGFloat, _ begin: Date, _ span: Double) -> CGFloat {
+        guard let f = marks.from, let t = marks.to else { return edge == .start ? max(x - wide, 0) : min(x, w - wide) }
+        func at(_ m: Double) -> CGFloat { w * CGFloat((m - begin.timeIntervalSince1970) / span) }
+        var s = max(at(f) - wide, 0), e = min(at(t), w - wide)
+        if e < s + wide { if s == 0 { e = wide } else { s = e - wide } }
+        return edge == .start ? s : e
+    }
+
+    /// "14:32" (or "14:32:15" on the one-minute strip) under an enlarged strip's marks, without the AM or PM.
+    private func tickWords(_ d: Date) -> String {
+        let hm = Date.FormatStyle.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()
+        return d.formatted(scale == .minute ? hm.second() : hm)
     }
 
     private var timeline: some View {
@@ -909,94 +1119,152 @@ struct EnlargedScreen: View {
             let at = scrubbing ?? (recorded ? position(at: t.date) : t.date)
             let isLive = scrubbing == nil && !recorded
             let fraction = min(max(at.timeIntervalSince(begin) / span, 0), 1)
+            // enlarged to minutes, the strip is drawn larger too, with the time written under its marks
+            let large = recorded && scale != .overview, bar: CGFloat = large ? 14 : 8
             VStack(spacing: 4) {
-                HStack {
-                    // a picture stepped to is told apart from its neighbours by the hundredths of its second
-                    Text(isLive ? "Live" : EnlargedScreen.clock(at, now: t.date, hundredths: scrubbing == nil && pausedAt != nil && player.stepTime != nil))
-                        .font(.headline).monospacedDigit()
-                        .foregroundStyle(isLive ? Color.green : .white)
-                    Spacer()
-                    if scrubbing != nil { Text("Let go to see it").font(.caption).foregroundStyle(.secondary) }
-                    else if pausedAt != nil { Label("Paused", systemImage: "pause.fill").font(.caption).foregroundStyle(.secondary) }
-                }
-                if scrubbing != nil, let scrubPreview {
-                    HStack(spacing: 10) {
-                        Image(uiImage: scrubPreview).resizable().scaledToFit()
-                            .frame(maxWidth: 180, maxHeight: 102).clipShape(RoundedRectangle(cornerRadius: 8))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Recorded preview").font(.caption.weight(.semibold))
-                            if let scrubPreviewAt { Text(EnlargedScreen.clock(scrubPreviewAt, now: t.date)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
-                        }
-                        Spacer(minLength: 0)
+                VStack(spacing: 4) {
+                    // (one under the other at the largest text sizes; never by how long the words are, which change under a drag)
+                    (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())) {
+                        // a picture stepped to is told apart from its neighbours by the hundredths of its second
+                        Text(isLive ? "Live" : EnlargedScreen.clock(at, now: t.date, hundredths: scrubbing == nil && pausedAt != nil && player.stepTime != nil))
+                            .font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                            .foregroundStyle(isLive ? Color.green : .white)
+                        if !typeSize.isAccessibilitySize { Spacer() }
+                        if let trimming { Text((trimming == .start ? "Clip start" : "Clip end") + (marks.length.map { " · " + ClipMarks.words($0) } ?? "")).font(.caption.weight(.semibold)).foregroundStyle(.yellow).lineLimit(1).minimumScaleFactor(0.7) }
+                        else if scrubbing != nil { Text("Let go to see it").font(.caption).foregroundStyle(.secondary) }
+                        else if pausedAt != nil { Label("Paused", systemImage: "pause.fill").font(.caption).foregroundStyle(.secondary) }
+                        else if large, let n = marks.length { Text("Clip: " + ClipMarks.words(n)).font(.caption).foregroundStyle(.yellow).lineLimit(1).minimumScaleFactor(0.7) }
                     }
-                    .transition(.opacity)
-                }
-                GeometryReader { g in
-                    let w = g.size.width
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.14)).frame(height: 8)
-                        // where the server has recordings of this camera: brighter stretches, and the breaks left dim
-                        let parts = FootageBand.parts(footage, from: begin.timeIntervalSince1970, to: now.timeIntervalSince1970)
-                        ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
-                            Rectangle().fill(.white.opacity(0.3)).frame(width: max(w * CGFloat(p.length), 1), height: 8).offset(x: w * CGFloat(p.start))
-                        }
-                        // an hour mark for a short span, three-hourly for a long one
-                        ForEach(tickMarks(begin, now), id: \.self) { m in
-                            Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: 14)
-                                .offset(x: w * CGFloat(m.timeIntervalSince(begin) / span))
-                        }
-                        // the colour up to the handle: over the recorded stretches only when the server says where they
-                        // are, so a stretch with nothing recorded stays dim on both sides of the handle
-                        // (coloured right up to the handle only when the server does not say where it has footage)
-                        if footage.isEmpty {
-                            Capsule().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(fraction), 0), height: 8)
-                        } else {
-                            ForEach(Array(FootageBand.before(parts, upTo: fraction).enumerated()), id: \.offset) { _, p in
-                                Rectangle().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(p.length), 1), height: 8).offset(x: w * CGFloat(p.start))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if trimming == nil { scrubPicture(t.date) }
+                    GeometryReader { g in
+                        let w = g.size.width
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.white.opacity(0.14)).frame(height: bar)
+                            // where the server has recordings of this camera: brighter stretches, and the breaks left dim
+                            let parts = FootageBand.parts(footage, from: begin.timeIntervalSince1970, to: now.timeIntervalSince1970)
+                            ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
+                                Rectangle().fill(.white.opacity(0.3)).frame(width: max(w * CGFloat(p.length), 1), height: bar).offset(x: w * CGFloat(p.start))
                             }
+                            // an hour mark for a short span, three-hourly for a long one
+                            ForEach(tickMarks(begin, now), id: \.self) { m in
+                                Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: bar + (written(m) ? 14 : 6))
+                                    .offset(x: w * CGFloat(m.timeIntervalSince(begin) / span))
+                            }
+                            // the colour up to the handle: over the recorded stretches only when the server says where they
+                            // are, so a stretch with nothing recorded stays dim on both sides of the handle
+                            // (coloured right up to the handle only when the server does not say where it has footage)
+                            if footage.isEmpty {
+                                Capsule().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(fraction), 0), height: bar)
+                            } else {
+                                ForEach(Array(FootageBand.before(parts, upTo: fraction).enumerated()), id: \.offset) { _, p in
+                                    Rectangle().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(p.length), 1), height: bar).offset(x: w * CGFloat(p.start))
+                                }
+                            }
+                            // the stretch marked for saving, or the one mark put down so far
+                            if let b = marks.band(from: begin.timeIntervalSince1970, to: now.timeIntervalSince1970) {
+                                Rectangle().fill(.yellow.opacity(0.85)).frame(width: max(w * CGFloat(b.length), 3), height: bar).offset(x: w * CGFloat(b.start))
+                            } else if let x = marks.lone(from: begin.timeIntervalSince1970, to: now.timeIntervalSince1970) {
+                                Rectangle().fill(.yellow).frame(width: 2, height: bar + 10).offset(x: max(w * CGFloat(x) - 1, 0))
+                            }
+                            // each mark's line runs down to its handle in the lane below
+                            if large {
+                                ForEach(edges(begin, now), id: \.0) { _, t in
+                                    Rectangle().fill(.yellow).frame(width: 2, height: g.size.height / 2)
+                                        .offset(x: min(max(w * CGFloat((t - begin.timeIntervalSince1970) / span) - 1, 0), w - 2), y: g.size.height / 4)
+                                }
+                            }
+                            Circle().fill(isLive ? Color.green : Color.white).frame(width: 26, height: 26)
+                                .shadow(radius: 2).offset(x: min(max(w * CGFloat(fraction) - 13, 0), w - 26))
                         }
-                        // the stretch marked for saving, or the one mark put down so far
-                        if let b = marks.band(from: begin.timeIntervalSince1970, to: now.timeIntervalSince1970) {
-                            Rectangle().fill(.yellow.opacity(0.85)).frame(width: max(w * CGFloat(b.length), 3), height: 8).offset(x: w * CGFloat(b.start))
-                        } else if let x = marks.lone(from: begin.timeIntervalSince1970, to: now.timeIntervalSince1970) {
-                            Rectangle().fill(.yellow).frame(width: 2, height: 18).offset(x: max(w * CGFloat(x) - 1, 0))
-                        }
-                        Circle().fill(isLive ? Color.green : Color.white).frame(width: 26, height: 26)
-                            .shadow(radius: 2).offset(x: min(max(w * CGFloat(fraction) - 13, 0), w - 26))
+                        .frame(maxHeight: .infinity)
+                        .contentShape(.rect)
+                        // a touch must move a little before it is a drag, so a scroll that starts on the strip changes nothing
+                        .gesture(DragGesture(minimumDistance: 6)
+                            .onChanged { v in
+                                if dragWindow == nil { dragWindow = (begin, now) }
+                                let target = scale.target(fraction: Double(v.location.x / max(w, 1)), begin: begin, end: now)
+                                scrubbing = target
+                                requestScrubPreview(target)
+                            }
+                            .onEnded { v in
+                                let target = scale.target(fraction: Double(v.location.x / max(w, 1)), begin: begin, end: now)
+                                scrubPreviewWork?.cancel(); scrubPreviewWork = nil; scrubPreviewRequest = UUID()
+                                scrubbing = nil; dragWindow = nil; scrubPreview = nil; scrubPreviewAt = nil
+                                go(to: target)
+                            })
+                        .simultaneousGesture(SpatialTapGesture().onEnded { v in go(to: scale.target(fraction: Double(v.location.x / max(w, 1)), begin: begin, end: now)) })
                     }
-                    .frame(maxHeight: .infinity)
-                    .contentShape(.rect)
-                    // a touch must move a little before it is a drag, so a scroll that starts on the strip changes nothing
-                    .gesture(DragGesture(minimumDistance: 6)
-                        .onChanged { v in
-                            if dragWindow == nil { dragWindow = (begin, now) }
-                            let target = scale.target(fraction: Double(v.location.x / max(w, 1)), begin: begin, end: now)
-                            scrubbing = target
-                            requestScrubPreview(target)
-                        }
-                        .onEnded { v in
-                            let target = scale.target(fraction: Double(v.location.x / max(w, 1)), begin: begin, end: now)
-                            scrubPreviewWork?.cancel(); scrubPreviewWork = nil; scrubPreviewRequest = UUID()
-                            scrubbing = nil; dragWindow = nil; scrubPreview = nil; scrubPreviewAt = nil
-                            go(to: target)
-                        })
-                    .simultaneousGesture(SpatialTapGesture().onEnded { v in go(to: scale.target(fraction: Double(v.location.x / max(w, 1)), begin: begin, end: now)) })
+                    .frame(height: large ? 52 : 44)
                 }
-                .frame(height: 44)
-                HStack {
-                    Text(endpoint(begin, t.date)).font(.caption2).foregroundStyle(.secondary)
-                    Spacer()
-                    if !footage.isEmpty { Text("Brighter where there is a recording").font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7); Spacer() }
-                    Text(atEnd ? "Now" : endpoint(now, t.date)).font(.caption2).foregroundStyle(.secondary)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(marks.length != nil ? "Recording timeline. " + clipWords : "Recording timeline")
+                .accessibilityValue(isLive ? "Live" : EnlargedScreen.clock(at, now: t.date))
+                .accessibilityHint("Swipe up or down to move by \(Duration.seconds(scale.step).formatted(.units(width: .wide)))")
+                .accessibilityAdjustableAction { dir in skip(Double(dir == .increment ? scale.step : -scale.step)) }
+                .accessibilityFocused($timelineFocused)
+                if large, !edges(begin, now).isEmpty {
+                    GeometryReader { g in
+                        ZStack(alignment: .topLeading) {
+                            ForEach(edges(begin, now), id: \.0) { edge, t in clipHandle(edge, t, g.size.width, begin, now) }
+                        }
+                    }
+                    .frame(height: 44).padding(.top, -4).padding(.bottom, -8)
+                    .disabled(clipFetching || clipSaving || clipPlaying != nil)
+                    .accessibilityHidden(true)          // VoiceOver moves a mark with the times under the buttons
+                }
+                if large {
+                    GeometryReader { g in
+                        ForEach(tickMarks(begin, now).filter(written), id: \.self) { m in
+                            let x = g.size.width * CGFloat(m.timeIntervalSince(begin) / span)
+                            if x > 14, x < g.size.width - 14 { Text(tickWords(m)).font(.caption2).monospacedDigit().foregroundStyle(.secondary).fixedSize().position(x: x, y: 8) }
+                        }
+                    }
+                    .frame(height: 16).dynamicTypeSize(...DynamicTypeSize.large).accessibilityHidden(true)
+                }
+                // (an enlarged strip has the times written under its marks instead)
+                // (below the strip while a clip's handle is held, which would otherwise be pushed from under the finger)
+                if trimming != nil { scrubPicture(t.date) }
+                if !large || atEnd || !footage.isEmpty {
+                    HStack {
+                        if !large { Text(endpoint(begin, t.date)).font(.caption2).foregroundStyle(.secondary) }
+                        Spacer()
+                        if !footage.isEmpty { Text("Brighter where there is a recording").font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7); Spacer() }
+                        Text(atEnd ? "Now" : large ? "" : endpoint(now, t.date)).font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(marks.length != nil ? "Recording timeline. " + clipWords : "Recording timeline")
-            .accessibilityValue(isLive ? "Live" : EnlargedScreen.clock(at, now: t.date))
-            .accessibilityHint("Swipe up or down to move by \(Duration.seconds(scale.step).formatted(.units(width: .wide)))")
-            .accessibilityAdjustableAction { dir in skip(Double(dir == .increment ? scale.step : -scale.step)) }
-            .accessibilityFocused($timelineFocused)
         }
+    }
+
+    /// The recorded picture at the moment under the finger, small.
+    @ViewBuilder private func scrubPicture(_ now: Date) -> some View {
+        if scrubbing != nil, let scrubPreview {
+            HStack(spacing: 10) {
+                Image(uiImage: scrubPreview).resizable().scaledToFit()
+                    .frame(maxWidth: 180, maxHeight: 102).clipShape(RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Recorded preview").font(.caption.weight(.semibold))
+                    if let scrubPreviewAt { Text(EnlargedScreen.clock(scrubPreviewAt, now: now)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                }
+                Spacer(minLength: 0)
+            }
+            .transition(.opacity)
+        }
+    }
+
+    /// The clip marks that lie on the stretch of time shown.
+    private func edges(_ begin: Date, _ end: Date) -> [(ClipEdge, Double)] {
+        [(ClipEdge.start, marks.from), (.end, marks.to)].compactMap { e, t in
+            guard let t, t >= begin.timeIntervalSince1970 - 1, t <= end.timeIntervalSince1970 + 1 else { return nil }
+            return (e, t)
+        }
+    }
+
+    /// Whether an enlarged strip has the time written under this mark.
+    private func written(_ m: Date) -> Bool {
+        guard let every = scale.marks?.written else { return false }
+        return m.timeIntervalSince1970.truncatingRemainder(dividingBy: every) == 0
     }
 
     private func endpoint(_ time: Date, _ now: Date) -> String {
@@ -1004,8 +1272,7 @@ struct EnlargedScreen: View {
     }
 
     private func tickMarks(_ begin: Date, _ end: Date) -> [Date] {
-        if scale == .overview { return Self.marks(from: begin, to: end, every: hours > 6 ? 3 : 1) }
-        let interval: Double = scale == .minute ? 5 : 30
+        guard let interval = scale.marks?.every else { return Self.marks(from: begin, to: end, every: hours > 6 ? 3 : 1) }
         let first = ceil(begin.timeIntervalSince1970 / interval) * interval
         return stride(from: first, through: end.timeIntervalSince1970, by: interval).map { Date(timeIntervalSince1970: $0) }
     }
@@ -1068,9 +1335,9 @@ struct EnlargedScreen: View {
     private var liveButton: some View {
         Button {
             playLive()
-            // the button is gone once the camera is live: VoiceOver moves to the timeline, which then reads "Live"
-            if UIAccessibility.isVoiceOverRunning { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { timelineFocused = true } }
-        } label: { Label("Live", systemImage: "dot.radiowaves.left.and.right") }.buttonStyle(.borderedProminent).tint(Color.solidTint)
+            // the button is gone once the camera is live: VoiceOver (or Switch Control) moves to the timeline, which then reads "Live"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { timelineFocused = true }
+        } label: { Label("Live", systemImage: "dot.radiowaves.left.and.right").lineLimit(1).fixedSize() }.buttonStyle(.borderedProminent).tint(Color.solidTint)
     }
     private var pauseButton: some View {
         Button { if pausedAt == nil { pause() } else { resume() } } label: { Image(systemName: pausedAt == nil ? "pause.fill" : "play.fill").frame(minWidth: 22, minHeight: 22) }
@@ -1081,7 +1348,7 @@ struct EnlargedScreen: View {
     /// Whether the recording playing can go faster or slower and be stepped through: one a Camdwell server plays itself.
     private var canVary: Bool { timelineFixture || lib.variableSpeed(playbackCamera) }
 
-    private var speedMenu: some View {
+    private func speedMenu(symbol: Bool = true) -> some View {
         Menu {
             // sound has one speed: said where the speed is chosen, not found out afterwards
             Section("Sound plays at 1× only") {
@@ -1090,7 +1357,8 @@ struct EnlargedScreen: View {
                 }
             }
         } label: {
-            Label(PlaybackSpeed.label(speed), systemImage: "speedometer").monospacedDigit().lineLimit(1).fixedSize()
+            Group { if symbol { Label(PlaybackSpeed.label(speed), systemImage: "speedometer") } else { Text(PlaybackSpeed.label(speed)) } }
+                .monospacedDigit().lineLimit(1).fixedSize()
         }
         .buttonStyle(.bordered).disabled(clipBusy)
         .accessibilityLabel("Playback speed").accessibilityValue(PlaybackSpeed.spoken(speed))
@@ -1274,6 +1542,7 @@ struct EnlargedScreen: View {
 
     private func playLive() {
         fallback = nil
+        trimming = nil
         scale = .overview
         recorded = false; pausedAt = nil; lighter = false; fuller = false; asked += 1
         speed = 1; carryOnFrom = nil
@@ -1350,6 +1619,9 @@ struct EnlargedScreen: View {
         playRecorded()
     }
 }
+
+/// The two ends of a clip being marked.
+enum ClipEdge { case start, end }
 
 /// On-screen controls for a camera that can turn and zoom. Hold a button to move; let go to stop.
 struct PhonePTZPad: View {

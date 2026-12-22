@@ -79,14 +79,15 @@ struct LookBackStrip: View {
     @State private var clipSaving = false
 
     static let ranges = [(1, "1 Hour"), (6, "6 Hours"), (24, "24 Hours")]
-    static let zooms: [(PlaybackScale, String, String)] = [(.overview, "Overview", "The strip shows all the hours chosen."), (.fiveMinutes, "5 min", "The strip shows five minutes around the picture."),
+    static let zooms: [(PlaybackScale, String, String)] = [(.overview, "Overview", "The strip shows all the hours chosen."), (.tenMinutes, "10 min", "The strip shows ten minutes around the picture."),
+                                                           (.fiveMinutes, "5 min", "The strip shows five minutes around the picture."),
                                                            (.minute, "1 min", "The strip shows one minute around the picture.")]
 
     /// The jumps offered, to suit how closely the strip looks: minutes over hours, seconds over a minute.
     static func skips(_ scale: PlaybackScale) -> [Double] {
         switch scale {
         case .overview: return [-600, -60, 60, 600]
-        case .fiveMinutes: return [-60, -10, 10, 60]
+        case .tenMinutes, .fiveMinutes: return [-60, -10, 10, 60]
         case .minute: return [-10, 10]
         }
     }
@@ -133,10 +134,10 @@ struct LookBackStrip: View {
         }
         .onDisappear { endScrub() }
         #if DEVTOOLS
-        // `--dev-play` (see DevTest): "zoom 5", "zoom 1", "zoom 0"; "scrub 0.4" holds the handle at that share of the strip; "unscrub"
+        // `--dev-play` (see DevTest): "zoom 10", "zoom 5", "zoom 1", "zoom 0"; "scrub 0.4" holds the handle at that share of the strip; "unscrub"
         .onReceive(NotificationCenter.default.publisher(for: DevTest.playNote)) { n in
             guard let p = (n.object as? String)?.split(separator: " ").map(String.init), let what = p.first else { return }
-            if what == "zoom" { scale = p.last == "5" ? .fiveMinutes : p.last == "1" ? .minute : .overview }
+            if what == "zoom" { scale = p.last == "10" ? .tenMinutes : p.last == "5" ? .fiveMinutes : p.last == "1" ? .minute : .overview }
             if what == "scrub", let f = Double(p.last ?? "") {
                 let w = window(at: Date()); dragWindow = w
                 let to = (recorded ? scale : .overview).target(fraction: f, begin: w.begin, end: w.end)

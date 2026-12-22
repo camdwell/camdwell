@@ -113,5 +113,49 @@ final class ClipMarksTests: XCTestCase {
         XCTAssertEqual(FootageBand.spans(a, camera: "yard", kinds: ["small"]), [50...400])
         XCTAssertEqual(FootageBand.spans(a, camera: "yard", kinds: []), [])
     }
+
+    /// A mark moved by hand stops short of the other one and of the present, and never changes places with it.
+    func testMovingAMarkByHand() {
+        var m = ClipMarks(); m.markStart(1000); m.markEnd(1100)
+        m.moveStart(1050); XCTAssertEqual(m.from, 1050)
+        m.moveStart(2000); XCTAssertEqual(m.from, 1100 - ClipMarks.shortest); XCTAssertEqual(m.to, 1100)
+        m.moveEnd(500, latest: 5000); XCTAssertEqual(m.to, 1100); XCTAssertEqual(m.length, ClipMarks.shortest)
+        m.moveEnd(9000, latest: 5000); XCTAssertEqual(m.to, 5000)
+        var lone = ClipMarks(); lone.markStart(10); lone.moveStart(20); XCTAssertEqual(lone.from, 20); XCTAssertNil(lone.to)
+    }
+
+    /// A length keeps the start mark, runs up to a lone end mark, or starts at the moment playing; the present ends it.
+    func testChoosingALength() {
+        var none = ClipMarks(); none.setLength(60, playing: 1000, latest: 9000)
+        XCTAssertEqual(none.from, 1000); XCTAssertEqual(none.to, 1060)
+        none.setLength(600, playing: 4000, latest: 9000)
+        XCTAssertEqual(none.from, 1000); XCTAssertEqual(none.length, 600)
+        var end = ClipMarks(); end.markEnd(1000); end.setLength(120, playing: 3000, latest: 9000)
+        XCTAssertEqual(end.from, 880); XCTAssertEqual(end.to, 1000)
+        var late = ClipMarks(); late.setLength(300, playing: 1000, latest: 1030)
+        XCTAssertEqual(late.length, 30)
+        // ten minutes from a moment with a fraction of a second is not refused for a rounding
+        for x in stride(from: 1_766_000_000.137, to: 1_766_000_040, by: 0.731) {
+            var ten = ClipMarks(); ten.setLength(ClipMarks.longestPlayed, playing: x, latest: x + 5000)
+            XCTAssertNil(ten.problem(.played))
+        }
+    }
+
+    /// While a clip is marked the strip shows all of it when it fits, leaves room where the other mark will go, always
+    /// has the moment playing on it and never runs past the present.
+    func testStripWhileMarking() {
+        var m = ClipMarks(); m.markStart(1000)
+        XCTAssertEqual(m.window(span: 600, playing: 1000, now: 9000).begin, 940)
+        m.markEnd(1200)
+        let w = m.window(span: 600, playing: 1000, now: 9000)
+        XCTAssertEqual(w.begin, 800); XCTAssertEqual(w.end, 1400)
+        m.markEnd(1600)                                                         // exactly as long as the strip
+        XCTAssertEqual(m.window(span: 600, playing: 1000, now: 9000).begin, 1000)
+        XCTAssertEqual(m.window(span: 60, playing: 1000, now: 9000).begin, 970)  // too long for it: round the picture
+        XCTAssertEqual(m.window(span: 600, playing: 5000, now: 9000).begin, 4700)
+        XCTAssertEqual(m.window(span: 600, playing: 1600, now: 1600).end, 1600)
+        var e = ClipMarks(); e.markEnd(2000)
+        XCTAssertEqual(e.window(span: 600, playing: 2000, now: 9000).end, 2060)
+    }
 }
 #endif

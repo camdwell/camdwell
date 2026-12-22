@@ -7,7 +7,7 @@ extension Color {
     static let camdwellTint = Color(red: 0.47, green: 0.66, blue: 1.0)
     /// The accent as a filled background, deep enough for white words and symbols on it (5.5 to 1; the light accent gives 2.6).
     static let solidTint = Color(red: 0.16, green: 0.38, blue: 0.86)
-    /// The red of a removing button in a list, light enough to read on a dark row (5.2 to 1; the system's red gives 4.1).
+    /// The red of a Remove button in a list, light enough to read on a dark row (5.2 to 1; the system's red gives 4.1).
     static let readableRed = Color(red: 1.0, green: 0.45, blue: 0.42)
 }
 
@@ -24,7 +24,10 @@ struct CamdwellApp: App {
     /// The opening screen is shown once, when the app starts; not each time it comes back to the front.
     @State private var opening = true
 
-    init() { CamdwellApp.sweepTemporaryFiles() }
+    init() {
+        CamdwellApp.sweepTemporaryFiles()
+        Plus.shared.start()         // from the first moment: a purchase begun in the App Store may be what opened the app
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -90,6 +93,14 @@ struct RootView: View {
     @Environment(\.requestReview) private var requestReview
     /// Monitor mode: takes the buttons away while the wall is only being watched.
     @ObservedObject private var watch = Monitor.shared
+    /// A purchase begun in the App Store opens the purchase screen here, once the lock is open.
+    @ObservedObject private var plus = Plus.shared
+    @ObservedObject private var gate = Gate.shared
+    @AppStorage("lockOnOpen") private var lockOnOpen = false
+    @AppStorage("monitorMode") private var monitor = false
+    @State private var buying = false
+    /// Such a purchase is waiting for what is open to close.
+    @State private var purchaseWaits = false
 
     @AppStorage("tilesAcross") private var across = 0
     /// A phone's screen is too narrow for more than four tiles side by side to be read.
@@ -117,7 +128,7 @@ struct RootView: View {
                                 Button { text = lib.wall; renamingWall = true } label: { Label("Rename This Wall…", systemImage: "pencil") }
                             }
                             // a wall is there for as long as it has a camera on it, so a new one starts with a camera
-                            Button("For a new wall, touch and hold a camera and choose Move to Wall.") {}.disabled(true)
+                            Button("For a new wall, touch and hold a camera and choose Move to Another Wall.") {}.disabled(true)
                         } label: {
                             HStack(spacing: 5) { Text(lib.wall).font(.headline).lineLimit(1); Image(systemName: "chevron.down").font(.caption.weight(.bold)) }
                                 .foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 6).background(.white.opacity(0.12), in: .capsule)
@@ -148,7 +159,7 @@ struct RootView: View {
         }
         .statusBarHidden(watch.hidden)
         .persistentSystemOverlays(watch.hidden ? .hidden : .automatic)
-        .sheet(item: $panel) { p in
+        .sheet(item: $panel, onDismiss: showPurchase) { p in
             switch p {
             case .find: FindScreen(model: setup).lockCovered()
             case .stream: AddStreamScreen().lockCovered()
@@ -160,9 +171,12 @@ struct RootView: View {
             }).environmentObject(lib).lockCovered()
             }
         }
-        .fullScreenCover(item: $enlarged, onDismiss: { tick += 1; playbackStart = nil; maybeAskForRating() }) { cam in
+        .fullScreenCover(item: $enlarged, onDismiss: { tick += 1; playbackStart = nil; maybeAskForRating(); showPurchase() }) { cam in
             EnlargedPager(cam: lib.cameras.first { $0.id == cam.id } ?? cam, startAt: playbackStart)
         }
+        .sheet(isPresented: $buying) { PlusScreen().lockCovered() }
+        .onChange(of: plus.asked) { _, _ in takePurchase() }
+        .onChange(of: gate.locked) { _, _ in takePurchase() }
         .alert("Rename this wall", isPresented: $renamingWall) {
             TextField("Wall name", text: $text)
             Button("Rename") { lib.renameWall(lib.wall, to: text) }
@@ -175,12 +189,12 @@ struct RootView: View {
         .onChange(of: router.wall) { _, _ in takeRoute() }
         .onChange(of: router.camera) { _, _ in takeRoute() }
         // monitor mode leaves the wall as it is while something is open over it, and gives each wall its full turn
-        .onChange(of: panel != nil || enlarged != nil || renamingWall) { _, busy in watch.rootBusy = busy }
+        .onChange(of: panel != nil || enlarged != nil || renamingWall || buying) { _, busy in watch.rootBusy = busy }
         .onChange(of: lib.wall) { _, _ in watch.wallChanged() }
         .onAppear {
             Monitor.shared.start(lib: lib)
             takeRoute()          // a request that came before this view was there (the app was started by it) has no change to wait for
-            Plus.shared.start()
+            takePurchase()
             WidgetFeed.shared.start(lib: lib)
             RootView.syncServers(lib)
             #if DEVTOOLS
@@ -193,13 +207,13 @@ struct RootView: View {
     /// is closed first, and the camera is shown on the next turn of the run loop, once that has gone.
     private func takeRoute() {
         if let w = router.wall {
-            router.wall = nil; panel = nil; enlarged = nil
+            router.wall = nil; panel = nil; enlarged = nil; buying = false
             if lib.walls.contains(w) { lib.show(wall: w) }
         }
         if let id = router.camera {
             router.camera = nil
-            let busy = panel != nil || enlarged != nil
-            panel = nil; enlarged = nil
+            let busy = panel != nil || enlarged != nil || buying
+            panel = nil; enlarged = nil; buying = false
             guard let cam = lib.cameras.first(where: { $0.id == id }) else { return }
             lib.show(wall: lib.group(of: cam))
             guard Plus.shared.open || !lib.beyondFree(cam, free: Plus.freeCameras) else { return }
@@ -207,24 +221,48 @@ struct RootView: View {
         }
     }
 
+    /// A purchase was begun on Camdwell's page in the App Store: the purchase screen opens and carries it on. Not over
+    /// the lock, and what is open is closed first. (A purchase screen that is open already carries it on by itself; a
+    /// question open on the wall is waited for.)
+    private func takePurchase() {
+        guard plus.asked, plus.screens == 0, !buying, !(lockOnOpen && gate.locked) else { return }
+        if watch.wallBusy { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { takePurchase() }; return }
+        let open = panel != nil || enlarged != nil || renamingWall
+        purchaseWaits = true
+        panel = nil; enlarged = nil; renamingWall = false
+        // shown when what was open has gone (its onDismiss); the wait is for a question, which does not say so
+        if open { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { showPurchase() } } else { showPurchase() }
+    }
+
+    private func showPurchase() {
+        guard purchaseWaits else { return }
+        purchaseWaits = false
+        if plus.asked, plus.screens == 0, panel == nil, enlarged == nil, !(lockOnOpen && gate.locked) { buying = true }
+    }
+
     /// After one of the person's own cameras was watched large, asks for an App Store rating when ReviewAsk says it is
-    /// the moment: a few different days of use (two when a snapshot or a video was just saved), once per version,
-    /// months apart. Demonstration cameras do not count.
+    /// the moment: a few different days of use, once per version, months apart, and not soon after something was saved.
+    /// Demonstration cameras do not count.
     private func maybeAskForRating() {
-        let saved = PhotoShelf.savedLately
-        PhotoShelf.savedLately = false
         guard let cam = lastLarge, !Library.isDemo(cam) else { return }
         lastLarge = nil
         #if DEVTOOLS
         if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--dev") }) { return }
         #endif
+        // a moment after the wall is back, not while the large view is still closing; and by then nothing else may be open
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { askForRating() }
+    }
+
+    private func askForRating() {
+        let hold = PhotoShelf.savedAt.map { Date().timeIntervalSince($0) < ReviewAsk.quietAfterSaving } ?? false
+            || panel != nil || enlarged != nil || buying || renamingWall || watch.wallBusy || monitor || (lockOnOpen && gate.locked)
+            || UIApplication.shared.applicationState != .active
         let key = "reviewAsk"
         var ask = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(ReviewAsk.self, from: $0) } ?? ReviewAsk()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let now = ask.watched(day: ReviewAsk.day(Date()), version: version, saved: saved)
+        let now = ask.watched(day: ReviewAsk.day(Date()), version: version, hold: hold)
         if let d = try? JSONEncoder().encode(ask) { UserDefaults.standard.set(d, forKey: key) }
-        // a moment after the wall is back, not while the large view is still closing
-        if now { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { requestReview() } }
+        if now { requestReview() }
     }
 
     /// The walls are brought into step with each server: new cameras, removed ones, changed names.
@@ -286,7 +324,9 @@ struct WallScreen: View {
         let wall = lib.visible
         guard wall.indices.contains(index), let from = wall.firstIndex(where: { $0.id == cam.id }), from != index else { return }
         if index < from { lib.reorder(cam.id, before: wall[index].id) } else { lib.reorder(wall[index].id, before: cam.id) }
-        UIAccessibility.post(notification: .announcement, argument: "\(cam.name), place \(index + 1) of \(wall.count)")
+        // a moment later: VoiceOver reads the tile again as it moves, and would talk over this
+        let says = "\(cam.name), now \(index + 1) of \(wall.count) on this wall"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { UIAccessibility.post(notification: .announcement, argument: says) }
     }
     /// A camera signed in to on this device with its own login (not a stream by address, a demonstration or a server's camera).
     private func hasOwnLogin(_ cam: SavedCamera) -> Bool { cam.mainURL == nil && cam.server == nil }
@@ -308,7 +348,7 @@ struct WallScreen: View {
                                 if lib.group(of: cam) != "Home", !lib.walls.contains("Home") { Button("Home") { lib.move(cam, toWall: "Home") } }
                                 Divider()
                                 Button { text = ""; moving = cam } label: { Label("New Wall…", systemImage: "plus") }
-                            } label: { Label("Move to Wall", systemImage: "rectangle.grid.2x2") }
+                            } label: { Label("Move to Another Wall", systemImage: "rectangle.grid.2x2") }
                             if hasOwnLogin(cam) { Button { signing = cam } label: { Label("Change Login…", systemImage: "key") } }
                             if cam.mainURL != nil, cam.server == nil, !Library.isDemo(cam) {
                                 Button { steering = cam } label: { Label("Turn and Zoom…", systemImage: "arrow.up.and.down.and.arrow.left.and.right") }
@@ -342,7 +382,7 @@ struct WallScreen: View {
                             }
                             Button("Move to Another Wall") { rehoming = cam }
                             if hasOwnLogin(cam) { Button("Change Login") { signing = cam } }
-                            Button("Remove") { removing = cam }
+                            Button("Remove from Camdwell") { removing = cam }
                         }
                 }
             }

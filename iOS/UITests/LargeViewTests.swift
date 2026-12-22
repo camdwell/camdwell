@@ -45,6 +45,91 @@ final class LargeViewTests: XCTestCase {
         XCTAssertFalse(detail.exists)
     }
 
+    private func shot(_ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
+    }
+
+    /// A clip made with one touch of a length: the timeline enlarges to minutes, and dragging the end's handle, or a
+    /// swipe up on its time, moves that end only.
+    func testClipLengthsAndHandles() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--dev-demo", "--dev-enlarge", "0", "--dev-timeline"] + quiet
+        app.launch()
+        let hour = app.buttons["Look back 1 hour"]
+        XCTAssertTrue(hour.waitForExistence(timeout: 25))
+        hour.tap()
+        let two = app.buttons["Make the clip 2 minutes long"]
+        XCTAssertTrue(two.waitForExistence(timeout: 5))
+        while !two.isHittable { app.swipeUp() }
+        two.tap()
+        let start = app.buttons["clipStart"], end = app.buttons["clipEnd"]
+        XCTAssertTrue(end.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.segmentedControls.buttons["10 min"].isSelected)
+        XCTAssertTrue(app.staticTexts["The clip is 2 minutes long"].exists)
+        XCTAssertTrue(app.buttons["Save the clip to Photos"].isHittable, "the clip's buttons are not on screen with the timeline")
+        XCTAssertTrue(two.isHittable)
+        sleep(1)
+        shot("clip 2 min")
+        // the handle hangs under the strip, to the right of the clip's end (two of ten minutes, in the middle)
+        let picker = app.segmentedControls.firstMatch.frame, from = start.value as? String, to = end.value as? String
+        let strip = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Recording timeline'")).firstMatch.frame
+        let at = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: picker.minX + picker.width * 0.6 + 20, dy: strip.maxY + 16))
+        at.press(forDuration: 0.1, thenDragTo: at.withOffset(CGVector(dx: picker.width * 0.1, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertNotEqual(end.value as? String, to)
+        XCTAssertEqual(start.value as? String, from)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'The clip is 3 minutes' OR label BEGINSWITH 'The clip is 2 minutes 5'")).firstMatch.exists)
+        shot("clip end dragged")
+        app.buttons["Make the clip 10 minutes long"].tap()
+        XCTAssertTrue(app.staticTexts["The clip is 10 minutes long"].waitForExistence(timeout: 3))
+        shot("clip 10 min")
+        start.tap()
+        app.segmentedControls.buttons["1 min"].tap()
+        shot("clip start at 1 min")
+        app.buttons["Clear the clip marks"].tap()
+        XCTAssertFalse(end.exists)
+        app.segmentedControls.buttons["5 min"].tap()
+        shot("5 min, no clip")
+    }
+
+    /// At the largest text size nothing is wider than the screen, with a recording playing and a clip marked.
+    func testClipAtTheLargestTextSize() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--dev-demo", "--dev-enlarge", "0", "--dev-timeline", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] + quiet
+        app.launch()
+        let hour = app.buttons["Look back 1 hour"], wide = app.windows.firstMatch.frame
+        XCTAssertTrue(hour.waitForExistence(timeout: 25))
+        // moves the controls by hand, well below the picture, until the button can be touched
+        func show(_ b: XCUIElement) {
+            let low = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.995, dy: 0.93))      // (at the very edge, where nothing takes a drag)
+            for _ in 0..<14 where !(b.exists && b.isHittable && b.frame.maxY < wide.maxY - 20) {
+                low.press(forDuration: 0.05, thenDragTo: low.withOffset(CGVector(dx: 0, dy: -wide.height * 0.22)), withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
+            XCTAssertTrue(b.isHittable, "\(b) is out of reach")
+        }
+        func fits(_ b: XCUIElement) { XCTAssertTrue(b.frame.minX >= 0 && b.frame.maxX <= wide.maxX, "\(b.label): \(b.frame) in \(wide)") }
+        show(hour); hour.tap()
+        let live = app.buttons["Live"]
+        show(live); fits(live); fits(app.buttons["Pause the recording"])
+        XCTAssertLessThan(live.frame.height, 100, "Live is broken over several lines")
+        shot("largest: playing")
+        let two = app.buttons["Make the clip 2 minutes long"]
+        show(two); two.tap(); sleep(1)
+        shot("largest: strip")
+        for b in [app.buttons["clipStart"], app.buttons["clipEnd"]] { show(b); fits(b) }
+        shot("largest: times")
+    }
+
+    /// A purchase begun on Camdwell's App Store page opens the purchase screen, over whatever was open.
+    func testPurchaseBegunInTheAppStoreOpensItsScreen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--dev-demo", "--dev-enlarge", "0", "--dev-intent", "8"] + quiet
+        app.launch()
+        XCTAssertTrue(app.buttons["Restore an Earlier Purchase"].waitForExistence(timeout: 25))
+        shot("purchase screen")
+        app.buttons["Close"].tap()
+        XCTAssertTrue(wallIsBack(app))
+    }
+
     /// The speed menu and the two picture-step buttons beside Pause, on the demonstration's stand-in recording.
     func testSpeedMenuAndPictureSteps() {
         let app = XCUIApplication()

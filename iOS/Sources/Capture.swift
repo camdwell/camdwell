@@ -12,7 +12,9 @@ final class ClipWriter {
     private var began: Double?
     private var last = -1.0
     private(set) var seconds = 0.0
-    static let longest = 600.0
+    /// Ten minutes, and a little over: a marked stretch of ten minutes is kept from just before its start mark, and must
+    /// reach its end mark before the file is closed.
+    static let longest = 615.0
     private var audio: AVAssetWriterInput?
     private var audioAt: Double?
 
@@ -127,8 +129,12 @@ enum ClipTidy {
 
 /// Saving into the Photos library. Only permission to add is asked for: Camdwell never reads the library.
 enum PhotoShelf {
-    /// True once a snapshot or a video has gone into Photos, until the wall has looked at it: a good moment for the rating request.
-    @MainActor static var savedLately = false
+    /// When a snapshot or a video was last being saved: the rating request keeps away for a while after it. Kept, so
+    /// that it holds when the app is opened again within that while.
+    @MainActor static var savedAt: Date? {
+        get { UserDefaults.standard.object(forKey: "lastSaved") as? Date }
+        set { UserDefaults.standard.set(newValue, forKey: "lastSaved") }
+    }
     static func save(image: UIImage? = nil, video: URL? = nil, _ done: @escaping (String) -> Void) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
@@ -139,7 +145,7 @@ enum PhotoShelf {
                 if let image { PHAssetChangeRequest.creationRequestForAsset(from: image) }
                 if let video { PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: video) }
             }) { ok, error in
-                DispatchQueue.main.async { if ok { savedLately = true }; done(ok ? "Saved to Photos." : "Photos would not take it: \(error?.localizedDescription ?? "unknown reason").") }
+                DispatchQueue.main.async { if ok { savedAt = Date() }; done(ok ? "Saved to Photos." : "Photos would not take it: \(error?.localizedDescription ?? "unknown reason").") }
             }
         }
     }

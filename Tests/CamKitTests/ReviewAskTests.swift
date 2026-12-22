@@ -13,15 +13,15 @@ final class ReviewAskTests: XCTestCase {
         XCTAssertEqual(r.lastDay, 106)
     }
 
-    /// After a snapshot or a video was saved the ask comes on the second different day; the gap and the version still hold.
-    func testAsksSoonerAfterSaving() {
+    /// Held back (something was just saved, or something else is on screen), nothing is asked and nothing is used up:
+    /// the day still counts, and the next good moment asks.
+    func testHoldPutsTheAskOff() {
         var r = ReviewAsk()
-        XCTAssertFalse(r.watched(day: 100, version: "1.0.26", saved: true))
-        XCTAssertFalse(r.watched(day: 101, version: "1.0.26"))
-        XCTAssertTrue(r.watched(day: 101, version: "1.0.26", saved: true))
-        XCTAssertFalse(r.watched(day: 102, version: "1.0.26", saved: true))
-        XCTAssertFalse(r.watched(day: 110, version: "1.0.27", saved: true))
-        XCTAssertTrue(r.watched(day: 101 + ReviewAsk.gap, version: "1.0.27", saved: true))
+        for d in 100...103 { XCTAssertFalse(r.watched(day: d, version: "1.0.26", hold: true)) }
+        XCTAssertEqual(r.days, [100, 101, 102, 103])
+        XCTAssertNil(r.lastVersion)
+        XCTAssertTrue(r.watched(day: 103, version: "1.0.26"))
+        XCTAssertFalse(r.watched(day: 104, version: "1.0.26"))
     }
 
     /// Once asked, the same version never asks again, and a new version waits out the gap.

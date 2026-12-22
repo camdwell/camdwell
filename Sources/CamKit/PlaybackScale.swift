@@ -2,19 +2,35 @@ import Foundation
 
 /// Zoom changes the time shown, never the position requested from the recorder.
 public enum PlaybackScale: CaseIterable {
-    case overview, fiveMinutes, minute
+    case overview, tenMinutes, fiveMinutes, minute
 
     public var step: Int {
-        switch self { case .overview: return 60; case .fiveMinutes, .minute: return 10 }
+        switch self { case .overview: return 60; case .tenMinutes, .fiveMinutes, .minute: return 10 }
+    }
+
+    /// How much time the strip shows, in seconds.
+    public func span(hours: Int) -> TimeInterval {
+        switch self {
+        case .overview: return Double(hours) * 3600
+        case .tenMinutes: return 600
+        case .fiveMinutes: return 300
+        case .minute: return 60
+        }
+    }
+
+    /// Seconds between the marks on an enlarged strip, and between those that have their time written under them.
+    /// nil for the overview, which marks whole hours.
+    public var marks: (every: Double, written: Double)? {
+        switch self {
+        case .overview: return nil
+        case .tenMinutes: return (60, 120)
+        case .fiveMinutes: return (30, 60)
+        case .minute: return (5, 15)
+        }
     }
 
     public func window(hours: Int, position: Date, now: Date) -> (begin: Date, end: Date) {
-        let span: TimeInterval
-        switch self {
-        case .overview: span = Double(hours) * 3600
-        case .fiveMinutes: span = 300
-        case .minute: span = 60
-        }
+        let span = span(hours: hours)
         let end = min(position.addingTimeInterval(span / 2), now)
         return (end.addingTimeInterval(-span), end)
     }

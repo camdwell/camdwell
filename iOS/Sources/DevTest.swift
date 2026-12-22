@@ -235,6 +235,8 @@ enum DevTest {
         }
         // `--dev-plus locked|unlocked`: pretends the purchase is on sale and not bought, or bought. `--dev-demo`: adds the
         // demonstration cameras. `--dev-panel plus` is not needed: a locked tile opens the purchase screen.
+        // `--dev-intent <seconds>`: as if a purchase had been begun on Camdwell's App Store page that long after the start
+        if let t = arg("--dev-intent").flatMap({ Double($0) }) { DispatchQueue.main.asyncAfter(deadline: .now() + t) { Plus.shared.asked = true } }
         if let p = arg("--dev-plus") {
             DispatchQueue.main.async { Plus.pretend = p; Plus.shared.objectWillChange.send() }
         }

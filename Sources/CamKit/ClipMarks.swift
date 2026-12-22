@@ -32,6 +32,37 @@ public struct ClipMarks: Equatable {
 
     public mutating func clear() { from = nil; to = nil }
 
+    /// Moves the start mark by hand. It stops just short of the end mark and never passes it, so the mark being
+    /// moved stays the one that was taken hold of.
+    public mutating func moveStart(_ t: Double) { from = min(t, to.map { $0 - Self.shortest } ?? t) }
+
+    /// Moves the end mark by hand: never before the start mark, nor past `latest` (the present).
+    public mutating func moveEnd(_ t: Double, latest: Double) {
+        let t = min(t, latest)
+        to = max(t, from.map { $0 + Self.shortest } ?? t)
+    }
+
+    /// Makes the stretch `n` seconds long. The start mark stays where it is; with only an end mark the stretch runs
+    /// up to that; with neither it starts at `playing`. It is cut short at `latest` (the present).
+    public mutating func setLength(_ n: Double, playing: Double, latest: Double) {
+        if from == nil, let t = to { from = t - n; return }
+        let f = from ?? playing
+        from = f; to = max(min(f + n, latest), f)
+    }
+
+    /// The stretch of time an enlarged strip of `span` seconds should show while a clip is being marked: the whole
+    /// clip with room on both sides when it fits, or a lone mark with the room on the side the other mark will go.
+    /// The moment `playing` is always on the strip, and the strip never runs past `now`.
+    public func window(span: Double, playing: Double, now: Double) -> (begin: Double, end: Double) {
+        var begin = playing - span / 2
+        if let f = from, let t = to { if t - f <= span + 0.5 { begin = (f + t) / 2 - span / 2 } }
+        else if let f = from { begin = f - span * 0.1 }
+        else if let t = to { begin = t + span * 0.1 - span }
+        if playing < begin - 0.5 || playing > begin + span + 0.5 { begin = playing - span / 2 }
+        let end = min(begin + span, now)
+        return (end - span, end)
+    }
+
     /// Nothing is marked.
     public var isEmpty: Bool { from == nil && to == nil }
 
@@ -44,12 +75,13 @@ public struct ClipMarks: Equatable {
     /// Why the stretch cannot be saved that way, in words for the person; nil when it can.
     public func problem(_ way: Way) -> String? {
         guard let n = length else { return from == nil ? "Mark where the clip starts." : "Mark where the clip ends." }
-        if n < Self.shortest { return "The two marks are too close together. Move one of them." }
+        // (a hair's breadth is let through: two moments that far from 1970 cannot be told apart more finely)
+        if n < Self.shortest - 0.01 { return "The two marks are too close together. Move one of them." }
         switch way {
         case .fetched:
-            return n > Self.longestFetched ? "A clip can be an hour long at most. Move a mark closer to the other." : nil
+            return n > Self.longestFetched + 0.01 ? "A clip can be an hour long at most. Move a mark closer to the other." : nil
         case .played:
-            return n > Self.longestPlayed
+            return n > Self.longestPlayed + 0.01
                 ? "This recording is saved as it plays, so a clip can be ten minutes long at most. Move a mark closer to the other." : nil
         }
     }
