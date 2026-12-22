@@ -58,6 +58,8 @@ struct EnlargedScreen: View {
     /// Moves to the next camera on the wall (1) or the one before (-1).
     var step: (Int) -> Void = { _ in }
     @StateObject private var player = LivePlayer()
+    /// VoiceOver is put on the timeline when the Live button is used: the button goes away with the recording.
+    @AccessibilityFocusState private var timelineFocused: Bool
     /// This camera in a floating window over other apps.
     @StateObject private var pip = PiP()
     @AppStorage("pipAuto") private var pipAuto = false
@@ -993,6 +995,7 @@ struct EnlargedScreen: View {
             .accessibilityValue(isLive ? "Live" : EnlargedScreen.clock(at, now: t.date))
             .accessibilityHint("Swipe up or down to move by \(Duration.seconds(scale.step).formatted(.units(width: .wide)))")
             .accessibilityAdjustableAction { dir in skip(Double(dir == .increment ? scale.step : -scale.step)) }
+            .accessibilityFocused($timelineFocused)
         }
     }
 
@@ -1062,7 +1065,13 @@ struct EnlargedScreen: View {
         while d <= b { if d >= a { out.append(d) }; d = d.addingTimeInterval(Double(h) * 3600) }
         return out
     }
-    private var liveButton: some View { Button { playLive() } label: { Label("Live", systemImage: "dot.radiowaves.left.and.right") }.buttonStyle(.borderedProminent).tint(Color.solidTint) }
+    private var liveButton: some View {
+        Button {
+            playLive()
+            // the button is gone once the camera is live: VoiceOver moves to the timeline, which then reads "Live"
+            if UIAccessibility.isVoiceOverRunning { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { timelineFocused = true } }
+        } label: { Label("Live", systemImage: "dot.radiowaves.left.and.right") }.buttonStyle(.borderedProminent).tint(Color.solidTint)
+    }
     private var pauseButton: some View {
         Button { if pausedAt == nil { pause() } else { resume() } } label: { Image(systemName: pausedAt == nil ? "pause.fill" : "play.fill").frame(minWidth: 22, minHeight: 22) }
             .buttonStyle(.bordered).accessibilityLabel(pausedAt == nil ? "Pause the recording" : "Play the recording on")

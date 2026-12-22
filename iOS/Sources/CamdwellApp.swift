@@ -264,6 +264,8 @@ struct WallScreen: View {
     @State private var renaming: SavedCamera?
     @State private var moving: SavedCamera?
     @State private var removing: SavedCamera?
+    /// VoiceOver's "Move to Another Wall": the camera whose new wall is being asked for.
+    @State private var rehoming: SavedCamera?
     @State private var steering: SavedCamera?
     @State private var signing: SavedCamera?
     @State private var buying = false
@@ -271,7 +273,7 @@ struct WallScreen: View {
     @State private var text = ""
     @ObservedObject private var watch = Monitor.shared
     /// A question or a panel of this wall's is open (monitor mode then leaves the wall as it is).
-    private var busy: Bool { renaming != nil || moving != nil || removing != nil || steering != nil || signing != nil || buying }
+    private var busy: Bool { renaming != nil || moving != nil || rehoming != nil || removing != nil || steering != nil || signing != nil || buying }
     /// How many tiles sit side by side; 0 lets the width of the screen decide.
     @AppStorage("tilesAcross") private var across = 0
     private var columns: [GridItem] {
@@ -329,17 +331,17 @@ struct WallScreen: View {
                         .accessibilityHint(locked(cam) ? "Opens Camdwell Plus, which shows more than \(Plus.freeCameras) cameras" : "Opens this camera large")
                         .accessibilityAddTraits(.isButton)
                         // what the touch-and-hold menu offers, for VoiceOver users, who cannot reach it
+                        // (a short list in the order of use: one "Move to Another Wall" asks which wall, however many there are)
                         .accessibilityActions {
-                            Button("Rename") { text = cam.name; renaming = cam }
-                            ForEach(lib.walls.filter { $0 != lib.group(of: cam) }, id: \.self) { w in Button("Move to \(w)") { lib.move(cam, toWall: w) } }
-                            Button("Move to New Wall") { text = ""; moving = cam }
-                            if hasOwnLogin(cam) { Button("Change Login") { signing = cam } }
                             if cam.mainURL != nil, cam.server == nil, !Library.isDemo(cam) { Button("Turn and Zoom") { steering = cam } }
+                            Button("Rename") { text = cam.name; renaming = cam }
                             // the order of the wall, which is otherwise changed by picking a tile up and dropping it
                             if let i = lib.visible.firstIndex(where: { $0.id == cam.id }) {
                                 if i > 0 { Button("Earlier on This Wall") { place(cam, at: i - 1) } }
                                 if i < lib.visible.count - 1 { Button("Later on This Wall") { place(cam, at: i + 1) } }
                             }
+                            Button("Move to Another Wall") { rehoming = cam }
+                            if hasOwnLogin(cam) { Button("Change Login") { signing = cam } }
                             Button("Remove") { removing = cam }
                         }
                 }
@@ -377,6 +379,15 @@ struct WallScreen: View {
             Button("Move") { if let c = moving, !text.trimmingCharacters(in: .whitespaces).isEmpty { lib.move(c, toWall: text) }; moving = nil }
             Button("Cancel", role: .cancel) { moving = nil }
         } message: { Text("The camera moves to it. A wall is there for as long as it has a camera on it.") }
+        .confirmationDialog("Move \(rehoming?.name ?? "this camera") to which wall?", isPresented: Binding(get: { rehoming != nil }, set: { if !$0 { rehoming = nil } }), titleVisibility: .visible) {
+            if let c = rehoming {
+                ForEach(lib.walls.filter { $0 != lib.group(of: c) }, id: \.self) { w in Button(w) { lib.move(c, toWall: w); rehoming = nil } }
+                if lib.group(of: c) != "Home", !lib.walls.contains("Home") { Button("Home") { lib.move(c, toWall: "Home"); rehoming = nil } }
+                // the question for the name comes once this one has gone
+                Button("New Wall…") { rehoming = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { text = ""; moving = c } }
+            }
+            Button("Cancel", role: .cancel) { rehoming = nil }
+        }
         .confirmationDialog("Remove \(removing?.name ?? "this camera") from Camdwell?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let c = removing { lib.remove(c) }; removing = nil }
             Button("Cancel", role: .cancel) { removing = nil }
