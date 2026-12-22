@@ -57,8 +57,8 @@ struct FindScreen: View {
         Form {
             if !model.note.isEmpty { Section { Label(model.note, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) } }
             Section {
-                TextField("User name", text: $model.user).textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.username)
-                SecureField("Password", text: $model.password).textContentType(.password)
+                TextField("User name", text: $model.user).textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.username).accessibilityLabel("User name")
+                SecureField("Password", text: $model.password).textContentType(.password).accessibilityLabel("Password")
                 Button { model.connect() } label: {
                     HStack { Text(model.phase == .connecting ? "Signing in…" : "Sign In to the Selected Cameras"); if model.phase == .connecting { Spacer(); ProgressView() } }
                 }
@@ -86,7 +86,7 @@ struct FindScreen: View {
             } header: { Text(model.rows.isEmpty ? "Found" : "Found \(model.rows.count)") }
             Section {
                 HStack {
-                    TextField("192.168.1.50", text: $model.manualIP).keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
+                    TextField("192.168.1.50", text: $model.manualIP).keyboardType(.numbersAndPunctuation).autocorrectionDisabled().accessibilityLabel("Camera address")
                     Button("Add") { model.addManual() }.disabled(ipValue(model.manualIP.trimmingCharacters(in: .whitespaces)) == nil)
                 }
                 Button("Look Again") { model.scan() }.disabled(model.phase == .connecting)
@@ -135,7 +135,7 @@ struct ReviewScreen: View {
                             Toggle("", isOn: Binding(get: { model.wanted(row.device.ip, i) }, set: { model.want(row.device.ip, i, $0) })).labelsHidden()
                                 .accessibilityLabel("Add picture \(i + 1)")
                             TextField(lib.proposedName(row.device, row.details!, picture: i), text: Binding(get: { model.names[row.device.ip]?[i] ?? "" }, set: { model.names[row.device.ip, default: [:]][i] = $0 }))
-                                .disabled(!model.wanted(row.device.ip, i))
+                                .disabled(!model.wanted(row.device.ip, i)).accessibilityLabel("Name of picture \(i + 1)")
                         }
                     }
                 } header: { Text(FindScreen.title(row.device) + " · " + row.device.ip) } footer: {
@@ -159,7 +159,7 @@ struct WallField: View {
     @Binding var wall: String
     var body: some View {
         HStack {
-            TextField("Home", text: $wall)
+            TextField("Home", text: $wall).accessibilityLabel("Wall name")
             Menu {
                 ForEach(lib.walls.contains("Home") ? lib.walls : ["Home"] + lib.walls, id: \.self) { w in Button(w) { wall = w } }
             } label: { Image(systemName: "chevron.up.chevron.down").frame(width: 44, height: 44) }
@@ -186,8 +186,8 @@ struct ChangeLoginForm: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("User name", text: $user).textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.username)
-                    SecureField("Password", text: $password).textContentType(.password)
+                    TextField("User name", text: $user).textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.username).accessibilityLabel("User name")
+                    SecureField("Password", text: $password).textContentType(.password).accessibilityLabel("Password")
                 } header: { Text("Login for \(cam.name)") } footer: {
                     Text("The login of the camera or recorder at \(cam.ip). Camdwell asks it at most twice; cameras lock after a few wrong passwords, so check it before trying again.")
                 }
@@ -257,13 +257,14 @@ struct AddStreamScreen: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section { TextField("Name, for example Front Gate", text: $name) }
+                Section { TextField("Name, for example Front Gate", text: $name).accessibilityLabel("Camera name") }
                 Section {
-                    TextField("rtsp://192.168.1.50:554/stream1", text: $main).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    TextField("Lighter stream for the wall (optional)", text: $sub).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    TextField("rtsp://192.168.1.50:554/stream1", text: $main).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).accessibilityLabel("Stream address")
+                    TextField("Lighter stream (optional)", text: $sub).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                        .accessibilityLabel("Lighter stream address for the wall, optional")
                 } header: { Text("Stream address") } footer: {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("For a camera or relay whose stream address you know. A login can be written into the address (rtsp://user:password@…); it is then kept in this app's own files on this device, not in the Keychain. If the password has an @ or # in it, write them as %40 and %23 (and / as %2F, ? as %3F).")
+                        Text("For a camera or relay whose stream address you know. The second line is for its lighter stream, which the wall then uses. A login can be written into the address (rtsp://user:password@…); it is then kept in this app's own files on this device, not in the Keychain. If the password has an @ or # in it, write them as %40 and %23 (and / as %2F, ? as %3F).")
                         if let why { Text(why).foregroundStyle(.orange) }
                     }
                 }
@@ -350,7 +351,7 @@ struct SettingsScreen: View {
                     }
                 } footer: { Text("Camdwell is free for up to \(Plus.freeCameras) cameras. Camdwell Plus, bought once, shows as many as you have.") }
                 Section {
-                    if lib.hasDemo { Button(role: .destructive) { lib.removeDemo() } label: { Label("Remove the Demonstration Cameras", systemImage: "trash") } }
+                    if lib.hasDemo { Button(role: .destructive) { lib.removeDemo() } label: { Label("Remove the Demonstration Cameras", systemImage: "trash").foregroundStyle(Color.readableRed) } }
                     else { Button { lib.addDemo(); dismiss() } label: { Label("Add Demonstration Cameras", systemImage: "play.rectangle") } }
                 } footer: { Text("Six sample pictures that ship inside the app, for trying Camdwell without a camera. They do not count towards the free four.") }
                 Section {
@@ -386,13 +387,14 @@ struct SettingsScreen: View {
                     }
                 }
                 Section {
-                    Button(role: .destructive) { confirmRemove = true } label: { Label("Remove All Cameras", systemImage: "trash") }.disabled(lib.cameras.isEmpty)
+                    Button(role: .destructive) { confirmRemove = true } label: { Label("Remove All Cameras", systemImage: "trash").foregroundStyle(lib.cameras.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.readableRed)) }.disabled(lib.cameras.isEmpty)
                 }
                 Section {
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                     Link(destination: URL(string: "https://camdwell.com/support.html")!) { Label("Help and Support", systemImage: "questionmark.circle") }
                     Link(destination: URL(string: "https://camdwell.com/privacy.html")!) { Label("Privacy", systemImage: "hand.raised") }
                     Link(destination: URL(string: "https://camdwell.com")!) { Label("camdwell.com", systemImage: "safari") }
+                        .accessibilityLabel("Camdwell website").accessibilityInputLabels(["camdwell.com", "Camdwell website"])
                 } footer: { Text("Camdwell talks only to your cameras and recorders, and to your own Camdwell server if you set one up. No account, and nothing is sent to anyone else. Nothing is recorded on this device, except the latest picture of each camera that has a Home Screen widget.") }
             }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
@@ -466,8 +468,8 @@ struct RecorderLoginScreen: View {
     var body: some View {
         Form {
             Section {
-                TextField("User name", text: $user).textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.username)
-                SecureField("Password", text: $password).textContentType(.password)
+                TextField("User name", text: $user).textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.username).accessibilityLabel("User name")
+                SecureField("Password", text: $password).textContentType(.password).accessibilityLabel("Password")
             } footer: { Text("The login of the recorder at \(host). Camdwell asks the recorder once whether it accepts it; a recorder locks an account after a few wrong passwords, so check it before trying again.") }
             Section {
                 Button { save() } label: { HStack { Text(checking ? "Asking the recorder…" : "Save"); if checking { Spacer(); ProgressView() } } }
@@ -476,7 +478,7 @@ struct RecorderLoginScreen: View {
             }
             if lib.recorders.contains(where: { $0.host == host && $0.saved }) {
                 Section {
-                    Button("Remove This Login", role: .destructive) { confirmRemove = true }
+                    Button("Remove This Login", role: .destructive) { confirmRemove = true }.foregroundStyle(Color.readableRed)
                         .confirmationDialog("Remove this recorder's login from this device?", isPresented: $confirmRemove, titleVisibility: .visible) {
                             Button("Remove", role: .destructive) { lib.removeNVRLogin(host: host); password = ""; good = true; outcome = "Removed from this device." }
                             Button("Cancel", role: .cancel) {}
@@ -540,15 +542,15 @@ struct ServerScreen: View {
     var body: some View {
         Form {
             Section {
-                TextField("camdwell.example.net", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                SecureField("The server's password", text: $password).textContentType(.password)
+                TextField("camdwell.example.net", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).accessibilityLabel("Server address")
+                SecureField("The server's password", text: $password).textContentType(.password).accessibilityLabel("The server's password")
             } header: { Text("Server") } footer: {
                 Text("The address you open the server's page at, and the password you sign in to that page with. The password is kept in this device's Keychain. A wrong password is not tried again by itself: the server shuts out sign-ins for five minutes after five wrong ones.")
             }
             Section {
                 DisclosureGroup("Cloudflare Access", isExpanded: $advanced) {
-                    TextField("Client ID", text: $accessID).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("Client secret", text: $accessSecret)
+                    TextField("Client ID", text: $accessID).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("Client ID")
+                    SecureField("Client secret", text: $accessSecret).accessibilityLabel("Client secret")
                 }
             } header: { Text("Advanced") } footer: {
                 if advanced {
@@ -565,7 +567,7 @@ struct ServerScreen: View {
                     ForEach(lib.servers, id: \.self) { s in
                         LabeledContent(URL(string: s)?.host ?? s, value: ServerScreen.count(lib.cameras.filter { $0.server == s }.count))
                     }
-                    Button(role: .destructive) { confirmRemove = true } label: { Label("Remove the Server's Cameras", systemImage: "trash") }
+                    Button(role: .destructive) { confirmRemove = true } label: { Label("Remove the Server's Cameras", systemImage: "trash").foregroundStyle(Color.readableRed) }
                 } header: { Text("Set up") }
             }
         }

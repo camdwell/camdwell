@@ -41,7 +41,7 @@ struct LockScreen: View {
             VStack(spacing: 18) {
                 Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(.tint).accessibilityHidden(true)
                 Text("Camdwell is locked").font(.title2.weight(.semibold))
-                Button { gate.unlock() } label: { Text("Unlock").frame(maxWidth: 220) }.buttonStyle(.borderedProminent).controlSize(.large)
+                Button { gate.unlock() } label: { Text("Unlock").frame(maxWidth: 220) }.buttonStyle(.borderedProminent).tint(Color.solidTint).controlSize(.large)
             }
             .foregroundStyle(.white).padding(24)
         }

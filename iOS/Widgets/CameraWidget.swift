@@ -135,7 +135,7 @@ struct CameraWidgetView: View {
 
     private func words(name: String, line: String, lock: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Image(systemName: lock ? "lock.fill" : "video.fill").font(.title3).foregroundStyle(Color(red: 0.42, green: 0.62, blue: 1.0))
+            Image(systemName: lock ? "lock.fill" : "video.fill").font(.title3).foregroundStyle(Color(red: 0.47, green: 0.66, blue: 1.0))
                 .widgetAccentable().accessibilityHidden(true)
             Spacer(minLength: 0)
             Text(name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(.white).widgetAccentable()

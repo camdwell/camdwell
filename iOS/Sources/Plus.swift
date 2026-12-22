@@ -124,7 +124,7 @@ struct PlusScreen: View {
                         Label("Camdwell Plus is unlocked on this Apple account.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                     } else if let p = plus.product {
                         Button { plus.buy() } label: { HStack { Text(plus.busy ? "Talking to the App Store…" : "Unlock for \(p.displayPrice)"); if plus.busy { ProgressView() } }.frame(maxWidth: .infinity) }
-                            .buttonStyle(.borderedProminent).controlSize(.large).disabled(plus.busy)
+                            .buttonStyle(.borderedProminent).tint(Color.solidTint).controlSize(.large).disabled(plus.busy)
                     } else {
                         Text("The App Store has not answered with the price yet. Check the connection and try again.").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         Button { plus.again() } label: { HStack { Text(plus.loading ? "Asking the App Store…" : "Try Again"); if plus.loading { ProgressView() } }.frame(maxWidth: .infinity) }

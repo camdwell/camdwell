@@ -50,6 +50,7 @@ struct EnlargedScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var vertical
     @Environment(\.horizontalSizeClass) private var horizontal
+    @Environment(\.dynamicTypeSize) private var typeSize
     let cam: SavedCamera
     let startAt: Date?
     /// The picture fills the screen because its button was pressed (a phone held upright, or a tablet).
@@ -162,7 +163,7 @@ struct EnlargedScreen: View {
                         HStack {
                             Text(streamWords).font(.caption.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                                 .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(.black.opacity(0.45), in: .capsule)
+                                .background(.black.opacity(0.6), in: .capsule)
                                 .accessibilityLabel("Stream: \(streamWords)")
                             Spacer(minLength: 0)
                         }
@@ -354,7 +355,7 @@ struct EnlargedScreen: View {
     /// A round button that sits over the picture.
     private func round(_ icon: String, _ says: String, faint: Bool = false, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Image(systemName: icon).font(.title3.weight(.semibold)).foregroundStyle(.white.opacity(faint ? 0.8 : 1)).frame(width: 44, height: 44)
+            Image(systemName: icon).font(.title3.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(.white.opacity(faint ? 0.8 : 1)).frame(width: 44, height: 44)
                 .background(.black.opacity(faint ? 0.35 : 0.45), in: .circle).contentShape(.circle)
         }
             .accessibilityLabel(says)
@@ -367,7 +368,7 @@ struct EnlargedScreen: View {
         let dot: CGFloat = tight ? 40 : 44
         return HStack(spacing: tight ? 2 : 12) {
             if !filling {
-                Button { dismiss() } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)).frame(width: dot, height: dot).background(.white.opacity(0.12), in: .circle).frame(width: 44, height: 44).contentShape(.rect) }
+                Button { dismiss() } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: dot, height: dot).background(.white.opacity(0.12), in: .circle).frame(width: 44, height: 44).contentShape(.rect) }
                     .accessibilityLabel("Back to all cameras").keyboardShortcut(.cancelAction)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -375,7 +376,7 @@ struct EnlargedScreen: View {
                 let a = EnlargedScreen.about(cam)
                 if !a.isEmpty { Text(a).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                 if !streamWords.isEmpty {
-                    Text(streamWords).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(streamWords).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).minimumScaleFactor(0.8)
                         .accessibilityLabel("Stream: \(streamWords)")
                 }
             }
@@ -383,8 +384,8 @@ struct EnlargedScreen: View {
             Spacer()
             if player.hasSound {
                 Button { sound.toggle() } label: {
-                    Image(systemName: sound ? "speaker.wave.2.fill" : "speaker.slash.fill").font(.title3).frame(width: dot, height: dot)
-                        .background(sound ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
+                    Image(systemName: sound ? "speaker.wave.2.fill" : "speaker.slash.fill").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: dot, height: dot)
+                        .background(sound ? AnyShapeStyle(Color.solidTint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .accessibilityLabel(sound ? "Sound is on. Turn it off" : "Sound is off. Turn it on")
                 if sound {
@@ -394,26 +395,27 @@ struct EnlargedScreen: View {
                         enhanceOn.toggle()
                         if enhanceOn, !enhanceShown { enhanceShown = true; enhancing = true }
                     } label: {
-                        Image(systemName: "waveform").font(.title3).frame(width: dot, height: dot)
-                            .background(enhanceOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
+                        Image(systemName: "waveform").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: dot, height: dot)
+                            .background(enhanceOn ? AnyShapeStyle(Color.solidTint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
                     }
                     .accessibilityLabel(enhanceOn ? "Sound enhancer is on. Turn it off" : "Sound enhancer is off. Turn it on")
                     .sheet(isPresented: $enhancing) {
                         ScrollView { EnhancerPanel(camera: cam.id.uuidString, name: cam.name) }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+                            .presentationBackground(Color(uiColor: .secondarySystemBackground))
                     }
                 }
             }
             if PiP.supported {
                 Button { pip.toggle() } label: {
-                    Image(systemName: pip.state.floating ? "pip.exit" : "pip.enter").font(.title3).frame(width: dot, height: dot)
-                        .background(pip.state.floating ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
+                    Image(systemName: pip.state.floating ? "pip.exit" : "pip.enter").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: dot, height: dot)
+                        .background(pip.state.floating ? AnyShapeStyle(Color.solidTint) : AnyShapeStyle(.white.opacity(0.12)), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .disabled(!player.live && !pip.state.floating)
                 .accessibilityLabel(pip.state.floating ? "The camera is floating. Bring it back" : "Float the camera over other apps")
                 .accessibilityHint(player.live || pip.state.floating ? "" : "Available once the camera is playing.")
             }
             if !filling {
-                Button { withAnimation { full = true; bare = false } } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.title3).frame(width: dot, height: dot).background(.white.opacity(0.12), in: .circle).frame(width: 44, height: 44).contentShape(.rect) }
+                Button { withAnimation { full = true; bare = false } } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: dot, height: dot).background(.white.opacity(0.12), in: .circle).frame(width: 44, height: 44).contentShape(.rect) }
                     .accessibilityLabel("Fill the screen with the picture")
             }
         }
@@ -483,7 +485,7 @@ struct EnlargedScreen: View {
         let on = (chosenHD ? "hd" : "sd") == kind
         let b = Button { pref = kind; swap() } label: { Text(label).fontWeight(.semibold).frame(minWidth: 44, minHeight: 34) }
         if on {
-            b.buttonStyle(.borderedProminent).accessibilityLabel(label).accessibilityAddTraits(.isSelected)
+            b.buttonStyle(.borderedProminent).tint(Color.solidTint).accessibilityLabel(label).accessibilityAddTraits(.isSelected)
                 .accessibilityHint("HD is the camera's full-quality stream. SD is its lighter one, which uses less data.")
         } else {
             b.buttonStyle(.bordered).accessibilityLabel(label)
@@ -501,7 +503,7 @@ struct EnlargedScreen: View {
                 HStack(spacing: 10) {
                     Button { player.retry() } label: { Label("Try Again", systemImage: "arrow.clockwise") }.buttonStyle(.bordered)
                     if !recorded, player.halted, cam.mainURL == nil, cam.server == nil {
-                        Button { signing = true } label: { Label("Change Login…", systemImage: "key") }.buttonStyle(.borderedProminent)
+                        Button { signing = true } label: { Label("Change Login…", systemImage: "key") }.buttonStyle(.borderedProminent).tint(Color.solidTint)
                     }
                 }
                 .font(.footnote)
@@ -1060,7 +1062,7 @@ struct EnlargedScreen: View {
         while d <= b { if d >= a { out.append(d) }; d = d.addingTimeInterval(Double(h) * 3600) }
         return out
     }
-    private var liveButton: some View { Button { playLive() } label: { Label("Live", systemImage: "dot.radiowaves.left.and.right") }.buttonStyle(.borderedProminent) }
+    private var liveButton: some View { Button { playLive() } label: { Label("Live", systemImage: "dot.radiowaves.left.and.right") }.buttonStyle(.borderedProminent).tint(Color.solidTint) }
     private var pauseButton: some View {
         Button { if pausedAt == nil { pause() } else { resume() } } label: { Image(systemName: pausedAt == nil ? "pause.fill" : "play.fill").frame(minWidth: 22, minHeight: 22) }
             .buttonStyle(.bordered).accessibilityLabel(pausedAt == nil ? "Pause the recording" : "Play the recording on")
@@ -1111,7 +1113,7 @@ struct EnlargedScreen: View {
     }
     private var picker: some View { DatePicker("Time to look back to", selection: $lookWhen, in: ...Date()).labelsHidden() }
     // its own tint: the white one of the section around it would make it white on white
-    private var playButton: some View { Button("Play") { playRecorded() }.buttonStyle(.borderedProminent).tint(.accentColor) }
+    private var playButton: some View { Button("Play") { playRecorded() }.buttonStyle(.borderedProminent).tint(Color.solidTint) }
 
     /// Where in the recording the picture is at a given moment.
     private func position(at now: Date) -> Date {

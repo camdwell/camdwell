@@ -185,4 +185,20 @@ final class LargeViewTests: XCTestCase {
             XCTAssertGreaterThan(b, 12, "the picture is black with the phone \(name)")
         }
     }
+
+    /// Every field of Add a Stream has a name of its own and keeps it once something is typed: VoiceOver reads the
+    /// name and then the text, where a field named only by its grey example loses the name at the first letter.
+    func testAddAStreamFieldsKeepTheirNames() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--dev-demo", "--dev-panel", "stream"] + quiet
+        app.launch()
+        let name = app.textFields["Camera name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.textFields["Stream address"].exists)
+        XCTAssertTrue(app.textFields["Lighter stream address for the wall, optional"].exists)
+        XCTAssertTrue(app.textFields["Wall name"].exists)
+        name.tap(); name.typeText("Gate")
+        XCTAssertTrue(app.textFields["Camera name"].exists)
+        XCTAssertEqual(app.textFields["Camera name"].value as? String, "Gate")
+    }
 }

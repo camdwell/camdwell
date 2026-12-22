@@ -248,9 +248,9 @@ struct EnhancerPanel: View {
     private func amount(_ title: String, _ what: String, _ path: WritableKeyPath<EnhancerSettings, Double>) -> some View {
         let v = Binding<Double>(get: { s[keyPath: path] }, set: { s[keyPath: path] = $0; s.save(for: camera); own = true })
         return VStack(alignment: .leading, spacing: 2) {
-            HStack { Text(title); Spacer(); Text("\(Int((v.wrappedValue * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary) }
+            HStack { Text(title).fixedSize(horizontal: false, vertical: true); Spacer(); Text("\(Int((v.wrappedValue * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary) }
             Slider(value: v, in: 0...1).accessibilityLabel(title).accessibilityValue("\(Int((v.wrappedValue * 100).rounded())) percent")
-            Text(what).font(.caption).foregroundStyle(.secondary)
+            Text(what).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

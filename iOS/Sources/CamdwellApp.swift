@@ -2,6 +2,15 @@ import SwiftUI
 import StoreKit
 import CamKit
 
+extension Color {
+    /// The accent: links, switches and words on the dark screens. Light enough to read on the grey glass of a toolbar button (4.7 to 1).
+    static let camdwellTint = Color(red: 0.47, green: 0.66, blue: 1.0)
+    /// The accent as a filled background, deep enough for white words and symbols on it (5.5 to 1; the light accent gives 2.6).
+    static let solidTint = Color(red: 0.16, green: 0.38, blue: 0.86)
+    /// The red of a removing button in a list, light enough to read on a dark row (5.2 to 1; the system's red gives 4.1).
+    static let readableRed = Color(red: 1.0, green: 0.45, blue: 0.42)
+}
+
 @main
 struct CamdwellApp: App {
     @StateObject private var lib = Library()
@@ -28,7 +37,7 @@ struct CamdwellApp: App {
                 .overlay { if opening { SplashScreen { opening = false } } }
                 .lockCovered()
                 .preferredColorScheme(.dark)
-                .tint(Color(red: 0.42, green: 0.62, blue: 1.0))
+                .tint(Color.camdwellTint)
         }
         .onChange(of: phase) { _, now in
             // with the lock switched on, leaving the app locks it; coming back asks for Face ID, Touch ID or the passcode
@@ -230,7 +239,7 @@ struct WelcomeView: View {
             Text("Welcome to Camdwell").font(.title.weight(.semibold))
             Text("Camdwell finds the cameras on your network and shows them all on one screen. It talks only to your cameras, and to your own Camdwell server if you set one up.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 420)
-            Button { panel = .find } label: { Text("Find My Cameras").frame(maxWidth: 260) }.buttonStyle(.borderedProminent).controlSize(.large)
+            Button { panel = .find } label: { Text("Find My Cameras").frame(maxWidth: 260) }.buttonStyle(.borderedProminent).tint(Color.solidTint).controlSize(.large)
             Button { panel = .stream } label: { Text("Add a Stream by Address").frame(minHeight: 44) }
             Button { lib.addDemo() } label: { Text("Try the Demonstration Cameras").frame(minHeight: 44) }
             Text("Your device will ask to let Camdwell find devices on your local network. Choose Allow, or it cannot see your cameras.")
@@ -267,6 +276,13 @@ struct WallScreen: View {
     }
 
     private func locked(_ cam: SavedCamera) -> Bool { !plus.open && lib.beyondFree(cam, free: Plus.freeCameras) }
+    /// Moves a tile one place along its wall, for VoiceOver and Switch Control, and says where it now is.
+    private func place(_ cam: SavedCamera, at index: Int) {
+        let wall = lib.visible
+        guard wall.indices.contains(index), let from = wall.firstIndex(where: { $0.id == cam.id }), from != index else { return }
+        if index < from { lib.reorder(cam.id, before: wall[index].id) } else { lib.reorder(wall[index].id, before: cam.id) }
+        UIAccessibility.post(notification: .announcement, argument: "\(cam.name), place \(index + 1) of \(wall.count)")
+    }
     /// A camera signed in to on this device with its own login (not a stream by address, a demonstration or a server's camera).
     private func hasOwnLogin(_ cam: SavedCamera) -> Bool { cam.mainURL == nil && cam.server == nil }
 
@@ -315,6 +331,12 @@ struct WallScreen: View {
                             ForEach(lib.walls.filter { $0 != lib.group(of: cam) }, id: \.self) { w in Button("Move to \(w)") { lib.move(cam, toWall: w) } }
                             Button("Move to New Wall") { text = ""; moving = cam }
                             if hasOwnLogin(cam) { Button("Change Login") { signing = cam } }
+                            if cam.mainURL != nil, cam.server == nil, !Library.isDemo(cam) { Button("Turn and Zoom") { steering = cam } }
+                            // the order of the wall, which is otherwise changed by picking a tile up and dropping it
+                            if let i = lib.visible.firstIndex(where: { $0.id == cam.id }) {
+                                if i > 0 { Button("Earlier on This Wall") { place(cam, at: i - 1) } }
+                                if i < lib.visible.count - 1 { Button("Later on This Wall") { place(cam, at: i + 1) } }
+                            }
                             Button("Remove") { removing = cam }
                         }
                 }
@@ -392,7 +414,7 @@ struct WallTile: View {
                 ZStack(alignment: .bottomLeading) {
                     Color.black
                     Text(cam.name).font(.caption2.weight(.semibold)).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(.black.opacity(0.55), in: .capsule).foregroundStyle(.white).padding(8)
+                        .background(.black.opacity(0.7), in: .capsule).foregroundStyle(.white).padding(8)
                 }
                 .clipShape(.rect(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.15), lineWidth: 1))
             }
@@ -430,7 +452,7 @@ struct TileView: View {
                 let w = waiting ?? player.status
                 if !w.isEmpty {
                     Label(w, systemImage: "stop.circle").font(.caption).foregroundStyle(.white).multilineTextAlignment(.center)
-                        .padding(.horizontal, 12).padding(.vertical, 7).background(.black.opacity(0.55), in: .capsule).padding(.horizontal, 12)
+                        .padding(.horizontal, 12).padding(.vertical, 7).background(.black.opacity(0.7), in: .capsule).padding(.horizontal, 12)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else if !player.live, !player.keeping {
@@ -454,7 +476,7 @@ struct TileView: View {
                     Text(cam.name).font((width == .regular ? Font.caption : .caption2).weight(.semibold)).lineLimit(1).truncationMode(.middle)
                 }
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(.black.opacity(0.55), in: .capsule).foregroundStyle(.white).padding(8)
+                    .background(.black.opacity(0.7), in: .capsule).foregroundStyle(.white).padding(8)
             }
         }
         .clipShape(.rect(cornerRadius: large ? 0 : 10))
