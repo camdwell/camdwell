@@ -208,8 +208,11 @@ struct RootView: View {
     }
 
     /// After one of the person's own cameras was watched large, asks for an App Store rating when ReviewAsk says it is
-    /// the moment: a few different days of use, once per version, months apart. Demonstration cameras do not count.
+    /// the moment: a few different days of use (two when a snapshot or a video was just saved), once per version,
+    /// months apart. Demonstration cameras do not count.
     private func maybeAskForRating() {
+        let saved = PhotoShelf.savedLately
+        PhotoShelf.savedLately = false
         guard let cam = lastLarge, !Library.isDemo(cam) else { return }
         lastLarge = nil
         #if DEVTOOLS
@@ -218,7 +221,7 @@ struct RootView: View {
         let key = "reviewAsk"
         var ask = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(ReviewAsk.self, from: $0) } ?? ReviewAsk()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let now = ask.watched(day: ReviewAsk.day(Date()), version: version)
+        let now = ask.watched(day: ReviewAsk.day(Date()), version: version, saved: saved)
         if let d = try? JSONEncoder().encode(ask) { UserDefaults.standard.set(d, forKey: key) }
         // a moment after the wall is back, not while the large view is still closing
         if now { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { requestReview() } }

@@ -127,6 +127,8 @@ enum ClipTidy {
 
 /// Saving into the Photos library. Only permission to add is asked for: Camdwell never reads the library.
 enum PhotoShelf {
+    /// True once a snapshot or a video has gone into Photos, until the wall has looked at it: a good moment for the rating request.
+    @MainActor static var savedLately = false
     static func save(image: UIImage? = nil, video: URL? = nil, _ done: @escaping (String) -> Void) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
@@ -137,7 +139,7 @@ enum PhotoShelf {
                 if let image { PHAssetChangeRequest.creationRequestForAsset(from: image) }
                 if let video { PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: video) }
             }) { ok, error in
-                DispatchQueue.main.async { done(ok ? "Saved to Photos." : "Photos would not take it: \(error?.localizedDescription ?? "unknown reason").") }
+                DispatchQueue.main.async { if ok { savedLately = true }; done(ok ? "Saved to Photos." : "Photos would not take it: \(error?.localizedDescription ?? "unknown reason").") }
             }
         }
     }

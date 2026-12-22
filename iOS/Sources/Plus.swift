@@ -24,6 +24,7 @@ import StoreKit
     /// App Store has never shown the product to (a test build before the product exists) is not held to it.
     @AppStorage("plusOffered") private var offered = false
     private var updates: Task<Void, Never>?
+    private var intents: Task<Void, Never>?
 
     #if DEVTOOLS
     /// Set by the tests: "locked", "unlocked", or nil for the real state.
@@ -42,6 +43,15 @@ import StoreKit
         guard updates == nil else { return }
         updates = Task { for await t in Transaction.updates { if case .verified(let v) = t { await v.finish() }; await self.refresh() } }
         Task { await self.refresh(); await self.load() }       // what is owned first: asking for the price can wait on the network
+        // a purchase begun on Camdwell's page in the App Store (where Camdwell Plus can be shown by itself) opens the app
+        // and is finished here, the same way as one begun on the purchase screen
+        intents = Task {
+            for await intent in PurchaseIntent.intents where intent.product.id == Plus.productID {
+                self.product = intent.product; self.offered = true
+                await self.refresh()
+                if !self.unlocked { self.buy() }
+            }
+        }
     }
 
     private func load() async {
