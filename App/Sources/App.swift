@@ -546,6 +546,8 @@ struct EnlargedView: View {
     @State private var lighter = false
     /// Looking back through the recorder: true while recorded footage (not the live picture) is on screen.
     @State private var recorded = false
+    /// A handle on the look-back strip is being dragged: the return to live waits until it is let go.
+    @State private var stripDragged = false
     @State private var showLookBack = false
     @State private var lookWhen = Date().addingTimeInterval(-300)
     /// When the recorder's footage now playing began to show: with `lookWhen` this tells where in it the picture is.
@@ -726,7 +728,7 @@ struct EnlargedView: View {
                 LookBackStrip(cam: cam, server: lib.lookBackServer(source), recorded: recorded, player: player, canVary: canVary,
                               paused: pausedAt != nil, speed: speed, position: position(at:),
                               play: { lookWhen = $0; playRecorded() }, live: { playLive() },
-                              pause: { if pausedAt == nil { pause() } else { resume() } }, setSpeed: setSpeed, step: stepPicture)
+                              pause: { if pausedAt == nil { pause() } else { resume() } }, setSpeed: setSpeed, step: stepPicture, dragging: $stripDragged)
                     .padding(.horizontal, 14).padding(.vertical, 4)
             }
             if cam.ptzProfile != nil, cam.ptzService != nil {
@@ -777,7 +779,7 @@ struct EnlargedView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 if Task.isCancelled { return }
-                if recorded, speed > 1, pausedAt == nil, player.live, Date().timeIntervalSince(position(at: Date())) < 2.5 { playLive(); return }
+                if recorded, !stripDragged, speed > 1, pausedAt == nil, player.live, Date().timeIntervalSince(position(at: Date())) < 2.5 { playLive(); return }
             }
         }
         .onChange(of: recorded) { _, on in WallCommands.shared.lookingBack = on }

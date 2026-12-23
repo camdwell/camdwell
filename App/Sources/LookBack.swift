@@ -20,9 +20,12 @@ enum LookBackRequest {
     }
 }
 
+/// The two ends of a clip marked on the strip.
+enum ClipEdge { case start, end }
+
 /// Looking back through a camera's recorder or Camdwell server, as on the iPhone: a strip of the last hours to click
 /// or drag along (brighter where the server says it has footage), buttons for how much the strip shows, a closer view
-/// of five minutes or one, jumps to match, pause, and an exact date and time. A recording a Camdwell server plays
+/// of ten minutes, five or one, jumps to match, pause, and an exact date and time. A recording a Camdwell server plays
 /// itself can also go slower or faster and be stepped through one picture at a time.
 struct LookBackStrip: View {
     let cam: SavedCamera
@@ -49,10 +52,12 @@ struct LookBackStrip: View {
     let setSpeed: (Double) -> Void
     /// One picture forward (1) or back (-1).
     let step: (Int) -> Void
+    /// True while the white handle or a clip's handle is being dragged.
+    @Binding var dragging: Bool
 
     /// How much of the recording the strip shows, ending now (kept with the iPhone's own setting name).
     @AppStorage("lookRange") private var hours = 6
-    /// How closely the strip looks at the recording: all of the hours chosen, or five minutes or one around the picture.
+    /// How closely the strip looks at the recording: all of the hours chosen, or ten minutes, five or one around the picture.
     @State private var scale: PlaybackScale = .overview
     /// A small picture of the moment under the pointer while the handle is dragged, where the server can give one;
     /// the request waiting to be sent for the next; and which request is the newest (an older one's answer is dropped).
@@ -77,6 +82,12 @@ struct LookBackStrip: View {
     @State private var marks = ClipMarks()
     @State private var clipNote = ""
     @State private var clipSaving = false
+    /// The stretch of time an enlarged strip stays on while a clip is being marked, so that the two marks stand still
+    /// under the pointer while the recording plays (see `holdStrip`).
+    @State private var stripHeld: (begin: Date, end: Date)?
+    /// The clip mark being dragged, and where it was when it was taken hold of.
+    @State private var trimming: ClipEdge?
+    @State private var trimFrom = 0.0
 
     static let ranges = [(1, "1 Hour"), (6, "6 Hours"), (24, "24 Hours")]
     static let zooms: [(PlaybackScale, String, String)] = [(.overview, "Overview", "The strip shows all the hours chosen."), (.tenMinutes, "10 min", "The strip shows ten minutes around the picture."),
@@ -124,15 +135,16 @@ struct LookBackStrip: View {
             // a Camdwell server hands a stretch of its full-quality recording over as a file
             if recorded || !marks.isEmpty, canClip { clipRow }
         }
-        .onChange(of: cam.id) { _, _ in marks.clear(); clipNote = ""; scale = .overview }
+        .onChange(of: cam.id) { _, _ in endScrub(); marks.clear(); clipNote = ""; scale = .overview; holdStrip() }
         // back at the live picture, the strip shows the hours again
         .onChange(of: recorded) { _, on in if !on { scale = .overview } }
-        .onChange(of: scale) { _, _ in endScrub() }
+        .onChange(of: scale) { _, _ in endScrub(); holdStrip() }
+        .onChange(of: scrubbing != nil) { _, on in dragging = on }
         // a step that could not be made is said aloud too: the line under the buttons is easily missed by ear
         .onChange(of: player.stepNote) { _, note in
             if !note.isEmpty { NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: note, .priority: NSAccessibilityPriorityLevel.medium.rawValue]) }
         }
-        .onDisappear { endScrub() }
+        .onDisappear { endScrub(); dragging = false }
         #if DEVTOOLS
         // `--dev-play` (see DevTest): "zoom 10", "zoom 5", "zoom 1", "zoom 0"; "scrub 0.4" holds the handle at that share of the strip; "unscrub"
         .onReceive(NotificationCenter.default.publisher(for: DevTest.playNote)) { n in
@@ -145,6 +157,13 @@ struct LookBackStrip: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { print("dev: scrub to \(Int(to.timeIntervalSince1970)) preview=\(preview != nil)"); fflush(stdout) }
             }
             if what == "unscrub" { endScrub() }
+            // "length 120" presses that clip length; "trim start -30" / "trim end 20" moves that mark by so many seconds and lets go of it
+            if what == "length", let n = Double(p.last ?? "") { setLength(n); print("dev: \(clipWords) note=\(clipNote)"); fflush(stdout) }
+            if what == "trim", p.count == 3, let by = Double(p[2]), let t = p[1] == "start" ? marks.from : marks.to {
+                let edge: ClipEdge = p[1] == "start" ? .start : .end
+                trimming = edge; trimFrom = t; dragWindow = window(at: Date()); move(edge, to: t + by); endTrim()
+                print("dev: \(clipWords)"); fflush(stdout)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: DevTest.clipNote)) { n in
             guard let path = n.object as? String, recorded else { print("dev: clip not looking back"); fflush(stdout); return }
@@ -234,9 +253,12 @@ struct LookBackStrip: View {
     }
 
     /// The stretch of time the strip shows, with the moment being played in the middle so the handle can be dragged
-    /// either way, except that it never runs past now (so for a recent moment the right-hand end is now).
+    /// either way, except that it never runs past now (so for a recent moment the right-hand end is now), and that it
+    /// stands still while a clip is being marked (see `holdStrip`).
     private func window(at now: Date) -> (begin: Date, end: Date) {
-        (recorded ? scale : .overview).window(hours: hours, position: recorded ? position(now) : now, now: now)
+        let at = recorded ? position(now) : now
+        if recorded, scale != .overview, !marks.isEmpty, let h = stripHeld, at >= h.begin.addingTimeInterval(-1), at <= h.end.addingTimeInterval(1) { return h }
+        return (recorded ? scale : .overview).window(hours: hours, position: at, now: now)
     }
 
     private var timeline: some View {
@@ -247,45 +269,55 @@ struct LookBackStrip: View {
             let (begin, end) = dragWindow ?? window(at: t.date)
             let span = max(end.timeIntervalSince(begin), 1)
             let zoomed = recorded && scale != .overview
-            let atEnd = end.timeIntervalSince(t.date) > -60
+            let atEnd = end.timeIntervalSince(t.date) > (zoomed ? -0.5 : -60)
             let at = scrubbing ?? position(t.date)
             let isLive = scrubbing == nil && !recorded
             let fraction = min(max(at.timeIntervalSince(begin) / span, 0), 1)
+            // enlarged to minutes, the strip is drawn larger too, with the time written under its marks
+            let bar: CGFloat = zoomed ? 12 : 6
             VStack(spacing: 3) {
                 HStack {
                     Text(isLive ? "Live" : LookBackStrip.clock(at, now: t.date)).font(.headline).monospacedDigit()
                         .foregroundStyle(isLive ? Color.green : .white)
                     Spacer()
-                    if scrubbing != nil { Text("Let go to see it").font(.caption).foregroundStyle(.secondary) }
+                    if let trimming { Text((trimming == .start ? "Clip start" : "Clip end") + (marks.length.map { " · " + ClipMarks.words($0) } ?? "")).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.yellow) }
+                    else if scrubbing != nil { Text("Let go to see it").font(.caption).foregroundStyle(.secondary) }
                     else if let h = hover { Text(LookBackStrip.clock(h, now: t.date)).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
                 }
                 GeometryReader { g in
                     let w = max(g.size.width, 1)
                     let moment = { (x: CGFloat) in (zoomed ? scale : .overview).target(fraction: Double(x / w), begin: begin, end: end) }
                     ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.14)).frame(height: 6)
+                        Capsule().fill(.white.opacity(0.14)).frame(height: bar)
                         // where the server has recordings of this camera: brighter stretches, and the breaks left dim
                         let parts = FootageBand.parts(footage, from: begin.timeIntervalSince1970, to: end.timeIntervalSince1970)
                         ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
-                            Rectangle().fill(.white.opacity(0.3)).frame(width: max(w * CGFloat(p.length), 1), height: 6).offset(x: w * CGFloat(p.start))
+                            Rectangle().fill(.white.opacity(0.3)).frame(width: max(w * CGFloat(p.length), 1), height: bar).offset(x: w * CGFloat(p.start))
                         }
-                        // an hour mark for a short span, three-hourly for a long one; closer in, minutes or ten seconds
-                        ForEach(zoomed ? LookBackStrip.ticks(from: begin, to: end, every: scale == .minute ? 10 : 60) : LookBackStrip.marks(from: begin, to: end, every: hours > 6 ? 3 : 1), id: \.self) { m in
-                            Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: 12).offset(x: w * CGFloat(m.timeIntervalSince(begin) / span))
+                        // an hour mark for a short span, three-hourly for a long one; closer in, minutes or seconds
+                        ForEach(tickMarks(begin, end, zoomed), id: \.self) { m in
+                            Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: zoomed ? bar + (written(m) ? 12 : 5) : 12).offset(x: w * CGFloat(m.timeIntervalSince(begin) / span))
                         }
                         // the colour up to the handle: over the recorded stretches only when the server says where they are
                         if footage.isEmpty {
-                            Capsule().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(fraction), 0), height: 6)
+                            Capsule().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(fraction), 0), height: bar)
                         } else {
                             ForEach(Array(FootageBand.before(parts, upTo: fraction).enumerated()), id: \.offset) { _, p in
-                                Rectangle().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(p.length), 1), height: 6).offset(x: w * CGFloat(p.start))
+                                Rectangle().fill(.tint.opacity(0.5)).frame(width: max(w * CGFloat(p.length), 1), height: bar).offset(x: w * CGFloat(p.start))
                             }
                         }
                         // the stretch marked for a clip, or its one mark so far
                         if let b = marks.band(from: begin.timeIntervalSince1970, to: end.timeIntervalSince1970) {
-                            Rectangle().fill(Color.yellow.opacity(0.75)).frame(width: max(w * CGFloat(b.length), 2), height: 10).offset(x: w * CGFloat(b.start))
+                            Rectangle().fill(Color.yellow.opacity(0.75)).frame(width: max(w * CGFloat(b.length), 2), height: zoomed ? bar : 10).offset(x: w * CGFloat(b.start))
                         } else if let m = marks.lone(from: begin.timeIntervalSince1970, to: end.timeIntervalSince1970) {
                             Rectangle().fill(Color.yellow).frame(width: 2, height: 16).offset(x: min(max(w * CGFloat(m) - 1, 0), w - 2))
+                        }
+                        // each mark's line runs down to its handle in the lane below
+                        if zoomed, canClip {
+                            ForEach(edges(begin, end), id: \.0) { _, m in
+                                Rectangle().fill(.yellow).frame(width: 2, height: g.size.height / 2)
+                                    .offset(x: min(max(w * CGFloat((m - begin.timeIntervalSince1970) / span) - 1, 0), w - 2), y: g.size.height / 4)
+                            }
                         }
                         Circle().fill(isLive ? Color.green : Color.white).frame(width: 16, height: 16)
                             .shadow(radius: 2).offset(x: min(max(w * CGFloat(fraction) - 8, 0), w - 16))
@@ -322,17 +354,36 @@ struct LookBackStrip: View {
                             go(to: to)
                         })
                 }
-                .frame(height: 24)
+                .frame(height: zoomed ? 30 : 24)
+                if zoomed, canClip, !edges(begin, end).isEmpty {
+                    GeometryReader { g in
+                        ZStack(alignment: .topLeading) {
+                            ForEach(edges(begin, end), id: \.0) { edge, m in clipHandle(edge, m, max(g.size.width, 1), begin, end) }
+                        }
+                    }
+                    .frame(height: 22).padding(.top, -3).disabled(clipSaving)
+                }
+                if zoomed {
+                    GeometryReader { g in
+                        ForEach(tickMarks(begin, end, true).filter(written), id: \.self) { m in
+                            let x = g.size.width * CGFloat(m.timeIntervalSince(begin) / span)
+                            if x > 20, x < g.size.width - 20 { Text(tickWords(m)).font(.caption2).monospacedDigit().foregroundStyle(.secondary).fixedSize().position(x: x, y: 7) }
+                        }
+                    }
+                    .frame(height: 14)
+                }
+                // (an enlarged strip has the times written under its marks instead)
                 HStack {
-                    Text(zoomed ? LookBackStrip.clock(begin, now: t.date) : LookBackStrip.short(begin, now: t.date)).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                    if !zoomed { Text(LookBackStrip.short(begin, now: t.date)).font(.caption2).monospacedDigit().foregroundStyle(.secondary) }
                     Spacer()
                     if !footage.isEmpty { Text("Brighter where there is a recording").font(.caption2).foregroundStyle(.secondary).lineLimit(1); Spacer() }
-                    Text(atEnd ? "Now" : zoomed ? LookBackStrip.clock(end, now: t.date) : LookBackStrip.short(end, now: t.date)).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                    Text(atEnd ? "Now" : zoomed ? "" : LookBackStrip.short(end, now: t.date)).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                 }
+                .frame(minHeight: 13)       // (its room is kept when it says nothing, so nothing moves under a drag)
             }
             .help("Click or drag to look back through \(cam.name)'s recording")
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Recording timeline")
+            .accessibilityLabel(marks.length != nil ? "Recording timeline. " + clipWords : "Recording timeline")
             .accessibilityValue(isLive ? "Live" : (paused && scrubbing == nil ? "Paused at " : "") + LookBackStrip.clock(at, now: t.date))
             .accessibilityHint(zoomed ? "Increment or decrement to go forward or back ten seconds" : "Increment or decrement to go forward or back a minute")
             .accessibilityAdjustableAction { dir in skip(Double(scale.step) * (dir == .increment ? 1 : -1)) }
@@ -343,21 +394,177 @@ struct LookBackStrip: View {
     /// recording of it. One that the server passes on from a recorder is not kept there, so there is nothing to hand over.
     private var canClip: Bool { server != nil && canVary }
 
-    /// Start Here, End Here and Save Clip, with a line that says what is marked.
+    /// The lengths a clip is most often wanted at. One click makes the clip that long, from its start mark or from the
+    /// moment now playing.
+    private static let lengths: [(Double, String)] = [(30, "30 s"), (60, "1 min"), (120, "2 min"), (300, "5 min"), (600, "10 min")]
+
+    /// The clip's lengths, Start Here, End Here and Save Clip, with a line that says what is marked.
     private var clipRow: some View {
-        HStack(spacing: 8) {
-            Button { mark(start: true) } label: { Label("Start Here", systemImage: "arrow.right.to.line") }.buttonStyle(.bordered).disabled(!recorded)
-                .help("The clip starts at the moment now on screen")
-            Button { mark(start: false) } label: { Label("End Here", systemImage: "arrow.left.to.line") }.buttonStyle(.bordered).disabled(!recorded)
-                .help("The clip ends at the moment now on screen")
-            Button { saveClip() } label: { Label("Save Clip…", systemImage: "square.and.arrow.down") }.buttonStyle(.bordered).disabled(marks.length == nil || clipSaving)
-                .help("Save the marked stretch as a video file, in full quality with its sound, up to an hour")
-            if !marks.isEmpty, !clipSaving { Button("Clear") { marks.clear(); clipNote = "" }.buttonStyle(.bordered).help("Take the marks away") }
-            if clipSaving { ProgressView().controlSize(.small) }
-            Text(clipNote.isEmpty ? (marks.isEmpty ? "Mark a start and an end to save a clip." : clipWords) : clipNote)
-                .font(.callout).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { lengthButtons; clipButtons; Spacer(minLength: 0) }
+                VStack(alignment: .leading, spacing: 6) { HStack(spacing: 8) { lengthButtons }; HStack(spacing: 8) { clipButtons } }
+            }
+            HStack(spacing: 8) {
+                if let f = marks.from, let t = marks.to {
+                    edgeButton(.start, f); Text("to").foregroundStyle(.secondary).accessibilityHidden(true); edgeButton(.end, t)
+                    Text(ClipMarks.words(t - f)).monospacedDigit().foregroundStyle(.secondary).fixedSize().accessibilityLabel("The clip is \(ClipMarks.words(t - f)) long")
+                }
+                let say = !clipNote.isEmpty ? clipNote : marks.isEmpty ? "Mark a start and an end, or click a length to make a clip that starts here." : marks.length == nil ? clipWords : ""
+                if !say.isEmpty { Text(say).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
+                Spacer(minLength: 0)
+            }
+            .font(.callout)
         }
+    }
+
+    private var lengthButtons: some View {
+        HStack(spacing: 4) {
+            Text("Clip length").font(.callout).foregroundStyle(.secondary).fixedSize().accessibilityHidden(true)
+            ForEach(LookBackStrip.lengths, id: \.0) { n, label in
+                // (the chosen one can be clicked again: it does no harm, and the button must not go out)
+                Toggle(label, isOn: Binding(get: { marks.length.map { abs($0 - n) < 0.5 } ?? false }, set: { _ in setLength(n) })).toggleStyle(.button)
+                    .help("Make the clip \(ClipMarks.words(n)) long, from its start mark or from the moment now on screen")
+                    .accessibilityLabel("Make the clip \(ClipMarks.words(n)) long")
+            }
+        }
+        .fixedSize().disabled(!recorded || clipSaving)
+    }
+
+    @ViewBuilder private var clipButtons: some View {
+        Button { mark(start: true) } label: { Label("Start Here", systemImage: "arrow.left.to.line") }.buttonStyle(.bordered).disabled(!recorded || clipSaving)
+            .help("The clip starts at the moment now on screen")
+        Button { mark(start: false) } label: { Label("End Here", systemImage: "arrow.right.to.line") }.buttonStyle(.bordered).disabled(!recorded || clipSaving)
+            .help("The clip ends at the moment now on screen")
+        Button { saveClip() } label: { Label("Save Clip…", systemImage: "square.and.arrow.down") }.buttonStyle(.bordered).disabled(marks.length == nil || clipSaving)
+            .help("Save the marked stretch as a video file, in full quality with its sound, up to an hour")
+        if !marks.isEmpty, !clipSaving { Button("Clear") { marks.clear(); clipNote = ""; holdStrip() }.buttonStyle(.bordered).help("Take the marks away") }
+        if clipSaving { ProgressView().controlSize(.small) }
+    }
+
+    /// Where the clip starts or ends, as a button that goes there. With VoiceOver it can be moved by a second, which is
+    /// what dragging its handle does.
+    private func edgeButton(_ edge: ClipEdge, _ at: Double) -> some View {
+        let words = LookBackStrip.clock(Date(timeIntervalSince1970: at), now: Date())
+        return Button { goToMark(edge) } label: { Text(words).monospacedDigit().foregroundStyle(.yellow).fixedSize() }.buttonStyle(.bordered).disabled(clipSaving)
+            .help(edge == .start ? "Show the picture where the clip starts" : "Show the picture where the clip ends")
+            .accessibilityLabel(edge == .start ? "Start of the clip" : "End of the clip").accessibilityValue(words)
+            .accessibilityHint("Goes to that moment. Increment or decrement to move the mark by one second")
+            .accessibilityAdjustableAction { way in move(edge, to: at + (way == .increment ? 1 : -1)); clipNote = "" }
+    }
+
+    /// The yellow handle of a clip mark, in the lane under the strip. It hangs outside the clip, so that the two of a
+    /// short clip do not cover each other, and is taken hold of without touching the white handle above it.
+    private func clipHandle(_ edge: ClipEdge, _ t: Double, _ w: CGFloat, _ begin: Date, _ end: Date) -> some View {
+        let span = end.timeIntervalSince(begin), x = w * CGFloat((t - begin.timeIntervalSince1970) / span), wide: CGFloat = 34
+        return Image(systemName: edge == .start ? "arrow.left.to.line" : "arrow.right.to.line").font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
+            .frame(width: wide, height: 20)
+            .background(.yellow, in: UnevenRoundedRectangle(topLeadingRadius: edge == .start ? 6 : 0, bottomLeadingRadius: 6, bottomTrailingRadius: 6, topTrailingRadius: edge == .start ? 0 : 6))
+            .contentShape(.rect)
+            .onContinuousHover { phase in if case .active = phase { NSCursor.resizeLeftRight.set() } else if trimming == nil { NSCursor.arrow.set() } }
+            .onDisappear { NSCursor.arrow.set() }
+            .offset(x: handleAt(edge, x, w, wide, begin, span))
+            .help(edge == .start ? "Drag to move the start of the clip" : "Drag to move the end of the clip")
+            // measured in the window, not on the handle, which moves along under the pointer
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .onChanged { v in
+                    if trimming == nil { trimming = edge; trimFrom = t; dragWindow = (begin, end) }
+                    guard trimming == edge else { return }
+                    let to = trimFrom + Double(v.translation.width / w) * span
+                    move(edge, to: min(max(to.rounded(), begin.timeIntervalSince1970), end.timeIntervalSince1970))
+                    clipNote = ""
+                    if let m = edge == .start ? marks.from : marks.to {
+                        let at = Date(timeIntervalSince1970: m)
+                        if scrubbing != at { scrubbing = at; askPreview(at) }
+                    }
+                }
+                .onEnded { _ in endTrim() })
+    }
+
+    /// Where a handle is drawn: outside the clip and never off the strip; and beside the other one, not on it, when a
+    /// short clip lies at an end of the strip.
+    private func handleAt(_ edge: ClipEdge, _ x: CGFloat, _ w: CGFloat, _ wide: CGFloat, _ begin: Date, _ span: Double) -> CGFloat {
+        guard let f = marks.from, let t = marks.to, edges(begin, begin.addingTimeInterval(span)).count == 2 else { return edge == .start ? max(x - wide, 0) : min(x, w - wide) }
+        func at(_ m: Double) -> CGFloat { w * CGFloat((m - begin.timeIntervalSince1970) / span) }
+        var s = max(at(f) - wide, 0), e = min(at(t), w - wide)
+        if e < s + wide { if s == 0 { e = wide } else { s = e - wide } }
+        return edge == .start ? s : e
+    }
+
+    /// The clip marks that lie on the stretch of time shown.
+    private func edges(_ begin: Date, _ end: Date) -> [(ClipEdge, Double)] {
+        [(ClipEdge.start, marks.from), (.end, marks.to)].compactMap { e, t in
+            guard let t, t >= begin.timeIntervalSince1970 - 1, t <= end.timeIntervalSince1970 + 1 else { return nil }
+            return (e, t)
+        }
+    }
+
+    private func tickMarks(_ begin: Date, _ end: Date, _ zoomed: Bool) -> [Date] {
+        guard zoomed, let every = scale.marks?.every else { return LookBackStrip.marks(from: begin, to: end, every: hours > 6 ? 3 : 1) }
+        return LookBackStrip.ticks(from: begin, to: end, every: every)
+    }
+
+    /// Whether an enlarged strip has the time written under this mark.
+    private func written(_ m: Date) -> Bool {
+        guard let every = scale.marks?.written else { return false }
+        return m.timeIntervalSince1970.truncatingRemainder(dividingBy: every) == 0
+    }
+
+    /// "14:32" (or "14:32:15" on the one-minute strip) under an enlarged strip's marks, without the AM or PM.
+    private func tickWords(_ d: Date) -> String {
+        let hm = Date.FormatStyle.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()
+        return d.formatted(scale == .minute ? hm.second() : hm)
+    }
+
+    private func setLength(_ n: Double) {
+        let playing = position(Date()).timeIntervalSince1970
+        // marks left more than an hour away belong to something looked at before: the length is meant for what is seen now
+        if let t = marks.from ?? marks.to, abs(t - playing) > 3600 { marks.clear() }
+        marks.setLength(n, playing: playing, latest: Date().timeIntervalSince1970)
+        clipNote = (marks.length ?? n) < n - 0.5 ? "The clip ends at the present moment, so it is shorter than the length you chose." : ""
+        if scale == .overview { scale = .tenMinutes }
+        holdStrip()
+        announce(clipNote.isEmpty ? clipWords : clipWords + ". " + clipNote)
+    }
+
+    private func move(_ edge: ClipEdge, to t: Double) {
+        if edge == .start { marks.moveStart(t) } else { marks.moveEnd(t, latest: Date().timeIntervalSince1970) }
+    }
+
+    /// Shows the picture at a mark. (Never the last moment before now, which would be the live picture.)
+    private func goToMark(_ edge: ClipEdge) {
+        guard let t = edge == .start ? marks.from : marks.to else { return }
+        let at = Date(timeIntervalSince1970: min(t, Date().timeIntervalSince1970 - 2))
+        play(at)
+        holdStrip(playing: at)        // (the player still answers with the picture before, for a moment)
+    }
+
+    /// Settles which stretch of time an enlarged strip stays on while a clip is being marked.
+    private func holdStrip(playing: Date? = nil) {
+        guard scale != .overview, !marks.isEmpty else { stripHeld = nil; return }
+        let now = Date(), w = marks.window(span: scale.span(hours: hours), playing: (playing ?? position(now)).timeIntervalSince1970, now: now.timeIntervalSince1970)
+        stripHeld = (Date(timeIntervalSince1970: w.begin), Date(timeIntervalSince1970: w.end))
+    }
+
+    /// A clip mark was let go of: the picture goes to it, and a mark left at the edge of the strip gets room again.
+    /// A mark that did not move leaves the picture as it is.
+    private func endTrim() {
+        guard let edge = trimming else { return }
+        let w = dragWindow
+        endScrub()
+        NSCursor.arrow.set()
+        guard let t = edge == .start ? marks.from : marks.to, t != trimFrom else { return }
+        goToMark(edge)
+        announce(clipWords)
+        if let w {
+            let room = w.end.timeIntervalSince(w.begin) * 0.04, at = Date(timeIntervalSince1970: t)
+            if at.timeIntervalSince(w.begin) > room, w.end.timeIntervalSince(at) > room { stripHeld = w }
+        }
+    }
+
+    /// Said aloud for someone who cannot see the marks change.
+    private func announce(_ words: String) {
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: words, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
 
     /// What is marked, in words: "Clip: 14:32:05 to 14:34:15 · 2 minutes 10 seconds".
@@ -372,10 +579,13 @@ struct LookBackStrip: View {
 
     private func mark(start: Bool) {
         let t = position(Date()).timeIntervalSince1970
+        let fresh = marks.isEmpty
         if start { marks.markStart(t) } else { marks.markEnd(t) }
         clipNote = ""
-        // said aloud too: the line beside the buttons is all that otherwise shows a mark was made
-        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: clipWords, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        // the first mark enlarges the timeline: over hours, the handles of a clip of minutes would lie on one another
+        if fresh, scale == .overview { scale = .tenMinutes }
+        holdStrip()
+        announce(clipWords)
     }
 
     /// Asks where to keep the clip, then fetches it from the server.
@@ -451,7 +661,7 @@ struct LookBackStrip: View {
     /// The handle is let go, or the strip changes under it: nothing is being dragged, and no picture is asked for.
     private func endScrub() {
         previewWork?.cancel(); previewWork = nil; previewAsk = UUID()
-        scrubbing = nil; dragWindow = nil; preview = nil
+        scrubbing = nil; dragWindow = nil; preview = nil; trimming = nil
     }
 
     /// Asks the server for a small picture of a moment, once the pointer has rested there briefly: a long drag does
@@ -529,7 +739,7 @@ struct LookBackStrip: View {
             : d.formatted(.dateTime.day().month(.abbreviated).hour().minute())
     }
 
-    /// The moments between two others that fall on a whole number of `seconds` (minutes, or every ten seconds).
+    /// The moments between two others that fall on a whole number of `seconds` (minutes, half minutes, or every few seconds).
     static func ticks(from a: Date, to b: Date, every seconds: Double) -> [Date] {
         guard seconds > 0, b > a, b.timeIntervalSince(a) / seconds <= 400 else { return [] }
         var t = (a.timeIntervalSince1970 / seconds).rounded(.up) * seconds
