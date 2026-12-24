@@ -44,7 +44,9 @@ especially with camera brands not yet tested.
   footage as one file. In the Mac app (from version 0.5.17) and on iPhone and iPad (from version 1.0.20), mark Start
   Here and End Here while looking back, then Save Clip: the Mac saves an MP4 file where you choose, the iPhone and
   iPad save to Photos. A Camdwell server hands over its full-quality recording in moments, up to an hour. On iPhone
-  and iPad, footage from a recorder is saved as it plays, up to ten minutes.
+  and iPad, footage from a recorder is saved as it plays, up to ten minutes. From iPhone and iPad version 1.0.26 and
+  Mac version 0.5.25, one touch or click makes a clip of 30 seconds, 1, 2, 5 or 10 minutes, and yellow handles under
+  the timeline move its two ends.
 - **From one camera to the next.** With a camera open large, move to the one before or after it on the wall: swipe
   sideways on iPhone and iPad, press the left and right arrow keys in the Mac app and on the web page. Past the last
   camera comes the first. (In the Mac app the timeline's ten-second steps take Shift while a camera is open.)
@@ -200,6 +202,11 @@ server also plays at a quarter of the speed up to four times, and one picture at
 The Events window lists a paired Camdwell server's events beside the Mac's own. When a recorder cannot be reached,
 playback carries on through your paired Camdwell server, and a recording is paused when the screen locks.
 
+Version 0.5.25 makes saving a clip easier. Click a length, from 30 seconds to 10 minutes, to make a clip that starts at
+the moment on screen, then drag its yellow handles to move either end. The timeline can also show ten minutes, and the
+closer views are drawn larger with the times written underneath. Clips on the Mac are saved from a Camdwell server's
+full-quality recordings.
+
 ### iPhone and iPad
 
 The iPhone and iPad app is on the [App Store](https://apps.apple.com/app/id6840964698). Test versions are offered
@@ -225,6 +232,10 @@ camera on the device, for that widget only.
 Version 1.0.23 adds, for recordings kept by a Camdwell server, playback at a quarter of the speed up to four times,
 and steps of one picture at a time; a Recent Events screen that lists the movement the server recorded; and cameras
 that stop playing when the device locks.
+
+Version 1.0.26 makes saving a clip easier. Touch a length, from 30 seconds to 10 minutes, to make a clip that starts at
+the moment you are watching, then drag its yellow handles to move either end. The timeline can also be enlarged to ten
+minutes, with the times written under it.
 
 The source is in the `iOS` folder; see Building from source.
 
