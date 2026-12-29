@@ -6,44 +6,40 @@ import CoreImage.CIFilterBuiltins
 ///  - your own Cloudflare tunnel: a permanent address on a domain you have with Cloudflare, set up with one pasted token;
 ///  - your own way: a reverse proxy or port forward you run yourself, pointed at this Mac.
 /// Whichever is used, visitors must type the passcode, and only still pictures of the cameras are served.
+/// The Mac App Store's copy has only the last of the three: Cloudflare's connector brings encryption of its own, which
+/// needs papers the App Store asks for first.
 final class RemoteAccess: ObservableObject {
+    #if STORE
+    enum Way: String { case own }
+    enum State: Equatable { case off, starting, on(String), failed(String) }
+    static let usual = Way.own
+    #else
     enum Way: String, CaseIterable, Identifiable { case quick, tunnel, own; var id: String { rawValue } }
     enum State: Equatable { case off, needsConnector, downloading, starting, on(String), failed(String) }
+    static let usual = Way.quick
+    #endif
 
     @Published var enabled = UserDefaults.standard.bool(forKey: "remoteOn") { didSet { UserDefaults.standard.set(enabled, forKey: "remoteOn"); apply() } }
-    @Published var way = Way(rawValue: UserDefaults.standard.string(forKey: "remoteWay") ?? "") ?? .quick { didSet { UserDefaults.standard.set(way.rawValue, forKey: "remoteWay"); apply() } }
+    @Published var way = Way(rawValue: UserDefaults.standard.string(forKey: "remoteWay") ?? "") ?? RemoteAccess.usual { didSet { UserDefaults.standard.set(way.rawValue, forKey: "remoteWay"); apply() } }
     @Published var hostname = UserDefaults.standard.string(forKey: "remoteHost") ?? "" { didSet { UserDefaults.standard.set(hostname, forKey: "remoteHost") } }
     @Published private(set) var state = State.off
     @Published private(set) var passcode = ""
-    @Published private(set) var hasToken = false
-
     let server = WebServer()
+    private var gen = 0
+    #if !STORE
+    @Published private(set) var hasToken = false
     private var process: Process?
     private var refusedForNow = false
-    #if STORE
-    /// Held open for as long as the connector may run.
-    private var lifeline: Pipe?
-    static let keeper = """
-        exec 3<&0
-        "$@" 3<&- </dev/null & c=$!
-        (read x <&3; kill $c) >/dev/null 2>&1 & w=$!
-        exec 3<&-
-        trap 'kill $c' TERM
-        wait $c; s=$?
-        kill -0 $c 2>/dev/null && { wait $c; s=$?; }
-        kill $w 2>/dev/null
-        exit $s
-        """
-    #endif
-    private var gen = 0
     private var restarts = 0
-    private let binDir: URL
+    private let binDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Camdwell/bin", isDirectory: true)
+    #endif
 
     init() {
-        binDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Camdwell/bin", isDirectory: true)
         passcode = Keychain.load("remote-passcode").flatMap { String(data: $0, encoding: .utf8) } ?? ""
         if passcode.isEmpty { newPasscode() }
+        #if !STORE
         hasToken = Keychain.load("remote-tunnel-token") != nil
+        #endif
         server.passcode = { [weak self] in self?.passcode ?? "" }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in self?.stopConnector() }
     }
@@ -59,6 +55,7 @@ final class RemoteAccess: ObservableObject {
         server.signEveryoneOut()                                           // a new passcode ends every old sign-in
     }
 
+    #if !STORE
     func setToken(_ t: String) {
         // people paste either the token or the whole "cloudflared ... --token eyJ..." line from Cloudflare's page
         let token = t.split(whereSeparator: { $0 == " " || $0 == "\n" }).last.map(String.init) ?? ""
@@ -66,13 +63,9 @@ final class RemoteAccess: ObservableObject {
         apply()
     }
 
-    #if STORE
-    /// Part of the app: nothing is fetched.
-    private let connector = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/cloudflared")
-    #else
     private var connector: URL { binDir.appendingPathComponent("cloudflared") }
-    #endif
     var connectorInstalled: Bool { FileManager.default.isExecutableFile(atPath: connector.path) }
+    #endif
 
     /// The address to open from outside, when one is known.
     var link: String? {
@@ -83,9 +76,9 @@ final class RemoteAccess: ObservableObject {
     func start() { apply() }
 
     private func stopConnector() {
-        gen += 1; process?.terminate(); process = nil; refusedForNow = false
-        #if STORE
-        lifeline = nil
+        gen += 1
+        #if !STORE
+        process?.terminate(); process = nil; refusedForNow = false
         #endif
     }
 
@@ -106,29 +99,23 @@ final class RemoteAccess: ObservableObject {
         switch way {
         case .own:
             state = .on(hostname.isEmpty ? "" : (hostname.hasPrefix("http") ? hostname : "https://" + hostname))
+        #if !STORE
         case .quick, .tunnel:
-            guard connectorInstalled else {
-                #if STORE
-                state = .failed("Cloudflare's connector is missing from this copy of Camdwell. Install Camdwell again.")
-                #else
-                state = .needsConnector
-                #endif
-                return
-            }
+            guard connectorInstalled else { state = .needsConnector; return }
             if way == .tunnel, !hasToken { state = .failed("Paste the tunnel token from Cloudflare below."); return }
             restarts = 0
             launch()
+        #endif
         }
     }
 
+    #if !STORE
     private func launch() {
         let g = gen
         // A connector left running by a copy of Camdwell that was stopped abruptly would keep an old link alive: end it first.
-        #if !STORE
         let sweep = Process()
         sweep.executableURL = URL(fileURLWithPath: "/usr/bin/pkill"); sweep.arguments = ["-f", connector.path + " tunnel"]
         try? sweep.run(); sweep.waitUntilExit()
-        #endif
         let p = Process()
         p.executableURL = connector
         var env = ProcessInfo.processInfo.environment
@@ -145,15 +132,6 @@ final class RemoteAccess: ObservableObject {
             p.arguments = ["tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:\(WebServer.port)"]
         }
         p.environment = env
-        #if STORE
-        // The sandbox lets Camdwell stop only what it has started itself since it was opened, so a connector left by a
-        // Camdwell that crashed could never be stopped again. It is started through a few lines of shell that stop it when
-        // the pipe from Camdwell closes, which happens however Camdwell ends.
-        p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", RemoteAccess.keeper, "camdwell-connector", connector.path] + (p.arguments ?? [])
-        lifeline = Pipe()
-        p.standardInput = lifeline
-        #endif
         let pipe = Pipe()
         p.standardError = pipe; p.standardOutput = pipe
         state = .starting
@@ -161,9 +139,6 @@ final class RemoteAccess: ObservableObject {
         pipe.fileHandleForReading.readabilityHandler = { [weak self] h in
             let text = String(decoding: h.availableData, as: UTF8.self)
             guard !text.isEmpty else { h.readabilityHandler = nil; return }          // the connector has ended
-            #if DEVTOOLS
-            if ProcessInfo.processInfo.arguments.contains("--dev-connector-says") { print("dev: connector " + text.replacingOccurrences(of: "[a-z0-9-]+\\.trycloudflare", with: "<random>.trycloudflare", options: .regularExpression)); fflush(stdout) }
-            #endif
             var found: String?
             if !tunnel, let r = text.range(of: "https://[a-z0-9-]+\\.trycloudflare\\.com", options: .regularExpression) { found = String(text[r]) }
             if tunnel, text.contains("Registered tunnel connection") { found = "" }
@@ -195,7 +170,6 @@ final class RemoteAccess: ObservableObject {
         } catch { state = .failed("Cloudflare's connector could not be started: \(error.localizedDescription)") }
     }
 
-    #if !STORE
     /// Fetches Cloudflare's connector (their own signed program, about 40 MB) from Cloudflare's releases page.
     func downloadConnector() {
         state = .downloading
@@ -233,7 +207,9 @@ final class RemoteAccess: ObservableObject {
 
 struct RemoteSettings: View {
     @ObservedObject var remote: RemoteAccess
+    #if !STORE
     @State private var token = ""
+    #endif
     @State private var showCode = false
 
     private func qr(_ s: String) -> NSImage? {
@@ -245,11 +221,27 @@ struct RemoteSettings: View {
         return img
     }
 
+    #if STORE
+    private let ownWay = "This needs a web address of your own. With a reverse proxy, or a port forwarded on your router"
+    #else
+    private let ownWay = "If you already run a reverse proxy or forward a port on your router"
+    #endif
+
+    /// Up, but the address it is reached at is not known yet.
+    private var waiting: String {
+        let own = "Camdwell is answering on this Mac, port \(WebServer.port). Type your web address above to get a link and a code to scan."
+        #if STORE
+        return own
+        #else
+        return remote.way == .own ? own : "Connected to Cloudflare. Type the web address you gave the tunnel above to get a link and a code to scan."
+        #endif
+    }
+
     @ViewBuilder private var status: some View {
         switch remote.state {
         case .off: EmptyView()
         #if STORE
-        case .needsConnector, .downloading: EmptyView()
+        case .starting: HStack { ProgressView().controlSize(.small); Text("Starting…") }
         #else
         case .needsConnector:
             VStack(alignment: .leading, spacing: 6) {
@@ -258,25 +250,25 @@ struct RemoteSettings: View {
                 Button("Download Cloudflare's Connector") { remote.downloadConnector() }
             }
         case .downloading: HStack { ProgressView().controlSize(.small); Text("Downloading Cloudflare's connector…") }
-        #endif
         case .starting: HStack { ProgressView().controlSize(.small); Text("Connecting to Cloudflare…") }
+        #endif
         case .failed(let why): Label(why, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         case .on(let link):
             if link.isEmpty {
-                Label(remote.way == .own ? "Camdwell is answering on this Mac, port \(WebServer.port). Type your web address below to get a link and a code to scan."
-                      : "Connected to Cloudflare. Type the web address you gave the tunnel below to get a link and a code to scan.", systemImage: "checkmark.circle.fill")
+                Label(waiting, systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
             } else {
                 HStack(alignment: .top, spacing: 14) {
                     if let img = qr(link) { Image(nsImage: img).interpolation(.none).resizable().frame(width: 110, height: 110).background(.white).clipShape(.rect(cornerRadius: 6)) }
                     VStack(alignment: .leading, spacing: 6) {
-                        Label("Reachable from anywhere", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        // whether an address of the person's own leads here, only they can see: it is not claimed
+                        Label(remote.way == .own ? "Camdwell is answering for this address" : "Reachable from anywhere", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                         Text(link).font(.callout.monospaced()).textSelection(.enabled).lineLimit(2)
                         HStack {
                             Button("Copy Link") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(link, forType: .string) }
                             Button("Open") { if let u = URL(string: link) { NSWorkspace.shared.open(u) } }
                         }
-                        Text("Scan the code with a phone's camera, then type the passcode.").font(.caption).foregroundStyle(.secondary)
+                        Text(remote.way == .own ? "To try it, scan the code with a phone that is not on your Wi-Fi, then type the passcode." : "Scan the code with a phone's camera, then type the passcode.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -288,19 +280,22 @@ struct RemoteSettings: View {
             Section {
                 Toggle("Let me see my cameras away from home", isOn: $remote.enabled)
                 if remote.enabled {
+                    #if !STORE
                     Picker("How", selection: $remote.way) {
                         Text("Quick link (no account needed)").tag(RemoteAccess.Way.quick)
                         Text("My own Cloudflare address").tag(RemoteAccess.Way.tunnel)
                         Text("My own domain, set up myself").tag(RemoteAccess.Way.own)
                     }
                     .pickerStyle(.radioGroup)
+                    #endif
                     switch remote.way {
+                    #if !STORE
                     case .quick:
                         Text("Cloudflare gives you a web address straight away, free and without an account. The address is a random one and changes every time Camdwell starts, and Cloudflare offers it for trying things out, not as a permanent service. For an address that stays the same, use one of the other two ways.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     case .tunnel:
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("For a permanent address on a domain you have at Cloudflare (a free Cloudflare account is enough):\n1. At one.dash.cloudflare.com open Networks → Tunnels and create a tunnel of the “Cloudflared” kind.\n2. Copy the token Cloudflare shows and paste it here.\n3. In the tunnel's Public Hostname tab, add a hostname (say cameras.example.com) with the service http://localhost:\(WebServer.port).\n4. Type that hostname below.")
+                            Text("For a permanent address on a domain you have at Cloudflare (a free Cloudflare account is enough):\n1. At one.dash.cloudflare.com open Networks → Tunnels and create a tunnel of the “Cloudflared” kind.\n2. Copy the token Cloudflare shows and paste it here.\n3. In the tunnel's Public Hostname tab, add a hostname (say cameras.example.com) with the service http://localhost:\(String(WebServer.port)).\n4. Type that hostname below.")
                                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             HStack {
                                 SecureField(remote.hasToken ? "Token saved in your Keychain" : "Paste the tunnel token", text: $token)
@@ -308,9 +303,11 @@ struct RemoteSettings: View {
                             }
                             TextField("Your address, e.g. cameras.example.com", text: $remote.hostname)
                         }
+                    #endif
                     case .own:
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("If you already run a reverse proxy or forward a port on your router, point it at this Mac on port \(WebServer.port). Camdwell then also answers other devices on your home network. Use HTTPS on the outside: without it the passcode travels in the clear.")
+                            // the port as text of its own: a number inside a Text is written with a gap or a comma ("8 719")
+                            Text("\(ownWay), point it at this Mac on port \(String(WebServer.port)). Camdwell then also answers other devices on your home network. Use HTTPS on the outside: without it the passcode travels in the clear.")
                                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             TextField("Your address, e.g. cameras.example.com", text: $remote.hostname)
                         }
@@ -319,17 +316,15 @@ struct RemoteSettings: View {
                 }
             } header: { Text("Remote Access") } footer: {
                 if !remote.enabled {
-                    Text("Camdwell makes a private web page of your cameras that you open on a phone or another computer with a passcode. While this is on, still pictures from your cameras travel through Cloudflare's network, or through your own router if you set that up yourself. While it is off, nothing does.")
+                    #if STORE
+                    let how = "While this is on, still pictures from your cameras travel through your own router or proxy, which you set up yourself."
+                    #else
+                    let how = "While this is on, still pictures from your cameras travel through Cloudflare's network, or through your own router if you set that up yourself."
+                    #endif
+                    Text("Camdwell makes a private web page of your cameras that you open on a phone or another computer with a passcode. \(how) While it is off, nothing does.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            #if STORE
-            if let u = Bundle.main.url(forResource: "Connector-Licences", withExtension: "txt") {
-                Section {
-                    LabeledContent("Cloudflare's connector is part of Camdwell") { Button("Show Its Licences") { NSWorkspace.shared.open(u) } }
-                }
-            }
-            #endif
             if remote.enabled {
                 Section {
                     LabeledContent("Passcode") {

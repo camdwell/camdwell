@@ -1,10 +1,10 @@
 # The Mac App Store's copy of Camdwell: the same sources as project.yml, in Apple's sandbox, with Camdwell Plus as on
-# iPhone and iPad, the demonstration cameras, and Cloudflare's connector inside the app instead of downloaded.
-#   ../tools/get-connector.sh && xcodegen generate --spec project-store.yml
+# iPhone and iPad and the demonstration cameras, and without Cloudflare's connector (Remote.swift says why).
+#   xcodegen generate --spec project-store.yml
 name: CamdwellStore
 options:
   deploymentTarget:
-    macOS: "15.0"          # what Cloudflare's connector is built for
+    macOS: "15.0"
   createIntermediateGroups: true
 packages:
   CamKit:
@@ -16,7 +16,7 @@ targets:
     sources:
       - Sources
       - path: MacAppStore
-        excludes: ["*.entitlements", "*.plist", "vendor"]
+        excludes: ["*.entitlements", "*.plist"]
       - path: Resources/AppIcon.icns
         buildPhase: resources
       - path: ../iOS/Shared/WidgetCamera.swift
@@ -48,7 +48,7 @@ targets:
         CFBundleDisplayName: Camdwell
         CFBundleName: Camdwell
         CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "1"
+        CFBundleVersion: "2"
         CFBundleIconFile: AppIcon
         NSHighResolutionCapable: true
         CFBundleURLTypes:
@@ -59,17 +59,6 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSBonjourServices: ["_rtsp._tcp", "_onvif._tcp", "_axis-video._tcp", "_psia._tcp", "_camera._tcp"]
-    postBuildScripts:
-      - name: Cloudflare's connector
-        basedOnDependencyAnalysis: false
-        script: |
-          set -e
-          to="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
-          mkdir -p "$to"
-          cp -f "$SRCROOT/MacAppStore/vendor/cloudflared" "$to/cloudflared"
-          # signed as part of Camdwell, in Camdwell's own sandbox: the App Store takes no program without one
-          /usr/bin/codesign --force --options runtime --identifier com.stephentemkin.camdwell.connector \
-            --entitlements "$SRCROOT/MacAppStore/Connector.entitlements" --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$to/cloudflared"
     settings:
       base:
         PRODUCT_NAME: Camdwell
@@ -107,7 +96,7 @@ targets:
       properties:
         CFBundleDisplayName: Camdwell
         CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "1"
+        CFBundleVersion: "2"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

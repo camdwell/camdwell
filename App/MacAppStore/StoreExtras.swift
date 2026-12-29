@@ -30,7 +30,7 @@ struct StoreGeneral: View {
             LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
             Link("Help and Support", destination: URL(string: "https://camdwell.com/mac-help.html")!)
             Link("Privacy", destination: URL(string: "https://camdwell.com/privacy.html")!)
-            words("Camdwell talks only to your cameras and recorders, to your own Camdwell server if you set one up, and to Cloudflare if you use it for Remote Access. No account.")
+            words("Camdwell talks only to your cameras and recorders, and to your own Camdwell server if you set one up. No account.")
         }
     }
 }

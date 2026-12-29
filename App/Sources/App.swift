@@ -1361,6 +1361,7 @@ enum DevTest {
                 }
             }
         }
+        #if !STORE
         // `--dev-tunnel <file>`: switches remote viewing on through a Cloudflare quick link (fetching Cloudflare's connector if it
         // is not there yet), runs the passcode checks against the public address from this Mac, switches it off again and quits.
         if let path = arg("--dev-tunnel") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
@@ -1379,9 +1380,7 @@ enum DevTest {
                 Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { t in
                     waited += 2
                     switch remote.state {
-                    #if !STORE
                     case .needsConnector: if !asked { asked = true; out["connectorDownloaded"] = true; remote.downloadConnector() }
-                    #endif
                     case .on(let url) where url.hasPrefix("https://"):
                         t.invalidate()
                         out["address"] = url.replacingOccurrences(of: #"//[a-z0-9-]+\."#, with: "//<random>.", options: .regularExpression)
@@ -1394,6 +1393,7 @@ enum DevTest {
                 }
             }
         } }
+        #endif
         // `--dev-wall <name>`: shows that wall. `--dev-lookback-ui <seconds ago>`: with `--dev-enlarge`, presses the enlarged
         // view's look-back controls 12 s after launch (0 = the Live button), then says what is on screen.
         if let w = arg("--dev-wall") { lib.show(wall: w) }
