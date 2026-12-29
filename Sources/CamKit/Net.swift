@@ -268,6 +268,9 @@ func arpTable() -> [UInt32: String] {
     // a phone cannot read the table: cameras are then matched by address alone
     return [:]
     #else
+    // asked of the system directly: inside the App Store's sandbox the arp program is told nothing
+    let known = neighbours()
+    if !known.isEmpty || ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil { return known }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/sbin/arp")
     p.arguments = ["-an"]
@@ -289,6 +292,40 @@ func arpTable() -> [UInt32: String] {
     return out
     #endif
 }
+
+#if os(macOS)
+/// The system's table of the devices this Mac has spoken to, read as `arp -an` reads it.
+func neighbours() -> [UInt32: String] {
+    var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, 0x400]       // RTF_LLINFO: the entries with a hardware address
+    var size = 0
+    guard sysctl(&mib, 6, nil, &size, nil, 0) == 0, size > 0 else { return [:] }
+    size += 8192                                                                  // it may have grown by the time it is read
+    var buf = [UInt8](repeating: 0, count: size)
+    guard sysctl(&mib, 6, &buf, &size, nil, 0) == 0 else { return [:] }
+    return neighbours(in: Array(buf[0..<min(size, buf.count)]))
+}
+
+/// Reads such a table: for each entry a header, the address (sockaddr_in), then the hardware address (sockaddr_dl).
+func neighbours(in b: [UInt8]) -> [UInt32: String] {
+    var out = [UInt32: String]()
+    let head = MemoryLayout<rt_msghdr>.size
+    var at = 0
+    while at + head < b.count {
+        let length = Int(b[at]) | Int(b[at + 1]) << 8
+        guard length > 0, at + length <= b.count else { break }
+        defer { at += length }
+        let sin = at + head, end = at + length
+        guard sin + 8 <= end, b[sin + 1] == UInt8(AF_INET) else { continue }
+        let sdl = sin + max((Int(b[sin]) + 3) & ~3, 4)
+        guard sdl + 8 <= end, b[sdl + 1] == UInt8(AF_LINK), b[sdl + 6] == 6 else { continue }
+        let mac = sdl + 8 + Int(b[sdl + 5])
+        guard mac + 6 <= end else { continue }
+        let ip = UInt32(b[sin + 4]) << 24 | UInt32(b[sin + 5]) << 16 | UInt32(b[sin + 6]) << 8 | UInt32(b[sin + 7])
+        out[ip] = b[mac..<(mac + 6)].map { String(format: "%02x", $0) }.joined(separator: ":")
+    }
+    return out
+}
+#endif
 
 /// Opens a TCP connection, giving up after `timeout` seconds. Returns the socket, or -1.
 func connectTCP(_ ip: UInt32, _ port: UInt16, timeout: Double) -> Int32 {

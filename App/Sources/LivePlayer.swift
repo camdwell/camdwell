@@ -43,6 +43,12 @@ final class LivePlayer: ObservableObject {
 
     private let q = DispatchQueue(label: "player", qos: .userInteractive)
     private var client: RTSPClient?
+    #if STORE
+    private var demo: DemoStream?
+    private var idle: Bool { client == nil && server == nil && demo == nil }
+    #else
+    private var idle: Bool { client == nil && server == nil }
+    #endif
     /// The same camera reached through a Camdwell server's web address, when that is how it is watched.
     private var server: ServerStream?
     private var serverAudio: ServerSound?
@@ -221,7 +227,7 @@ final class LivePlayer: ObservableObject {
             self.recorderRequest = recorderRequest
             self.usingFallback = usingFallback
             // the same stream with a changed login is a new request
-            guard url != self.url || creds != self.creds || (self.client == nil && self.server == nil) else { return }
+            guard url != self.url || creds != self.creds || self.idle else { return }
             // what another stream sent says nothing about this one (a new try at the same stream keeps what is known,
             // so the sound buttons do not come and go with every reconnection)
             if url != self.url { self.audioFormat = nil; DispatchQueue.main.async { if self.hasSound { self.hasSound = false } } }
@@ -257,6 +263,9 @@ final class LivePlayer: ObservableObject {
         gen += 1
         recorderRequest = nil; usingFallback = false
         client?.stop(); client = nil; url = nil
+        #if STORE
+        demo?.stop(); demo = nil
+        #endif
         server?.stop(); server = nil
         serverAudio?.stop(); serverAudio = nil
         sound.stop(); rSound = nil
@@ -298,6 +307,9 @@ final class LivePlayer: ObservableObject {
         gen += 1
         let g = gen
         client?.stop(); client = nil
+        #if STORE
+        demo?.stop(); demo = nil
+        #endif
         server?.stop(); server = nil
         serverAudio?.stop(); serverAudio = nil
         format = nil; waitKey = true; keys.reset()
@@ -320,6 +332,9 @@ final class LivePlayer: ObservableObject {
             connectServer(url, g)
             return
         }
+        #if STORE
+        if url.scheme == "demo" { connectDemo(url, g); return }
+        #endif
         let loginKey = LivePlayer.key(url, creds)
         let rest = LivePlayer.holdOff(loginKey)
         if rest > 0 {
@@ -397,6 +412,49 @@ final class LivePlayer: ObservableObject {
         client = c
         c.start()
     }
+
+    #if STORE
+    /// A demonstration camera: a clip inside the app, shown and recorded as a real camera's stream is.
+    private func connectDemo(_ url: URL, _ g: Int) {
+        let c = DemoStream(url: url, queue: q)
+        let heard = AudioFormat(kind: .pcmu, rate: 8000, channels: 1)
+        c.onParams = { [weak self] codec, sets in
+            guard let self, g == self.gen else { return }
+            self.format = LivePlayer.describe(codec, sets)
+            self.waitKey = true
+            if let id = self.recordAs { Recorder.shared.params(id, codec, sets) }
+            self.lock.lock(); self.keyCodec = codec; self.keySets = sets; self.keyNals = []; self.lock.unlock()
+        }
+        c.onAU = { [weak self] nals, key in
+            guard let self, g == self.gen, let fmt = self.format else { return }
+            self.tally(nals.reduce(0) { $0 + $1.count }, fmt)
+            if let id = self.recordAs { Recorder.shared.append(id, nals, key: key) }
+            if key { self.lock.lock(); self.keyNals = nals; let sets = self.keySets, codec = self.keyCodec; self.lock.unlock()
+                if let id = self.recordAs { Detection.shared.keyframe(id, codec: codec, sets: sets, nals: nals) } }
+            self.lock.lock(); self.count += 1; let first = self.count == 1; self.lock.unlock()
+            if first || !self.live { self.say("Live", live: true) }
+            if self.replaying { return }
+            if self.waitKey { if !key { return }; self.waitKey = false }
+            guard let sb = LivePlayer.sample(nals, key: key, fmt) else { return }
+            let r = self.layer.sampleBufferRenderer
+            if r.status == .failed || r.requiresFlushToResumeDecoding { r.flush(); self.waitKey = true; return }
+            r.enqueue(sb)
+            self.lock.lock(); self.drawnCount += 1; self.lock.unlock()
+        }
+        c.onSound = { [weak self] d in
+            guard let self, g == self.gen else { return }
+            if let id = self.recordAs { Recorder.shared.appendAudio(id, heard, d) }
+            if self.soundOn, !self.replaying { self.sound.live = true; self.sound.feed(heard, d) }
+        }
+        c.onClose = { [weak self] why in
+            guard let self, g == self.gen else { return }
+            self.say("No picture: \(why).", live: false)
+        }
+        demo = c
+        if c.hasSound { audioFormat = heard; DispatchQueue.main.async { if !self.hasSound { self.hasSound = true } } }
+        c.start()
+    }
+    #endif
 
     // MARK: through a Camdwell server
 

@@ -259,7 +259,7 @@ struct EventsView: View {
 
     /// The cameras whose recording a paired Camdwell server keeps, with the server and their name there.
     private var paired: [(camera: SavedCamera, base: String, id: String)] {
-        lib.cameras.compactMap { cam in lib.lookBackServer(cam).map { (cam, $0.base, $0.id) } }
+        lib.cameras.filter { !lib.locked($0) }.compactMap { cam in lib.lookBackServer(cam).map { (cam, $0.base, $0.id) } }
     }
 
     private var shown: [EventRow] {

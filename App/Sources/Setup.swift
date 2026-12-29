@@ -33,6 +33,9 @@ struct SetupView: View {
                     .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
             }
             Spacer()
+            #if STORE
+            if !lib.hasDemo { Button("Try the Demonstration Cameras") { lib.addDemo(); close() }.buttonStyle(.link) }
+            #endif
             if !lib.cameras.isEmpty { Button("Cancel") { close() } }
         }
         .padding(30)
@@ -117,6 +120,10 @@ struct SetupView: View {
             if model.refused > 0 {
                 Text("\(model.refused) refused that login. If some cameras have a different password, type it and press the button again: only the ones that refused are tried.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if !lib.plusOpen, lib.cameras.filter({ !Library.isDemo($0) }).count + model.connected > 4 {
+                Label("Camdwell shows 4 cameras for free. More can be added now; they are shown once Camdwell Plus is unlocked.", systemImage: "info.circle")
+                    .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             if !model.note.isEmpty { Label(model.note, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true) }
             HStack(spacing: 10) {

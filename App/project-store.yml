@@ -1,0 +1,123 @@
+# The Mac App Store's copy of Camdwell: the same sources as project.yml, in Apple's sandbox, with Camdwell Plus as on
+# iPhone and iPad, the demonstration cameras, and Cloudflare's connector inside the app instead of downloaded.
+#   ../tools/get-connector.sh && xcodegen generate --spec project-store.yml
+name: CamdwellStore
+options:
+  deploymentTarget:
+    macOS: "15.0"          # what Cloudflare's connector is built for
+  createIntermediateGroups: true
+packages:
+  CamKit:
+    path: ..
+targets:
+  Camdwell:
+    type: application
+    platform: macOS
+    sources:
+      - Sources
+      - path: MacAppStore
+        excludes: ["*.entitlements", "*.plist", "vendor"]
+      - path: Resources/AppIcon.icns
+        buildPhase: resources
+      - path: ../iOS/Shared/WidgetCamera.swift
+        group: Shared
+      - path: ../iOS/Sources/Plus.swift
+        group: Shared
+      - path: ../iOS/Sources/DemoStream.swift
+        group: Shared
+      - path: ../iOS/Demo
+        group: Shared
+        buildPhase: resources
+    dependencies:
+      - package: CamKit
+        product: CamKit
+      - target: CamdwellWidgets
+    entitlements:
+      path: MacAppStore/Camdwell.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.network.server: true                 # Remote Access answers a browser; cameras answer a search
+        com.apple.security.files.user-selected.read-write: true
+        com.apple.security.files.bookmarks.app-scope: true      # the recordings folder the person picked
+        com.apple.security.assets.movies.read-write: true       # the recordings folder until another is picked
+        com.apple.security.application-groups: [264RG4C7C6.group.com.stephentemkin.camdwell]
+    info:
+      path: MacAppStore/Info.plist
+      properties:
+        CFBundleDisplayName: Camdwell
+        CFBundleName: Camdwell
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        CFBundleIconFile: AppIcon
+        NSHighResolutionCapable: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.stephentemkin.camdwell
+            CFBundleURLSchemes: [camdwell]
+        LSApplicationCategoryType: public.app-category.utilities
+        NSLocalNetworkUsageDescription: Camdwell looks for cameras on your network and shows their video. It also connects to your own Camdwell server if you set one up.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSBonjourServices: ["_rtsp._tcp", "_onvif._tcp", "_axis-video._tcp", "_psia._tcp", "_camera._tcp"]
+    postBuildScripts:
+      - name: Cloudflare's connector
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          to="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+          mkdir -p "$to"
+          cp -f "$SRCROOT/MacAppStore/vendor/cloudflared" "$to/cloudflared"
+          # signed as part of Camdwell, in Camdwell's own sandbox: the App Store takes no program without one
+          /usr/bin/codesign --force --options runtime --identifier com.stephentemkin.camdwell.connector \
+            --entitlements "$SRCROOT/MacAppStore/Connector.entitlements" --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$to/cloudflared"
+    settings:
+      base:
+        PRODUCT_NAME: Camdwell
+        CAMDWELL_BUNDLE_ID: com.stephentemkin.camdwell
+        PRODUCT_BUNDLE_IDENTIFIER: $(CAMDWELL_BUNDLE_ID)
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: 264RG4C7C6
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        ARCHS: arm64
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: STORE DEVTOOLS
+        Release:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: STORE
+  CamdwellWidgets:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Widgets
+        excludes: ["*.entitlements", "*.plist"]
+      - path: ../iOS/Shared/WidgetCamera.swift
+        group: Shared
+    dependencies:
+      - package: CamKit
+        product: CamKit
+    entitlements:
+      path: MacAppStore/CamdwellWidgets.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups: [264RG4C7C6.group.com.stephentemkin.camdwell]
+    info:
+      path: MacAppStore/WidgetInfo.plist
+      properties:
+        CFBundleDisplayName: Camdwell
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        CAMDWELL_BUNDLE_ID: com.stephentemkin.camdwell
+        PRODUCT_BUNDLE_IDENTIFIER: $(CAMDWELL_BUNDLE_ID).widgets
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: 264RG4C7C6
+        ENABLE_HARDENED_RUNTIME: YES
+        ARCHS: arm64
+        SKIP_INSTALL: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: STORE

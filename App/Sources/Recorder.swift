@@ -15,14 +15,23 @@ final class Recorder: ObservableObject {
     /// A sentence for the user when something about the recording needs their attention; empty otherwise.
     @Published private(set) var notice = ""
 
+    #if STORE
+    /// A folder of its own: the copy of Camdwell from the website may be recording on this Mac too, and each clears out
+    /// the old video it finds in its folder.
+    static let folderName = "Camdwell Recordings (App Store).noindex"
+    #else
+    static let folderName = "Camdwell Recordings.noindex"
+    #endif
+
     static var defaultFolder: URL {
-        FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0].appendingPathComponent("Camdwell Recordings.noindex", isDirectory: true)
+        // (in the App Store's sandbox the Movies folder is reached through a link: the person is shown where it really is)
+        FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0].resolvingSymlinksInPath().appendingPathComponent(folderName, isDirectory: true)
     }
 
     /// The folder for a place the user picked. Recordings go in a folder of their own whose name ends in ".noindex",
     /// which keeps Spotlight from indexing thousands of video pieces.
     static func folder(inside picked: URL) -> URL {
-        picked.lastPathComponent.hasSuffix(".noindex") ? picked : picked.appendingPathComponent("Camdwell Recordings.noindex", isDirectory: true)
+        picked.lastPathComponent.hasSuffix(".noindex") ? picked : picked.appendingPathComponent(folderName, isDirectory: true)
     }
 
     static func reserve(total: Int64) -> Int64 { Recording.reserve(total: total) }
@@ -32,6 +41,15 @@ final class Recorder: ObservableObject {
         let fm = FileManager.default
         // the first version kept its recording in the Caches folder: that is no longer used
         try? fm.removeItem(at: fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Camdwell/rec"))
+        #if STORE
+        // the picked folder must be reached again before anything looks at it. A disk connected later, or a folder that
+        // was moved meanwhile, is taken up then.
+        let picked = PickedFolder.restore { u in
+            let f = Recorder.folder(inside: u)
+            if f.path != d.string(forKey: "recFolder") { Recorder.shared.use(folder: f) }
+        }
+        if let picked { let f = Recorder.folder(inside: picked).path; if f != d.string(forKey: "recFolder") { d.set(f, forKey: "recFolder"); d.set(f, forKey: "recFolderUsed") } }
+        #endif
         let folder = d.string(forKey: "recFolder").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? Recorder.defaultFolder
         // a folder that has been recorded to before must still be there; the default folder on this Mac may always be made
         let usedBefore = d.string(forKey: "recFolder") != nil && d.string(forKey: "recFolderUsed") == folder.path

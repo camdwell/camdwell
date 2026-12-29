@@ -20,7 +20,11 @@ enum WidgetStore {
         #if os(macOS)
         var own = Bundle.main.bundleIdentifier ?? ""
         if own.hasSuffix(".widgets") { own.removeLast(".widgets".count) }
+        #if STORE
+        return own == "com.stephentemkin.camdwell" ? "widget-store" : "widget-test"     // (the website's copy may be on the same Mac)
+        #else
         return own == "com.stephentemkin.camdwell" ? "widget" : "widget-test"
+        #endif
         #else
         return "widget"
         #endif

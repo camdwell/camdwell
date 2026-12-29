@@ -249,7 +249,7 @@ struct LookBackStrip: View {
             Label("Go to…", systemImage: "calendar.badge.clock")
         }
         .help("Play the recording from a date and time you choose")
-        .popover(isPresented: $picking, arrowEdge: .bottom) { exactPanel.foregroundStyle(.primary) }
+        .popover(isPresented: $picking, arrowEdge: .bottom) { exactPanel.darkPanel() }
     }
 
     /// The stretch of time the strip shows, with the moment being played in the middle so the handle can be dragged

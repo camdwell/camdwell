@@ -5,7 +5,11 @@ import CryptoKit
 /// A small web page of the cameras, for looking in from a phone or another computer. It is only reachable
 /// through the ways the user switches on in Settings, and always asks for the passcode first.
 final class WebServer {
+    #if STORE
+    static let port: UInt16 = 8729          // not the port of the website's copy or of a Camdwell server on this Mac
+    #else
     static let port: UInt16 = 8719
+    #endif
     private var listener: NWListener?
     private let q = DispatchQueue(label: "web")
     private var sessions = Set<String>()          // SHA-256 of each signed-in browser's token
@@ -20,13 +24,28 @@ final class WebServer {
 
     /// `lan` also accepts connections from other devices on the local network (needed for a router's port forward
     /// or a reverse proxy on another machine). Otherwise only this Mac itself, which is all a tunnel needs.
-    func start(lan: Bool) {
+    /// `ready` is told once, on the main thread, whether the page is up.
+    func start(lan: Bool, ready: @escaping (Bool) -> Void = { _ in }) {
         stop()
+        open(lan: lan, tries: 20, ready: ready)
+    }
+
+    /// The server that was just stopped (a setting changed) holds the port a moment longer: tried again until it has let go.
+    private func open(lan: Bool, tries: Int, ready: @escaping (Bool) -> Void) {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         if !lan { params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: WebServer.port)!) }
-        guard let l = try? (lan ? NWListener(using: params, on: NWEndpoint.Port(rawValue: WebServer.port)!) : NWListener(using: params)) else { return }
+        guard let l = try? (lan ? NWListener(using: params, on: NWEndpoint.Port(rawValue: WebServer.port)!) : NWListener(using: params)) else { DispatchQueue.main.async { ready(false) }; return }
         l.newConnectionHandler = { [weak self] c in self?.accept(c) }
+        l.stateUpdateHandler = { [weak self, weak l] state in
+            if case .ready = state { DispatchQueue.main.async { if let self, let l, self.listener === l { ready(true) } } }
+            guard case .failed = state else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                guard let self, let l, self.listener === l else { return }
+                l.cancel(); self.listener = nil; self.running = false
+                if tries > 0 { self.open(lan: lan, tries: tries - 1, ready: ready) } else { ready(false) }
+            }
+        }
         l.start(queue: q)
         listener = l
         running = true

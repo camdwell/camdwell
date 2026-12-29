@@ -59,7 +59,7 @@ final class WidgetFeed {
     /// the pictures of those that have none, and then takes whatever pictures are due.
     func sync() {
         guard let lib, let shelf = WidgetStore.shelf else { return }
-        let list = lib.cameras.map { WidgetShelf.Camera(id: $0.id.uuidString, name: $0.name, wall: lib.group(of: $0), open: true) }
+        let list = lib.cameras.map { WidgetShelf.Camera(id: $0.id.uuidString, name: $0.name, wall: lib.group(of: $0), open: !lib.locked($0)) }
         files.async { [weak self] in
             guard shelf.set(cameras: list, locks: false) else { return }
             DispatchQueue.main.async { self?.reload() }

@@ -68,8 +68,22 @@ enum Keychain {
     /// A test copy run beside the real app keeps its logins apart (CAMDWELL_TEST_KEYCHAIN_SERVICE), so it neither reads
     /// nor changes the real ones, and the system never asks the user to let it.
     static let service = ProcessInfo.processInfo.environment["CAMDWELL_TEST_KEYCHAIN_SERVICE"].flatMap { $0.isEmpty ? nil : $0 } ?? "Camdwell"
+    #elseif STORE
+    /// Not the name the website's copy uses: with both on one Mac, a camera removed here would take its login away there.
+    static let service = "Camdwell (App Store)"
     #else
     static let service = "Camdwell"
+    #endif
+
+    #if STORE
+    /// Copies what the website's copy of Camdwell keeps for this account, if this copy has nothing. Only ever read there.
+    static func borrow(_ account: String) {
+        guard service != "Camdwell", load(account) == nil else { return }
+        let q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "Camdwell", kSecAttrAccount: account,
+                                  kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne]
+        var out: CFTypeRef?
+        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data { _ = save(account, d) }
+    }
     #endif
 
     static func save(_ account: String, _ data: Data) -> Bool {
@@ -132,7 +146,13 @@ final class Library: ObservableObject {
     /// The cameras shown on the wall now selected.
     var visible: [SavedCamera] { cameras.filter { group(of: $0) == wall } }
     /// Cameras whose players should be running: the always-on ones plus whatever wall is on screen.
-    private var activeIDs: Set<UUID> { Set(cameras.filter { alwaysOn($0) || group(of: $0) == wall }.map { $0.id }) }
+    private var activeIDs: Set<UUID> { Set(cameras.filter { (alwaysOn($0) || group(of: $0) == wall) && !locked($0) }.map { $0.id }) }
+
+    /// False in the Mac App Store's copy while more than four cameras need Camdwell Plus. Always true in the copy
+    /// downloaded from the website, which has no limit. (The iPhone app asks `Plus` itself.)
+    @Published var plusOpen = true { didSet { if plusOpen != oldValue { startStreams() } } }
+    /// Past the free cameras: neither connected, shown nor recorded.
+    func locked(_ cam: SavedCamera) -> Bool { !plusOpen && beyondFree(cam, free: 4) }
 
     /// Switch the wall on screen: start that wall's view-only cameras and stop the ones left behind (the always-on cameras keep running and recording).
     func show(wall name: String) {
@@ -204,7 +224,18 @@ final class Library: ObservableObject {
         guard let list = try? JSONDecoder().decode([SavedCamera].self, from: data) else { return nil }
         var added = 0, skipped = 0, renamed = false
         for var c in list {
+            if Library.isDemo(c) { continue }           // each copy of Camdwell adds its own demonstration cameras
+            #if STORE
+            for a in [c.ip, c.ptzHost.map { "ptz:" + $0 }, c.nvrHost.map { "nvr:" + $0 }].compactMap({ $0 }) where !a.isEmpty { Keychain.borrow(a) }
+            #endif
             guard let m = c.mainURL, !m.isEmpty else {
+                #if !os(iOS)
+                // a list from another copy of Camdwell on this same Mac: its logins are in this Mac's Keychain already
+                if !cameras.contains(where: { $0.ip == c.ip && $0.picture == c.picture && $0.mainURL == nil }), let s = secret(c.ip), c.picture < s.streams.count {
+                    if cameras.contains(where: { $0.id == c.id }) { c.id = UUID() }
+                    cameras.append(c); added += 1; continue
+                }
+                #endif
                 // Its login stays on the other device, but its name, wall and where it answers are remembered, so that
                 // signing in to it here (Find Cameras) gives the same camera under the same name.
                 skipped += 1
@@ -236,21 +267,28 @@ final class Library: ObservableObject {
 
     // MARK: demonstration cameras and the free limit
 
-    static func isDemo(_ c: SavedCamera) -> Bool { c.mainURL?.hasPrefix("demo://") == true }
+    static func isDemo(_ c: SavedCamera) -> Bool { c.mainURL?.hasPrefix("demo://") == true && c.subURL?.hasPrefix("demo://") != false }
     var hasDemo: Bool { cameras.contains { Library.isDemo($0) } }
 
-    /// Puts the demonstration cameras that ship inside the app on a wall called Demo.
+    /// Puts the demonstration cameras that ship inside the app on a wall called Demo. On a Mac the first is recorded, as
+    /// a camera of one's own is, so that the timeline, the events and the recordings have something to show.
     func addDemo() {
         guard !hasDemo else { show(wall: "Demo"); return }
         for i in 1...6 {
             var c = SavedCamera(name: "Demo Camera \(i)", ip: "demo", picture: 0, width: 640, height: 360)
             c.group = "Demo"; c.liveOnly = true; c.mainURL = "demo://demo\(i)"; c.subURL = c.mainURL
+            #if !os(iOS)
+            if i == 1 { c.liveOnly = false }
+            #endif
             cameras.append(c)
         }
         save(); show(wall: "Demo"); startStreams()
     }
 
     func removeDemo() {
+        #if !os(iOS)
+        for c in cameras where Library.isDemo(c) { FloatWindow.shared.closeIfShowing(c.id); Detection.shared.forget(camera: c.id.uuidString) }
+        #endif
         cameras.removeAll { Library.isDemo($0) }
         save(); settleWall(); startStreams()
     }
@@ -424,7 +462,7 @@ final class Library: ObservableObject {
             c.user = nil; c.password = nil
             return c.string ?? u
         }
-        return try? e.encode(cameras.map { var c = $0; c.mainURL = bare(c.mainURL); c.subURL = bare(c.subURL); return c })
+        return try? e.encode(cameras.filter { !Library.isDemo($0) }.map { var c = $0; c.mainURL = bare(c.mainURL); c.subURL = bare(c.subURL); return c })
     }
 
     /// The recorders the cameras name, and whether a login is saved for each.

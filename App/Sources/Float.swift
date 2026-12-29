@@ -63,7 +63,7 @@ final class FloatWindow: NSObject, ObservableObject, NSWindowDelegate {
 
     /// Looked at every second: a floating camera that is no longer in Camdwell (its server or recorder was removed,
     /// or the server no longer has it) is taken down.
-    func check(_ lib: Library) { if let id = camera, !lib.cameras.contains(where: { $0.id == id }) { close() } }
+    func check(_ lib: Library) { if let id = camera, !lib.cameras.contains(where: { $0.id == id && !lib.locked($0) }) { close() } }
 
     func windowWillClose(_ n: Notification) {
         player?.stop()

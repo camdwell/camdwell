@@ -74,6 +74,19 @@ import StoreKit
         for await e in Transaction.currentEntitlements {
             if case .verified(let t) = e, t.productID == Plus.productID, t.revocationDate == nil { has = true }
         }
+        #if os(macOS)
+        // A Mac records unattended: an App Store that lists nothing for a while (signed out, no answer) must not stop
+        // cameras that were paid for. Only Apple taking the purchase back locks them at once; otherwise after 14 days.
+        let d = UserDefaults.standard
+        if has { d.removeObject(forKey: "plusMissing") }
+        else if d.bool(forKey: "plusOwned") {
+            var back = false
+            if case .verified(let t)? = await Transaction.latest(for: Plus.productID), t.revocationDate != nil { back = true }
+            let since = d.object(forKey: "plusMissing") as? Date ?? Date()
+            d.set(since, forKey: "plusMissing")
+            has = !back && Date().timeIntervalSince(since) < 14 * 86400
+        }
+        #endif
         if unlocked != has { unlocked = has }
         UserDefaults.standard.set(has, forKey: "plusOwned")
         // the purchase that was waiting for approval has come through
@@ -96,7 +109,11 @@ import StoreKit
             do {
                 switch try await product.purchase() {
                 case .success(let v):
-                    if case .verified(let t) = v { await t.finish(); await refresh(); note = unlocked ? "Thank you. Every camera is unlocked." : ""; if unlocked { Haptic.success() } }
+                    if case .verified(let t) = v { await t.finish(); await refresh(); note = unlocked ? "Thank you. Every camera is unlocked." : ""; 
+                        #if os(iOS)
+                        if unlocked { Haptic.success() }
+                        #endif
+                    }
                     else { note = "The App Store could not confirm the purchase." }
                 case .pending: note = "The purchase is waiting for approval. The cameras unlock when it goes through."
                 case .userCancelled: break
@@ -121,6 +138,7 @@ import StoreKit
     }
 }
 
+#if os(iOS)
 /// What Camdwell Plus is, its price, and the buttons to buy or restore it.
 struct PlusScreen: View {
     @ObservedObject private var plus = Plus.shared
@@ -167,3 +185,4 @@ struct PlusScreen: View {
         .task(id: plus.asked && !plus.busy && !(lockOnOpen && gate.locked)) { if !(lockOnOpen && gate.locked) { plus.carryOn() } }
     }
 }
+#endif

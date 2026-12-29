@@ -297,8 +297,16 @@ extension VaultCursor {
 
         // External disks and shares need a complete copy on the destination volume before the rename.
         let fm = FileManager.default
-        let folder = destination.deletingLastPathComponent().appendingPathComponent(".camdwell-" + UUID().uuidString)
-        try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        var folder = destination.deletingLastPathComponent().appendingPathComponent(".camdwell-" + UUID().uuidString)
+        do { try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]) } catch {
+            // The App Store's sandbox lets Camdwell write the file that was named, not a folder beside it: macOS gives
+            // one on the same disk for this.
+            #if os(macOS)
+            folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)
+            #else
+            throw error
+            #endif
+        }
         defer { try? fm.removeItem(at: folder) }
         let staged = folder.appendingPathComponent("clip.mp4")
         try fm.copyItem(at: file, to: staged)

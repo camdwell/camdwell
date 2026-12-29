@@ -96,7 +96,9 @@ final class Monitor: ObservableObject {
         // The walls take turns.
         if on, !busy, MonitorMode.due(now: now, shown: shown, touched: touched, every: Monitor.number("monitorTurn", 0)) {
             shown = now
-            if let next = MonitorMode.next(after: lib.wall, in: lib.walls), next != lib.wall {
+            // (a wall of nothing but locked tiles, past the free cameras, is passed over)
+            let walls = lib.plusOpen ? lib.walls : lib.walls.filter { w in lib.cameras.contains { lib.group(of: $0) == w && !lib.locked($0) } }
+            if let next = MonitorMode.next(after: lib.wall, in: walls), next != lib.wall {
                 lib.show(wall: next)
                 wall = next
                 #if DEVTOOLS

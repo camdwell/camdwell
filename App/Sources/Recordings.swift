@@ -68,11 +68,11 @@ struct RecordingsView: View {
 
     /// The cameras that have a recording to list: recorded on this Mac, or kept by a Camdwell server.
     private var listed: [SavedCamera] {
-        lib.cameras.filter { lib.alwaysOn($0) || lib.lookBackServer($0) != nil }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        lib.cameras.filter { (lib.alwaysOn($0) || lib.lookBackServer($0) != nil) && !lib.locked($0) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     /// Cameras looked back through their own recorder: what such a recorder holds is not listed.
     private var throughRecorder: Int {
-        lib.cameras.filter { !lib.alwaysOn($0) && lib.lookBackServer($0) == nil && lib.canLookBack($0) }.count
+        lib.cameras.filter { !lib.alwaysOn($0) && lib.lookBackServer($0) == nil && lib.canLookBack($0) && !lib.locked($0) }.count
     }
 
     var body: some View {

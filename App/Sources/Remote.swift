@@ -19,6 +19,22 @@ final class RemoteAccess: ObservableObject {
 
     let server = WebServer()
     private var process: Process?
+    private var refusedForNow = false
+    #if STORE
+    /// Held open for as long as the connector may run.
+    private var lifeline: Pipe?
+    static let keeper = """
+        exec 3<&0
+        "$@" 3<&- </dev/null & c=$!
+        (read x <&3; kill $c) >/dev/null 2>&1 & w=$!
+        exec 3<&-
+        trap 'kill $c' TERM
+        wait $c; s=$?
+        kill -0 $c 2>/dev/null && { wait $c; s=$?; }
+        kill $w 2>/dev/null
+        exit $s
+        """
+    #endif
     private var gen = 0
     private var restarts = 0
     private let binDir: URL
@@ -50,7 +66,12 @@ final class RemoteAccess: ObservableObject {
         apply()
     }
 
+    #if STORE
+    /// Part of the app: nothing is fetched.
+    private let connector = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/cloudflared")
+    #else
     private var connector: URL { binDir.appendingPathComponent("cloudflared") }
+    #endif
     var connectorInstalled: Bool { FileManager.default.isExecutableFile(atPath: connector.path) }
 
     /// The address to open from outside, when one is known.
@@ -61,17 +82,39 @@ final class RemoteAccess: ObservableObject {
 
     func start() { apply() }
 
-    private func stopConnector() { gen += 1; process?.terminate(); process = nil }
+    private func stopConnector() {
+        gen += 1; process?.terminate(); process = nil; refusedForNow = false
+        #if STORE
+        lifeline = nil
+        #endif
+    }
 
     private func apply() {
         stopConnector()
         guard enabled else { server.stop(); state = .off; return }
-        server.start(lan: way == .own)
+        state = .starting
+        let g = gen
+        server.start(lan: way == .own) { [weak self] up in
+            guard let self, g == self.gen, self.enabled else { return }
+            guard up else { self.state = .failed("Another program on this Mac is using port \(WebServer.port), so Camdwell cannot answer there. Quit it, then switch Remote Access off and on again."); return }
+            self.pageIsUp()
+        }
+    }
+
+    /// The page answers on this Mac: only now is it given a way in from outside.
+    private func pageIsUp() {
         switch way {
         case .own:
             state = .on(hostname.isEmpty ? "" : (hostname.hasPrefix("http") ? hostname : "https://" + hostname))
         case .quick, .tunnel:
-            guard connectorInstalled else { state = .needsConnector; return }
+            guard connectorInstalled else {
+                #if STORE
+                state = .failed("Cloudflare's connector is missing from this copy of Camdwell. Install Camdwell again.")
+                #else
+                state = .needsConnector
+                #endif
+                return
+            }
             if way == .tunnel, !hasToken { state = .failed("Paste the tunnel token from Cloudflare below."); return }
             restarts = 0
             launch()
@@ -81,9 +124,11 @@ final class RemoteAccess: ObservableObject {
     private func launch() {
         let g = gen
         // A connector left running by a copy of Camdwell that was stopped abruptly would keep an old link alive: end it first.
+        #if !STORE
         let sweep = Process()
         sweep.executableURL = URL(fileURLWithPath: "/usr/bin/pkill"); sweep.arguments = ["-f", connector.path + " tunnel"]
         try? sweep.run(); sweep.waitUntilExit()
+        #endif
         let p = Process()
         p.executableURL = connector
         var env = ProcessInfo.processInfo.environment
@@ -100,13 +145,25 @@ final class RemoteAccess: ObservableObject {
             p.arguments = ["tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:\(WebServer.port)"]
         }
         p.environment = env
+        #if STORE
+        // The sandbox lets Camdwell stop only what it has started itself since it was opened, so a connector left by a
+        // Camdwell that crashed could never be stopped again. It is started through a few lines of shell that stop it when
+        // the pipe from Camdwell closes, which happens however Camdwell ends.
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", RemoteAccess.keeper, "camdwell-connector", connector.path] + (p.arguments ?? [])
+        lifeline = Pipe()
+        p.standardInput = lifeline
+        #endif
         let pipe = Pipe()
         p.standardError = pipe; p.standardOutput = pipe
         state = .starting
         let tunnel = way == .tunnel
         pipe.fileHandleForReading.readabilityHandler = { [weak self] h in
             let text = String(decoding: h.availableData, as: UTF8.self)
-            guard !text.isEmpty else { return }
+            guard !text.isEmpty else { h.readabilityHandler = nil; return }          // the connector has ended
+            #if DEVTOOLS
+            if ProcessInfo.processInfo.arguments.contains("--dev-connector-says") { print("dev: connector " + text.replacingOccurrences(of: "[a-z0-9-]+\\.trycloudflare", with: "<random>.trycloudflare", options: .regularExpression)); fflush(stdout) }
+            #endif
             var found: String?
             if !tunnel, let r = text.range(of: "https://[a-z0-9-]+\\.trycloudflare\\.com", options: .regularExpression) { found = String(text[r]) }
             if tunnel, text.contains("Registered tunnel connection") { found = "" }
@@ -116,6 +173,7 @@ final class RemoteAccess: ObservableObject {
                 if let found {
                     let host = self.hostname.isEmpty ? "" : (self.hostname.hasPrefix("http") ? self.hostname : "https://" + self.hostname)
                     self.state = .on(tunnel ? host : found); self.restarts = 0
+                } else if !tunnel, text.contains("status 429") { self.refusedForNow = true
                 } else if bad { self.state = .failed("Cloudflare did not accept the tunnel token. Copy it again from Cloudflare.") }
             }
         }
@@ -125,13 +183,19 @@ final class RemoteAccess: ObservableObject {
                 // the connector stopped by itself: try again, more slowly each time, and say so
                 self.restarts += 1
                 if case .failed = self.state { return }
-                self.state = .failed("The connection to Cloudflare dropped. Trying again…")
-                DispatchQueue.main.asyncAfter(deadline: .now() + min(5.0 * Double(self.restarts), 60)) { if g == self.gen { self.launch() } }
+                // Cloudflare gives a network only so many quick links in a while, and asking again at once makes it longer
+                let wait = self.refusedForNow ? 300.0 : min(5.0 * Double(self.restarts), 60)
+                self.state = .failed(self.refusedForNow ? "Cloudflare is not giving out another quick link just now. Camdwell asks again in five minutes." : "The connection to Cloudflare dropped. Trying again…")
+                self.refusedForNow = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.launch() } }
             }
         }
-        do { try p.run(); process = p } catch { state = .failed("Cloudflare's connector could not be started: \(error.localizedDescription)") }
+        do {
+            try p.run(); process = p
+        } catch { state = .failed("Cloudflare's connector could not be started: \(error.localizedDescription)") }
     }
 
+    #if !STORE
     /// Fetches Cloudflare's connector (their own signed program, about 40 MB) from Cloudflare's releases page.
     func downloadConnector() {
         state = .downloading
@@ -164,6 +228,7 @@ final class RemoteAccess: ObservableObject {
             DispatchQueue.main.async { self.apply() }
         }.resume()
     }
+    #endif
 }
 
 struct RemoteSettings: View {
@@ -183,6 +248,9 @@ struct RemoteSettings: View {
     @ViewBuilder private var status: some View {
         switch remote.state {
         case .off: EmptyView()
+        #if STORE
+        case .needsConnector, .downloading: EmptyView()
+        #else
         case .needsConnector:
             VStack(alignment: .leading, spacing: 6) {
                 Text("This needs Cloudflare's connector, a small program made and signed by Cloudflare (about 40 MB). Camdwell downloads it from Cloudflare's own release page and checks the signature before using it.")
@@ -190,6 +258,7 @@ struct RemoteSettings: View {
                 Button("Download Cloudflare's Connector") { remote.downloadConnector() }
             }
         case .downloading: HStack { ProgressView().controlSize(.small); Text("Downloading Cloudflare's connector…") }
+        #endif
         case .starting: HStack { ProgressView().controlSize(.small); Text("Connecting to Cloudflare…") }
         case .failed(let why): Label(why, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         case .on(let link):
@@ -248,7 +317,19 @@ struct RemoteSettings: View {
                     }
                     status
                 }
-            } header: { Text("Remote Access") }
+            } header: { Text("Remote Access") } footer: {
+                if !remote.enabled {
+                    Text("Camdwell makes a private web page of your cameras that you open on a phone or another computer with a passcode. While this is on, still pictures from your cameras travel through Cloudflare's network, or through your own router if you set that up yourself. While it is off, nothing does.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            #if STORE
+            if let u = Bundle.main.url(forResource: "Connector-Licences", withExtension: "txt") {
+                Section {
+                    LabeledContent("Cloudflare's connector is part of Camdwell") { Button("Show Its Licences") { NSWorkspace.shared.open(u) } }
+                }
+            }
+            #endif
             if remote.enabled {
                 Section {
                     LabeledContent("Passcode") {

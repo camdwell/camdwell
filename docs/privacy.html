@@ -71,7 +71,7 @@ footer{padding:28px 0 48px;color:var(--dim);font-size:15px;border-top:1px solid 
 </header>
 <main class="doc" id="content">
 <h1>Privacy</h1>
-<p class="small">Applies to Camdwell for iPhone and iPad, Camdwell for Mac and the Camdwell server. Last changed 17 December 2026 (wording only).</p>
+<p class="small">Applies to Camdwell for iPhone and iPad, Camdwell for Mac and the Camdwell server. Last changed 29 December 2026 (the Mac App Store copy).</p>
 <p><strong>The short version: Camdwell collects nothing.</strong> There is no account, no analytics, no advertising and no server of ours. Your video, your camera logins and your camera list stay on your own devices and your own network.</p>
 <h2>What stays on your device</h2>
 <ul>
@@ -88,7 +88,7 @@ footer{padding:28px 0 48px;color:var(--dim);font-size:15px;border-top:1px solid 
 </ul>
 <h2>Things you can switch on that involve someone else</h2>
 <ul>
-<li><strong>Remote viewing in the Mac app</strong> can use a Cloudflare tunnel if you choose it. Your pictures then pass through Cloudflare's network on the way to your own browser, under Cloudflare's terms. It is off unless you turn it on. The first time you choose it, the Mac app downloads Cloudflare's connector program from Cloudflare's releases page on GitHub.</li>
+<li><strong>Remote viewing in the Mac app</strong> can use a Cloudflare tunnel if you choose it. Your pictures then pass through Cloudflare's network on the way to your own browser, under Cloudflare's terms. It is off unless you turn it on. The first time you choose it, the Mac app downloads Cloudflare's connector program from Cloudflare's releases page on GitHub. In the copy from the Mac App Store the connector is part of the app, and nothing is downloaded.</li>
 <li><strong>Recognising people, vehicles and animals</strong> happens on your own equipment: the Mac app uses macOS's own recognition, and the Linux server recognises them itself, on its processor. When you switch recognition on, the Linux server downloads the recognition library (Microsoft's ONNX Runtime, from Microsoft's NuGet package service) and the model (from GitHub) once, and checks each against a fixed fingerprint. Those downloads are ordinary web requests and send nothing about you. If you also give the server the address of a detection service of your own, it sends still pictures to that address only.</li>
 <li><strong>Cloudflare Access</strong> or any other service you put in front of your own server sees what you send through it.</li>
 </ul>

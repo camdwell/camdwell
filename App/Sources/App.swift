@@ -2,6 +2,9 @@ import SwiftUI
 import Combine
 import ServiceManagement
 import CamKit
+#if STORE
+import StoreKit
+#endif
 
 /// The main window is made by hand rather than by a SwiftUI WindowGroup: a WindowGroup sometimes restores "no windows"
 /// from the last run and the app then starts with nothing on screen, which a newcomer cannot recover from.
@@ -19,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lib = Library()
         remote = RemoteAccess()
         super.init()
-        remote.server.cameras = { [lib] in lib.cameras.filter { lib.alwaysOn($0) }.map { ($0.id, $0.name) } }
+        remote.server.cameras = { [lib] in lib.cameras.filter { lib.alwaysOn($0) && !lib.locked($0) }.map { ($0.id, $0.name) } }
     }
 
     private var awake: NSObjectProtocol?
@@ -48,6 +51,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lastServerSync = Date()
         keepAwakeIfNeeded()
         WidgetFeed.shared.start(lib: lib)
+        #if STORE
+        PlusGate.start(lib) { [weak self] in self?.show() }
+        #endif
         awakeTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.keepAwakeIfNeeded() }
         #if DEVTOOLS
         DevTest.remote = remote
@@ -104,8 +110,22 @@ struct CamdwellApp: App {
         Settings { SettingsView(remote: delegate.remote, lib: delegate.lib) }
             .commands {
                 CommandGroup(replacing: .importExport) {
+                    Button("Import Camera List…") { CamdwellApp.importList(delegate.lib) }
                     Button("Export Camera List…") { CamdwellApp.exportList(delegate.lib) }
+                    #if STORE
+                    Divider()
+                    DemoButtons(lib: delegate.lib) { delegate.show() }
+                    #endif
                 }
+                #if STORE
+                CommandGroup(after: .appInfo) {
+                    Button("Camdwell Plus…") { delegate.show(); WallCommands.shared.buying = true }
+                }
+                CommandGroup(replacing: .help) {
+                    Link("Camdwell Help and Support", destination: URL(string: "https://camdwell.com/mac-help.html")!)
+                    Link("Privacy", destination: URL(string: "https://camdwell.com/privacy.html")!)
+                }
+                #endif
                 CamdwellCommands(lib: delegate.lib)
             }
     }
@@ -116,6 +136,24 @@ struct CamdwellApp: App {
         a.messageText = what
         a.informativeText = error.localizedDescription
         a.runModal()
+    }
+
+    /// Brings in a camera list saved by Camdwell on another device, or by another copy of Camdwell on this Mac.
+    static func importList(_ lib: Library) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.message = "Choose a camera list saved by Camdwell (Export Camera List)."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let a = NSAlert()
+            if let r = lib.importList(try Data(contentsOf: url)) {
+                a.messageText = r.added == 0 ? "No new cameras were added." : r.added == 1 ? "1 camera added." : "\(r.added) cameras added."
+                if r.skipped > 0 { a.informativeText = r.skipped == 1
+                    ? "1 camera was left out because its login is not kept on this Mac. Use Add Cameras to sign in to it: it gets the name and wall it has in the list."
+                    : "\(r.skipped) cameras were left out because their logins are not kept on this Mac. Use Add Cameras to sign in to them: they get the names and walls they have in the list." }
+            } else { a.messageText = "That file is not a Camdwell camera list." }
+            a.runModal()
+        } catch { report("The camera list could not be opened", error) }
     }
 
     /// Saves the camera list as a file that Camdwell on an iPhone or iPad can bring in (Settings there).
@@ -143,6 +181,10 @@ final class WallCommands: ObservableObject {
     /// True while the camera open large shows a recorder's or server's footage: the space key then holds that
     /// recording, not the wall's own.
     @Published var lookingBack = false
+    /// The Camdwell Plus window is up (the Mac App Store's copy only).
+    @Published var buying = false
+    /// The wall is to be seen: the setup pages and a camera open large make way.
+    static let wallNote = Notification.Name("showTheWall")
     var rename: (SavedCamera) -> Void = { _ in }
     var move: (SavedCamera, String) -> Void = { _, _ in }
     var moveToNew: (SavedCamera) -> Void = { _ in }
@@ -177,6 +219,7 @@ struct RootView: View {
     @EnvironmentObject var lib: Library
     @ObservedObject var setup: SetupModel
     @EnvironmentObject var playback: Playback
+    @ObservedObject private var commands = WallCommands.shared
     @State private var showSetup = false
 
     var body: some View {
@@ -188,6 +231,10 @@ struct RootView: View {
             }
         }
         .frame(minWidth: 820, minHeight: 560)
+        #if STORE
+        .sheet(isPresented: Binding(get: { commands.buying }, set: { commands.buying = $0 })) { PlusPanel(close: { commands.buying = false }) }
+        #endif
+        .onReceive(NotificationCenter.default.publisher(for: WallCommands.wallNote)) { _ in showSetup = false }
         .onAppear {
             #if DEVTOOLS
             DevTest.start(lib: lib, setup: setup, playback: playback) { showSetup = false }
@@ -218,19 +265,26 @@ struct WallView: View {
     @AppStorage("record") private var recording = true
     @ObservedObject private var monitor = Monitor.shared
     @ObservedObject private var float = FloatWindow.shared
+    @ObservedObject private var commands = WallCommands.shared
+    #if STORE
+    @Environment(\.requestReview) private var requestReview
+    private var rating: RatingAsk { RatingAsk(ask: { requestReview() }, busy: { inUse || enlarged != nil || Monitor.on }) }
+    #endif
     /// Something is open over the wall, so monitor mode leaves it as it is.
     private var inUse: Bool {
-        enlarged != nil || showEvents || showRecordings || renaming != nil || moving != nil || steering != nil || removing != nil || renamingWall || !pb.live
+        enlarged != nil || showEvents || showRecordings || renaming != nil || moving != nil || steering != nil || removing != nil || renamingWall || commands.buying || !pb.live
     }
+    /// A click on a tile: the camera large, or what a camera past the free ones needs.
+    private func show(_ cam: SavedCamera) { if lib.locked(cam) { commands.buying = true } else { enlarged = cam } }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             VStack(spacing: 0) {
-                if let cam = enlarged, lib.cameras.contains(where: { $0.id == cam.id }) {
+                if let cam = enlarged, lib.cameras.contains(where: { $0.id == cam.id }), !lib.locked(cam) {
                     // the arrow keys move to the camera before or after this one on the wall; past the last comes the first
                     EnlargedView(cam: lib.cameras.first { $0.id == cam.id } ?? cam, close: { enlarged = nil }, step: { by in
-                        let l = lib.visible
+                        let l = lib.visible.filter { !lib.locked($0) }
                         guard l.count > 1, let i = l.firstIndex(where: { $0.id == cam.id }) else { return }
                         enlarged = l[((i + by) % l.count + l.count) % l.count]
                     })
@@ -241,17 +295,20 @@ struct WallView: View {
                         ScrollView {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: cols), spacing: 8) {
                                 ForEach(lib.visible) { cam in
-                                    TileView(cam: cam, player: lib.player(cam), large: false)
+                                    let locked = lib.locked(cam)
+                                    Group { if locked { LockedTile(cam: cam) } else { TileView(cam: cam, player: lib.player(cam), large: false) } }
                                         .aspectRatio(16 / 9, contentMode: .fit)
-                                        .onTapGesture { enlarged = cam }
+                                        .onTapGesture { show(cam) }
                                         // a tile opens with Return or Space too, and VoiceOver sees it as a button
                                         .focusable()
-                                        .onKeyPress(.return) { enlarged = cam; return .handled }
-                                        .onKeyPress(.space) { enlarged = cam; return .handled }
+                                        .onKeyPress(.return) { show(cam); return .handled }
+                                        .onKeyPress(.space) { show(cam); return .handled }
                                         .accessibilityElement(children: .ignore)
                                         .accessibilityLabel(cam.name)
                                         .accessibilityAddTraits(.isButton)
-                                        .accessibilityAction { enlarged = cam }
+                                        .accessibilityValue(locked ? "Locked" : "")
+                                        .accessibilityHint(locked ? "Opens Camdwell Plus, which shows more than 4 cameras" : "")
+                                        .accessibilityAction { show(cam) }
                                         .contextMenu {
                                             Button("Rename…") { newName = cam.name; renaming = cam }
                                             Button("Move to Another Wall…") { newWall = lib.group(of: cam); moving = cam }
@@ -263,15 +320,15 @@ struct WallView: View {
                                                     }
                                                 }.pickerStyle(.inline)
                                             }
-                                            Button(float.camera == cam.id ? "Stop Floating" : "Float in a Small Window") { FloatWindow.shared.toggle(cam, lib: lib) }
-                                            if cam.mainURL != nil, cam.server == nil { Button("Turn and Zoom…") { steering = cam } }
+                                            if !locked { Button(float.camera == cam.id ? "Stop Floating" : "Float in a Small Window") { FloatWindow.shared.toggle(cam, lib: lib) } }
+                                            if cam.mainURL != nil, cam.server == nil, !Library.isDemo(cam) { Button("Turn and Zoom…") { steering = cam } }
                                             if cam.mainURL == nil {
                                                 Button("Open This Camera's Own Settings Page") { if let u = URL(string: "http://\(cam.ip)") { NSWorkspace.shared.open(u) } }
                                             }
                                             Divider()
                                             Button("Remove from Camdwell…", role: .destructive) { removing = cam }
                                         }
-                                        .help("Click to see \(cam.name) large. Right-click to rename or remove it.")
+                                        .help(locked ? "Click to see what Camdwell Plus is. Right-click to rename or remove this camera." : "Click to see \(cam.name) large. Right-click to rename or remove it.")
                                 }
                             }
                             .padding(10)
@@ -280,7 +337,7 @@ struct WallView: View {
                     }
                 }
                 // the recording strip belongs only to walls that are actually recorded here, not to view-only walls from a recorder
-                if recording, !monitor.hidden, lib.visible.contains(where: { lib.alwaysOn($0) }) {
+                if recording, !monitor.hidden, lib.visible.contains(where: { lib.alwaysOn($0) && !lib.locked($0) }) {
                     RecordingNotice()
                     TimelineBar(camOpen: enlarged != nil && lib.visible.count > 1).padding(.horizontal, 10).padding(.bottom, 10)
                 }
@@ -379,7 +436,16 @@ struct WallView: View {
         .onReceive(NotificationCenter.default.publisher(for: DevTest.recordingsNote)) { _ in showRecordings = true }
         .onReceive(NotificationCenter.default.publisher(for: DevTest.eventsNote)) { _ in showEvents = true }
         #endif
-        .onChange(of: enlarged) { _, cam in WallCommands.shared.open = cam }
+        .onChange(of: enlarged) { was, cam in
+            #if STORE
+            if let was, cam == nil { rating.watched(was) }
+            #endif
+            // (from an event, a recording or a widget: a camera past the free ones is not shown large either)
+            if let cam, lib.locked(cam) { enlarged = nil; commands.buying = true; return }
+            WallCommands.shared.open = cam
+        }
+        .onReceive(NotificationCenter.default.publisher(for: WallCommands.wallNote)) { _ in enlarged = nil }
+        .onChange(of: commands.buying) { _, on in if on { showEvents = false; showRecordings = false } }
         .onReceive(WallCommands.shared.$ask) { id in
             guard let id else { return }
             DispatchQueue.main.async { WallCommands.shared.ask = nil }
@@ -447,6 +513,23 @@ struct RecordingNotice: View {
             .background(Color.orange, in: .rect(cornerRadius: 12))
             .padding(.horizontal, 10).padding(.bottom, 8)
         }
+    }
+}
+
+/// The tile of a camera past the free ones (the Mac App Store's copy): no picture, and a click says why.
+struct LockedTile: View {
+    let cam: SavedCamera
+    var body: some View {
+        ZStack {
+            Color.black
+            VStack(spacing: 6) {
+                Image(systemName: "lock.fill").font(.title2)
+                Text(cam.name).font(.callout.weight(.semibold)).lineLimit(1)
+                Text("Camdwell Plus").font(.caption)
+            }.foregroundStyle(.secondary).padding(8)
+        }
+        .clipShape(.rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.15), lineWidth: 1))
+        .contentShape(.rect)
     }
 }
 
@@ -645,7 +728,7 @@ struct EnlargedView: View {
                 Button { close() } label: { Label("All Cameras", systemImage: tight ? "square.grid.2x2" : "chevron.left") }       // alone, an arrow would look like "previous camera"
                     .modifier(Tight(on: tight))
                     .keyboardShortcut(.cancelAction).help("Back to all cameras (esc)")
-                if lib.visible.count > 1 {
+                if lib.visible.filter({ !lib.locked($0) }).count > 1 {
                     Button { step(-1) } label: { Image(systemName: "chevron.left") }
                         .keyboardShortcut(.leftArrow, modifiers: []).help("The camera before this one on the wall (←)").accessibilityLabel("Previous camera")
                     Button { step(1) } label: { Image(systemName: "chevron.right") }
@@ -661,7 +744,7 @@ struct EnlargedView: View {
                         .help("Make this camera's sound clearer: less noise and echo, clearer voices (E)")
                     Button { enhancing.toggle() } label: { Image(systemName: "slider.horizontal.3") }
                         .help("Adjust the sound enhancer").accessibilityLabel("Adjust the sound enhancer")
-                        .popover(isPresented: $enhancing, arrowEdge: .top) { EnhancerPanel(camera: cam.id.uuidString, name: cam.name).frame(width: 320).foregroundStyle(.primary) }
+                        .popover(isPresented: $enhancing, arrowEdge: .top) { EnhancerPanel(camera: cam.id.uuidString, name: cam.name).frame(width: 320).darkPanel() }
                 }
                 Menu {
                     // with no picture of this view's own, the snapshot is of the wall's, which is what is on screen
@@ -984,6 +1067,18 @@ struct RecordingSettings: View {
         p.directoryURL = URL(fileURLWithPath: "/Volumes")
         if p.runModal() == .OK, let u = p.url {
             let before = place.path
+            // the list of disks itself, or a disk that can only be read, is refused here rather than taken and never written to
+            let to = Recorder.folder(inside: u)
+            do { try FileManager.default.createDirectory(at: to, withIntermediateDirectories: true) } catch {}
+            guard FileManager.default.isWritableFile(atPath: to.path) else {
+                let a = NSAlert()
+                a.messageText = "Camdwell cannot record there"
+                a.informativeText = u.path == "/Volumes" ? "Click a disk or a folder in the list first, then Record Here." : "Nothing can be written to \"\(u.lastPathComponent)\". Choose another disk or folder."
+                a.runModal(); return
+            }
+            #if STORE
+            do { try PickedFolder.remember(u) } catch { CamdwellApp.report("macOS does not let Camdwell keep using that folder", error); return }
+            #endif
             rec.use(folder: Recorder.folder(inside: u))
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { refresh(); if place.path != before { left = before } }
         }
@@ -1021,6 +1116,9 @@ struct RecordingSettings: View {
                             Button("Use This Mac") {
                                 let before = place.path
                                 rec.use(folder: nil)
+                                #if STORE
+                                PickedFolder.forget()
+                                #endif
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { refresh(); if place.path != before { left = before } }
                             }
                                 .disabled(place.path == Recorder.defaultFolder.path)
@@ -1060,6 +1158,7 @@ struct RecordingSettings: View {
 }
 
 struct GeneralSettings: View {
+    @ObservedObject var lib: Library
     @AppStorage("keepAwake") private var keepAwake = true
     @State private var atLogin = SMAppService.mainApp.status == .enabled
     @State private var note = ""
@@ -1078,6 +1177,9 @@ struct GeneralSettings: View {
                 Text("Camdwell records and shows your cameras only while it is open and the Mac is awake. With both switches on, a Mac that stays plugged in looks after your cameras by itself. The screen can still turn off, and a laptop still sleeps when its lid is closed.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            #if STORE
+            StoreGeneral(lib: lib)
+            #endif
         }
         .formStyle(.grouped)
         .frame(width: 520)
@@ -1089,14 +1191,21 @@ struct SettingsView: View {
     @ObservedObject var lib: Library
     var body: some View {
         TabView {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
+            GeneralSettings(lib: lib).tabItem { Label("General", systemImage: "gearshape") }
             MonitorSettings(lib: lib).tabItem { Label("Monitor", systemImage: "display") }
             RecordingSettings().tabItem { Label("Recording", systemImage: "record.circle") }
             DetectionSettings().tabItem { Label("Detection", systemImage: "figure.walk.motion") }
             RemoteSettings(remote: remote).tabItem { Label("Remote Access", systemImage: "globe") }
             ServerSettings(lib: lib).tabItem { Label("Camdwell Server", systemImage: "server.rack") }
+            #if STORE
+            PlusPanel().tabItem { Label("Camdwell Plus", systemImage: "rectangle.grid.3x2.fill") }
+            #endif
         }
+        #if STORE
+        .frame(width: 660, height: 680)          // (one tab more than the copy from the website)
+        #else
         .frame(width: 540, height: 640)          // one size for every tab, tall enough that nothing is cut off
+        #endif
     }
 }
 
@@ -1173,6 +1282,31 @@ enum DevTest {
     static func start(lib: Library, setup: SetupModel, playback: Playback, closeSetup: @escaping () -> Void) {
         let args = CommandLine.arguments
         if args.contains("--dev-reset") { lib.removeAll() }
+        #if STORE
+        // `--dev-plus locked|unlocked`: pretends the purchase is on sale and not bought, or bought. `--dev-demo`: adds the
+        // demonstration cameras. `--dev-import <file>`: brings in a camera list. `--dev-buy`: opens the purchase window.
+        // `--dev-plus-later <seconds>`: buys it (in pretence) that long after launch.
+        if let p = arg("--dev-plus") { DispatchQueue.main.async { Plus.pretend = p; Plus.shared.objectWillChange.send() } }
+        if let t = arg("--dev-plus-later").flatMap({ Double($0) }) { DispatchQueue.main.asyncAfter(deadline: .now() + t) { Plus.pretend = "unlocked"; Plus.shared.objectWillChange.send() } }
+        if args.contains("--dev-buy") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { WallCommands.shared.buying = true } }
+        if args.contains("--dev-demo") { lib.addDemo() }
+        #endif
+        // `--dev-remote-off`: switches remote viewing off again
+        if args.contains("--dev-remote-off") { DispatchQueue.main.async { DevTest.remote?.enabled = false } }
+        // `--dev-save-panel <file.mp4>`: saves that clip where the save panel says, as Save Clip does with one it has fetched
+        if let f = arg("--dev-save-panel") { DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dev.mp4"), panel = NSSavePanel()
+            panel.allowedContentTypes = [.mpeg4Movie]; panel.nameFieldStringValue = "claude-clip.mp4"
+            try? FileManager.default.removeItem(at: tmp)
+            do {
+                try FileManager.default.copyItem(at: URL(fileURLWithPath: f), to: tmp)
+                guard panel.runModal() == .OK, let u = panel.url else { print("dev: save cancelled"); fflush(stdout); return }
+                try VaultCursor.saveExport(tmp, mime: "video/mp4", to: u)
+                print("dev: saved \(u.path)")
+            } catch { print("dev: save failed \(error)") }
+            fflush(stdout)
+        } }
+        if let f = arg("--dev-import"), let d = FileManager.default.contents(atPath: f) { let r = lib.importList(d); print("dev: import added \(r?.added ?? -1) left out \(r?.skipped ?? -1)"); fflush(stdout) }
         // `--dev-sound`: the enlarged view's sound is switched on, decoded and played, but at no volume
         if args.contains("--dev-sound") { SoundPlayer.silent = true; UserDefaults.standard.set(true, forKey: "sound") }
         if let key = arg("--dev-setup") {
@@ -1245,7 +1379,9 @@ enum DevTest {
                 Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { t in
                     waited += 2
                     switch remote.state {
+                    #if !STORE
                     case .needsConnector: if !asked { asked = true; out["connectorDownloaded"] = true; remote.downloadConnector() }
+                    #endif
                     case .on(let url) where url.hasPrefix("https://"):
                         t.invalidate()
                         out["address"] = url.replacingOccurrences(of: #"//[a-z0-9-]+\."#, with: "//<random>.", options: .regularExpression)
@@ -1418,3 +1554,11 @@ enum DevTest {
     }
 }
 #endif
+
+extension View {
+    /// A panel that opens over a picture: dark and solid like the wall. Left to itself it is pale glass on a Mac set to Light,
+    /// with the wall's white words on it. The backing reaches past the edge so the arrow is filled too.
+    func darkPanel() -> some View {
+        foregroundStyle(.primary).background(Color(white: 0.13).padding(-80)).preferredColorScheme(.dark)
+    }
+}
