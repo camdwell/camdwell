@@ -48,6 +48,7 @@ final class Recogniser {
 
     var settings: () -> RecogniseSettings = { RecogniseSettings() }
     /// Called on the worker with what is to be announced from a picture.
+    var overlay: (Job, [Recognition.Seen]) -> Void = { _, _ in }
     var seen: (Job, [Recognition.Seen]) -> Void = { _, _ in }
 
     init(folder: URL) { self.folder = folder }
@@ -142,6 +143,7 @@ final class Recogniser {
         catch { lock.lock(); problem = "\(error)"; lock.unlock(); return }
         let ms = Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6
         let found = Recognition.found(boxes, minScore: seenHere.rules.floor, minHeight: s.sizes[job.camera] ?? RecogniseSettings.usualSize, width: job.width, height: job.height, view: view)
+        overlay(job, found.filter { $0.score >= 0.5 })
         // what is news, and what is the same thing still standing where it stood
         let outcome = seenHere.look(found, view: view, at: job.at, aspect: Double(job.width) / Double(job.height))
         if things.count > 2000 { things = [:] }                         // cameras long gone are not remembered for ever

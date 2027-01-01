@@ -1,0 +1,14 @@
+# Optional overlay for one NVIDIA GPU. Use only with an NVIDIA-enabled Docker host.
+# docker compose -f compose.yaml -f compose.nvidia.yaml up -d
+services:
+  camdwell:
+    environment:
+      CAMDWELL_DECODER: nvidia
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

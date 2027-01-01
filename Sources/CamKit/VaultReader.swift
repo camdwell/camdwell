@@ -474,9 +474,75 @@ public final class VaultSound {
 }
 
 extension VaultCursor {
-    /// When the last picture in a file ends, found by walking the file's pieces (their sizes only, not the pictures).
-    /// nil for a file that holds no complete picture.
-    public static func end(of f: Vault.File) -> Double? {
+    /// When the last picture in a file ends: looked for at the end of the file, and by walking all its pieces when
+    /// the end does not tell. nil for a file that holds no complete picture.
+    public static func end(of f: Vault.File) -> Double? { tailEnd(of: f) ?? walkedEnd(of: f) }
+
+    /// The same as `walkedEnd`, from the last few megabytes alone: a long file on a share holds hundreds of pieces,
+    /// and asking for each in turn takes seconds. The last whole piece is the one whose followers run unbroken to the
+    /// end of the file, or to one piece that was cut short there. nil whenever there is any doubt.
+    static func tailEnd(of f: Vault.File) -> Double? {
+        guard let fh = try? FileHandle(forReadingFrom: f.url) else { return nil }
+        defer { try? fh.close() }
+        guard let h = header(fh), let size = try? fh.seekToEnd(), size > h.end,
+              piece(fh, h.end, start: f.start)?.entries.first?.key == true else { return nil }
+        var from = size                                              // everything from here on has been searched
+        for reach in [1_000_000, 4_000_000, 16_000_000, 48_000_000] as [UInt64] {
+            let begin = max(h.end, size > reach ? size - reach : 0)
+            guard begin < from else { break }
+            // a name that lies across the join is found too
+            guard let block = bytes(fh, begin, Int(min(from + 7, size) - begin)) else { return nil }
+            for i in moofs(block) {
+                guard let p = piece(fh, begin + UInt64(i), start: f.start) else { continue }
+                return lastEnd(fh, p, size: size, start: f.start)
+            }
+            from = begin
+        }
+        return nil
+    }
+
+    /// Where a piece may begin in `d` (the length that stands before each "moof"), the last first.
+    private static func moofs(_ d: Data) -> [Int] {
+        d.withUnsafeBytes { (b: UnsafeRawBufferPointer) -> [Int] in
+            var out = [Int](), i = b.count - 8
+            while i >= 0 {
+                if b[i + 4] == 0x6d, b[i + 5] == 0x6f, b[i + 6] == 0x6f, b[i + 7] == 0x66 { out.append(i) }
+                i -= 1
+            }
+            return out
+        }
+    }
+
+    /// Where the last whole piece from `p` on ends, when nothing but one cut-short piece lies after it.
+    private static func lastEnd(_ fh: FileHandle, _ p: Piece, size: UInt64, start: Double) -> Double? {
+        var last = p, steps = 0
+        while last.following < size, let next = piece(fh, last.following, start: start) {
+            last = next; steps += 1
+            if steps > mostPieces { return nil }
+        }
+        guard cutShort(fh, last.following, size: size) else { return nil }
+        return last.start + Double(last.entries.reduce(UInt64(0)) { $0 + UInt64($1.duration) }) / 90_000
+    }
+
+    /// Whether the file stops at `offset`, or in the middle of a piece that begins there.
+    private static func cutShort(_ fh: FileHandle, _ offset: UInt64, size: UInt64) -> Bool {
+        guard offset + 8 <= size else { return true }
+        guard let top = bytes(fh, offset, 8), name(top, 4) == "moof", let n = u32(top, 0), n >= 16, n <= largestHeader else { return false }
+        guard offset + UInt64(n) + 8 <= size else { return true }
+        guard let mh = bytes(fh, offset + UInt64(n), 8), name(mh, 4) == "mdat", let mn = u32(mh, 0), mn >= 8 else { return false }
+        return offset + UInt64(n) + UInt64(mn) > size
+    }
+
+    /// Whether the file can be read, to its very end, at this moment.
+    static func readable(_ f: Vault.File) -> Bool {
+        guard let fh = try? FileHandle(forReadingFrom: f.url) else { return false }
+        defer { try? fh.close() }
+        guard let size = try? fh.seekToEnd() else { return false }
+        return size == 0 || bytes(fh, size - 1, 1) != nil
+    }
+
+    /// Found by walking the file's pieces from the first (their sizes only, not the pictures).
+    static func walkedEnd(of f: Vault.File) -> Double? {
         guard let c = VaultCursor(files: [f], at: .greatestFiniteMagnitude) else { return nil }
         var n = 0
         while n < 5_000_000, c.advance() { n += 1 }
@@ -503,10 +569,10 @@ extension Vault {
     public func pieces(_ id: String, from: Double, to: Double) -> [(start: Double, end: Double, bytes: Int64)] {
         let list = files(id), state = writing(id)
         var out = [(start: Double, end: Double, bytes: Int64)]()
-        for (i, f) in list.enumerated() where f.start < to && f.start + Vault.fileLength * 3 + 60 > from {
+        for (i, f) in list.enumerated() where f.start < to && (i + 1 < list.count ? list[i + 1].start > from : true) {
             var end: Double
             if f.url == state.open { end = max(f.start, state.last) }
-            else if i + 1 < list.count, list[i + 1].start - f.start >= Vault.fileLength, list[i + 1].start - f.start <= Vault.fileLength + 30 { end = list[i + 1].start }
+            else if i + 1 < list.count, Vault.runsOn(f, into: list[i + 1]) { end = list[i + 1].start }
             else { end = measured(f) }
             if i + 1 < list.count { end = min(end, list[i + 1].start) }
             guard end > f.start, end > from else { continue }

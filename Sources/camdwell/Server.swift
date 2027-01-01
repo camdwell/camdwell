@@ -9,6 +9,8 @@ func log(_ s: String) { FileHandle.standardError.write(Data(("[\(ISO8601DateForm
 /// One camera picture as the server keeps it. The login is stored with it: on a server there is no Keychain, so the
 /// file is readable by the service's own account only.
 struct Camera: Codable {
+    var allowBasic: Bool? = nil
+    var multipart: Bool? = nil
     var id: String
     var name: String
     var ip: String
@@ -48,6 +50,9 @@ struct Camera: Codable {
 }
 
 struct Settings: Codable {
+    var clients: [ClientKey]? = nil
+    var homeWebhook: String? = nil
+    var plans: [String:RecordingPlan]? = nil
     var salt = ""
     var passwordHash = ""
     var sessions = [String]()           // random tokens of signed-in browsers (the file is private to the service)
@@ -87,7 +92,9 @@ final class Store {
     private(set) var cameras = [Camera]()
     private(set) var settings = Settings()
 
-    init(dir: URL) {
+    let config: LocalConfig
+    init(dir: URL, config: LocalConfig) {
+        self.config = config
         self.dir = dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if let c: [Camera] = load("cameras.json") { cameras = c }
@@ -122,28 +129,41 @@ final class Store {
         _ = FileManager.default.createFile(atPath: spare.path, contents: d, attributes: [.posixPermissions: 0o600])
     }
 
-    private func write<T: Encodable>(_ v: T, _ name: String) {
+    @discardableResult
+    private func write<T: Encodable>(_ v: T, _ name: String) -> Bool {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let d = try? e.encode(v) else { return }
+        guard let d = try? e.encode(v) else { return false }
         let tmp = dir.appendingPathComponent("." + name + ".tmp"), dst = dir.appendingPathComponent(name)
         try? FileManager.default.removeItem(at: tmp)
-        guard FileManager.default.createFile(atPath: tmp.path, contents: d, attributes: [.posixPermissions: 0o600]) else { return }
+        guard FileManager.default.createFile(atPath: tmp.path, contents: d, attributes: [.posixPermissions: 0o600]) else { log("Could not save \(name)."); return false }
         // rename() swaps the new file in in one step: the old file is there until the new one is
-        if rename(tmp.path, dst.path) != 0 { log("Could not save \(name): \(String(cString: strerror(errno)))") }
+        if rename(tmp.path, dst.path) != 0 { log("Could not save \(name): \(String(cString: strerror(errno)))"); return false }
+        return true
     }
 
     // saved while the lock is held, so two changes at once cannot write over each other's half-made file
     func update(_ f: (inout [Camera]) -> Void) { lock.lock(); defer { lock.unlock() }; f(&cameras); write(cameras, "cameras.json") }
-    func updateSettings(_ f: (inout Settings) -> Void) { lock.lock(); defer { lock.unlock() }; f(&settings); write(settings, "settings.json") }
+    @discardableResult
+    func updateSettings(_ f: (inout Settings) -> Void) -> Bool { lock.lock(); defer { lock.unlock() }; f(&settings); return write(settings, "settings.json") }
+    /// As `updateSettings`, but a change that cannot be saved is not made either: a restart would undo it unseen.
+    func saveSettings(_ f: (inout Settings) -> Void) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let before = settings
+        f(&settings)
+        if write(settings, "settings.json") { return true }
+        settings = before
+        return false
+    }
     func all() -> [Camera] { lock.lock(); defer { lock.unlock() }; return cameras }
-    func current() -> Settings { lock.lock(); defer { lock.unlock() }; return settings }
+    func current() -> Settings { lock.lock(); defer { lock.unlock() }; return config.applying(to: settings) }
 }
 
 /// One camera's live connection. Frames are wrapped for browsers as they arrive and handed to everyone watching.
 final class Feed {
     let cam: Camera
     private let q: DispatchQueue
+    private var jpegInput: MotionJPEGInput?
     private var client: RTSPClient?
     private var gen = 0
     private var failures = 0
@@ -187,7 +207,9 @@ final class Feed {
     private var listeners = [Int: (Data) -> Void]()
     private var nextListener = 0
 
-    init(_ cam: Camera, rec: Recording?, watcher: Watcher?) {
+    private let gate: RecordingGate
+    init(_ cam: Camera, rec: Recording?, watcher: Watcher?, signals: RecordingSignals = RecordingSignals()) {
+        gate = RecordingGate(cam.id, signals)
         self.cam = cam
         self.rec = rec
         self.watcher = watcher
@@ -231,7 +253,7 @@ final class Feed {
         w.resume()
         q.async { if self.stopped { w.cancel() } else { self.watchdog = w } }
     }
-    func stop() { q.async { self.stopped = true; self.gen += 1; self.client?.stop(); self.client = nil; self.watchdog?.cancel(); self.watchdog = nil }; watcher?.stop() }
+    func stop() { q.async { self.stopped = true; self.gen += 1; self.jpegInput?.stop(); self.jpegInput = nil; self.client?.stop(); self.client = nil; self.watchdog?.cancel(); self.watchdog = nil }; watcher?.stop() }
     private var watchdog: DispatchSourceTimer?
     private var connectedAt = 0.0
     private var waiting = false                        // the connection closed and the next try is already timed
@@ -242,13 +264,18 @@ final class Feed {
         let g = gen
         connectedAt = Date().timeIntervalSince1970
         waiting = false
+        jpegInput?.stop(); jpegInput = nil
         client?.stop()
+        gate.reset { rec?.endSegment(cam.id) }
         lock.lock(); keys.reset(); lock.unlock()
-        let c = RTSPClient(url: url, credentials: cam.user.isEmpty ? nil : Credentials(user: cam.user, password: cam.password), queue: q)
+        let c = RTSPClient(url: url, credentials: cam.user.isEmpty ? nil : Credentials(user: cam.user, password: cam.password, allowPlain: cam.allowBasic == true), queue: q)
         c.onParams = { [weak self] codec, sets in
             guard let self, g == self.gen else { return }
             guard let t = FMP4.track(codec, sets) else { self.say("This camera's video could not be understood."); return }
-            self.rec?.params(self.cam.id, codec, sets)
+            let rec = self.rec, id = self.cam.id
+            self.gate.settings(ends: !FMP4.sameShape((self.codec, self.sets), (codec, sets)), finish: { rec?.endSegment(id) }) {
+                rec?.params(id, codec, sets)
+            }
             self.lock.lock()
             let altered = self.sets != sets
             if altered || self.codec != codec { self.keyNals = [] }     // a picture never goes with settings it was not sent with
@@ -271,7 +298,12 @@ final class Feed {
         }
         c.onFrame = { [weak self] nals, key, rtp in
             guard let self, g == self.gen else { return }
-            self.rec?.append(self.cam.id, nals, key: key)
+            if let rec = self.rec {
+                let id = self.cam.id
+                self.gate.push(key: key, bytes: nals.reduce(0) { $0 + $1.count + 4 }, finish: { rec.endSegment(id) }) {
+                    rec.append(id, nals, key: key, rtp: rtp, at: $0)
+                }
+            }
             self.lock.lock()
             self.lastDataAt = Date().timeIntervalSince1970
             _ = self.keys.arrived(key: key, waiting: self.gop.isEmpty, now: self.lastDataAt)
@@ -309,15 +341,21 @@ final class Feed {
             let gone = changed ? self.listeners : [:]
             if changed { self.listeners = [:] }
             self.lock.unlock()
+            if changed { self.gate.reset { self.rec?.endSegment(self.cam.id) } }
             for l in gone.values { l(Data()) }
         }
-        c.onAudio = { [weak self] d, _ in
+        c.onAudio = { [weak self] d, rtp in
             guard let self, g == self.gen else { return }
             self.lock.lock()
             guard let f = self.audio else { self.lock.unlock(); return }
             let ls = Array(self.listeners.values)
             self.lock.unlock()
-            self.rec?.appendAudio(self.cam.id, f, d)
+            if let rec = self.rec {
+                let id = self.cam.id
+                self.gate.push(key: false, bytes: d.count, finish: { rec.endSegment(id) }) {
+                    rec.appendAudio(id, f, d, rtp: rtp, at: $0)
+                }
+            }
             for l in ls { l(d) }
         }
         c.onClose = { [weak self, weak c] why in
@@ -333,7 +371,11 @@ final class Feed {
             self.q.asyncAfter(deadline: .now() + wait) { if g == self.gen { self.connect() } }
         }
         client = c
-        c.start()
+        if cam.multipart == true {
+            let bridge = MotionJPEGInput(c, queue:q)
+            jpegInput = bridge
+            bridge.start(url, cam)
+        } else { c.start() }
     }
 
     private func say(_ s: String) { lock.lock(); status = s; lock.unlock() }
@@ -361,6 +403,9 @@ final class Feed {
 }
 
 final class Server {
+    let homeAssistant = HomeAssistant()
+    let liveBoxes = LiveBoxes()
+    let recordingSignals: RecordingSignals
     let store: Store
     private var feeds = [String: Feed]()
     private let lock = NSLock()
@@ -454,10 +499,11 @@ final class Server {
         for c in store.all() where !(c.liveOnly ?? false) {
             let i = small[c.id]?.info
             var one = HealthFacts.Cam(id: c.id, name: c.name, live: i?.live ?? false, status: i?.status ?? "")
-            if let h = recHealth[c.id] { one.recLastWrite = h.lastWrite; one.recDropped = h.dropped; one.recErrors = h.errors }
+            one.expectsContinuous = s.plans?[c.id].map { $0.mode(now) == "c" && $0.mode(now - 120) == "c" } ?? true
+            if let h = recHealth[c.id] { one.recLastWrite = h.lastWrite; one.recDropped = h.dropped; one.recErrors = h.errors; one.recPauses = h.pauses }
             if chosen[c.id] != nil, URL(string: c.mainURL)?.host != nil {
                 one.full = true; one.fullStatus = fulls[c.id]?.status ?? "Not connected"
-                if let h = fullHealth[c.id] { one.fullLastWrite = h.lastWrite; one.fullDropped = h.dropped; one.fullErrors = h.errors }
+                if let h = fullHealth[c.id] { one.fullLastWrite = h.lastWrite; one.fullDropped = h.dropped; one.fullErrors = h.errors; one.fullPauses = h.pauses; one.sourceJumps = h.sourceJumps; one.hevcBreaks = h.hevcBreaks; one.shortFiles = h.shortFiles }
             }
             f.cams.append(one)
         }
@@ -486,7 +532,7 @@ final class Server {
 
     var detection: DetectionSettings {
         let s = store.current()
-        return DetectionSettings(on: s.detect ?? true, sensitivity: MotionDetector.Sensitivity(rawValue: s.sensitivity ?? "") ?? .medium,
+        return DetectionSettings(nvidia: store.config.nvidia, on: s.detect ?? true, sensitivity: MotionDetector.Sensitivity(rawValue: s.sensitivity ?? "") ?? .medium,
                                  detector: s.detector ?? "", minConfidence: 0.45)
     }
 
@@ -494,22 +540,31 @@ final class Server {
         let id = c.id
         if c.liveOnly ?? false { return Feed(c, rec: nil, watcher: nil) }
         // a picture in which something moved is offered to the server's own detector, which takes it or leaves it at once
-        let desk = recogniser
-        return Feed(c, rec: rec, watcher: Watcher(camera: c.id, events: events, moved: { rgb, w, h, t, box in desk.offer(camera: id, rgb: rgb, width: w, height: h, at: t, moved: box) }) { [weak self] in
+        let desk = recogniser, signals = recordingSignals, overlay = liveBoxes
+        return Feed(c, rec: rec, watcher: Watcher(camera: c.id, events: events, began: { [weak self] time in
+            guard let self, let address = self.store.current().homeWebhook else { return }
+            let name = self.store.all().first { $0.id == id }?.name ?? ""
+            self.homeAssistant.send(address, kind: "motion", camera: name, time: time)
+        }, moved: { rgb, w, h, t, box in
+            overlay.put(id, t, [Recognition.Seen(label:"Motion",score:1,box:box)])
+            signals.trigger(id, t)
+            desk.offer(camera: id, rgb: rgb, width: w, height: h, at: t, moved: box) }) { [weak self] in
             guard let self else { return DetectionSettings(on: false, sensitivity: .medium, detector: "", minConfidence: 0.45) }
             var d = self.detection
+            d.plan = self.store.current().plans?[id]
             // a camera may have a setting of its own (a view of a busy road is better left quiet)
             if let own = self.store.all().first(where: { $0.id == id })?.detect {
                 if own == "off" { d.on = false } else if let s = MotionDetector.Sensitivity(rawValue: own) { d.sensitivity = s }
             }
             return d
-        })
+        }, signals: signals)
     }
 
     var defaultRecFolder: URL { store.dir.appendingPathComponent("recordings", isDirectory: true) }
 
     init(store: Store) {
         self.store = store
+        recordingSignals = RecordingSignals(store.current().plans ?? [:])
         events = EventLog(folder: store.dir.appendingPathComponent("events", isDirectory: true))
         recogniser = Recogniser(folder: store.dir.appendingPathComponent("detector", isDirectory: true))
         alerts = AlertDesk(told: Server.alertsKept(store.dir), at: Date().timeIntervalSince1970)
@@ -547,6 +602,7 @@ final class Server {
             log(r.available ? "Recording to \(folder.path), keeping \(Int(s.recDays ?? 3)) days" : "Recording paused: " + r.notice)
         } else { log("Recording is switched off") }
         recogniser.settings = { [weak self] in self?.recognition ?? RecogniseSettings() }
+        recogniser.overlay = { [weak self] job, found in self?.liveBoxes.put(job.camera,job.at,found) }
         recogniser.seen = { [weak self] job, seen in self?.builtInSeen(job, seen) }
         recogniser.sync()               // fetched and opened on a thread of its own: nothing below waits for it
         for c in store.all() where !(c.liveOnly ?? false) { feeds[c.id] = newFeed(c); feeds[c.id]?.start() }
@@ -645,7 +701,7 @@ final class Server {
         for (id, f) in fullFeeds where !ids.contains(id) || chosen.first(where: { $0.id == id }).map({ $0.mainURL != f.cam.mainURL || $0.user != f.cam.user || $0.password != f.cam.password }) == true {
             f.stop(); fullFeeds[id] = nil
         }
-        for c in chosen where fullFeeds[c.id] == nil { let f = FullFeed(c, vault: v); fullFeeds[c.id] = f; f.start() }
+        for c in chosen where fullFeeds[c.id] == nil { let f = FullFeed(c, vault: v, signals: recordingSignals); fullFeeds[c.id] = f; f.start() }
     }
 
     private func fullJSON() -> [String: Any] {
@@ -657,10 +713,12 @@ final class Server {
         for c in cams where rules[c.id] != nil {
             var status = feeds[c.id]?.status ?? (URL(string: c.mainURL)?.host == nil ? "This camera has no full-quality address." : "Not connected")
             if status == "Recording", v?.available != true { status = "Paused: the recording disk is not there" }      // pictures arrive, but are not kept
-            var one: [String: Any] = ["id": c.id, "name": c.name, "status": status]
+            var one: [String: Any] = ["id": c.id, "name": c.name, "status": status, "scheduled": s.plans?[c.id]?.week.contains(where: { $0 != "c" }) ?? false]
             if let d = rules[c.id]?.days { one["days"] = d }
             if let g = rules[c.id]?.gb { one["gb"] = g }
             if let h = health[c.id] {
+                one["pauses"] = h.pauses; one["longestPause"] = h.longestPause
+                one["hevcBreaks"] = h.hevcBreaks; one["sourceJumps"] = h.sourceJumps; one["shortFiles"] = h.shortFiles
                 one["files"] = h.files; one["bytes"] = h.bytes; one["oldest"] = h.oldest; one["dropped"] = h.dropped
                 one["errors"] = h.errors; one["lastError"] = h.lastError; one["lastWrite"] = h.lastWrite
             }
@@ -682,7 +740,7 @@ final class Server {
 
     // MARK: answering
 
-    struct Request { let method: String; let path: String; let query: [String: String]; let headers: [String: String]; let body: Data; let fd: Int32; var from = "" }
+    struct Request { let method: String; let path: String; let query: [String: String]; let headers: [String: String]; let body: Data; let fd: Int32; var from = ""; var viewer = false }
 
     func send(_ r: Request, _ status: String = "200 OK", type: String = "application/json", extra: [String] = [], _ body: Data) {
         // a picture that may be kept says so; anything else is never kept, and is never told both
@@ -907,11 +965,12 @@ final class Server {
         }
         // Serialize setup and password changes from authorization through session issuance.
         // Take the snapshot after waiting so a revoked session cannot authorize a queued change.
-        let writing = r.method == "POST" && ["/api/setup", "/api/password", "/api/viewer"].contains(r.path)
+        let writing = r.method == "POST" && ["/api/setup", "/api/password", "/api/viewer", "/api/clients"].contains(r.path)
         if writing { credentialGate.lock() }
         defer { if writing { credentialGate.unlock() } }
         let s = store.current()
         let needsSetup = s.passwordHash.isEmpty
+        if !needsSetup, r.path == "/mcp" || r.path.hasPrefix("/api/v1/") { clientRequest(r); return }
         switch (r.method, r.path) {
         case ("GET", "/"): send(r, type: "text/html; charset=utf-8", extra: [Server.pagePolicy], Data(Web.page.utf8)); return
         case ("GET", "/favicon.svg"), ("GET", "/favicon.ico"): send(r, type: "image/svg+xml", extra: ["Cache-Control: public, max-age=86400"], Data(Web.icon.utf8)); return
@@ -993,7 +1052,18 @@ final class Server {
         // The watching password opens what is named in `viewerMay` and nothing else: a door added later is shut to it
         // until someone decides otherwise.
         if who == .viewer, !Server.viewerMay(r.method, r.path) { fail(r, "403 Forbidden", "This sign-in can watch and look back. It cannot change anything."); return }
+        var r = r; r.viewer = who == .viewer
+        if r.method == "POST", ["/api/recording","/api/full","/api/detection","/api/snapshots"].contains(r.path),
+           store.config.locked(r.path, body(r)) {
+            fail(r, "409 Conflict", "This setting is managed by YAML. Edit the file and restart Camdwell."); return
+        }
         switch (r.method, r.path) {
+        case ("GET", "/api/live-boxes"):
+            json(r, ["cameras":detection.on ? liveBoxes.current(store.all()) : [:]])
+        case ("GET", "/api/config"):
+            json(r, ["path":store.config.path, "data":store.dir.path, "present":store.config.present, "controls":store.config.controls])
+        case ("GET", "/api/config/example"):
+            send(r, type:"application/yaml", extra:["Content-Disposition: attachment; filename=\"config.example.yaml\""], Data(LocalConfig.example.utf8))
         case ("POST", "/api/signout"):
             if let t = token(r) {
                 let digest = Self.storedSessionToken(t)
@@ -1012,15 +1082,38 @@ final class Server {
         case ("POST", "/api/add-address"):
             let b = body(r)
             let url = (b["url"] as? String ?? "").trimmingCharacters(in: .whitespaces)
-            guard url.lowercased().hasPrefix("rtsp://"), let u = URL(string: url), let host = u.host else { fail(r, "400 Bad Request", "A stream address starts with rtsp://"); return }
+            let format = b["format"] as? String ?? "auto"
+            guard let u = URL(string:url), let host = u.host, ["auto","h264","h265","mjpeg"].contains(format),
+                  (u.port ?? 1) > 0, (u.port ?? 1) <= 65535 else { fail(r,"400 Bad Request","Check the camera address and format."); return }
+            let multipart = format == "mjpeg"
+            if multipart {
+                guard ["http","https"].contains(u.scheme?.lowercased() ?? ""), let address = ipValue(host), ipString(address) == host, Self.homely(host),
+                      u.user == nil, u.password == nil, u.fragment == nil, FFmpeg.path != nil else {
+                    fail(r,"400 Bad Request","Use a local numeric HTTP or HTTPS MJPEG address, separate login fields and an FFmpeg-enabled server."); return
+                }
+            } else if u.scheme?.lowercased() != "rtsp" { fail(r,"400 Bad Request","Use an RTSP address for H.264 or H.265."); return }
             guard !store.all().contains(where: { $0.mainURL == url }) else { fail(r, "409 Conflict", "That stream address is already in Camdwell."); return }
-            let c = Credentials(user: b["user"] as? String ?? u.user ?? "", password: b["password"] as? String ?? u.password ?? "", allowPlain: true)
+            guard u.user == nil, u.password == nil else {
+                fail(r,"400 Bad Request","Remove the login from the address and use the separate username and password fields."); return
+            }
+            let basic = !multipart && (b["allowBasic"] as? Bool == true)
+            let c = Credentials(user: b["user"] as? String ?? "", password: b["password"] as? String ?? "", allowPlain: basic)
+            guard !c.user.isEmpty || c.password.isEmpty else { fail(r,"400 Bad Request","Enter the camera username."); return }
+            if multipart, !c.user.isEmpty, u.scheme?.lowercased() == "http", b["allowBasic"] as? Bool != true {
+                fail(r,"400 Bad Request","This address sends the login unprotected. Allow that only on a trusted camera network."); return
+            }
+            if !multipart {
             let probe = CameraLogin.describe(url, c.user.isEmpty ? nil : c)
+            if probe.status == -401 { fail(r,"400 Bad Request","This camera requires Basic login. Enable it only on a trusted camera network."); return }
             guard probe.status == 200 else {
                 fail(r, "400 Bad Request", probe.status == 401 ? "The camera refused the username or password." : probe.status == 0 ? "Nothing answered at that address." : "The camera answered \(probe.status) for that address."); return
             }
+            if probe.codec == "JPEG" || (format != "auto" && probe.codec?.lowercased() != format) {
+                fail(r,"400 Bad Request","The camera does not advertise this format. For MJPEG use the HTTP stream address."); return
+            }
+            }
             let name = (b["name"] as? String).map { String($0.trimmingCharacters(in: .whitespaces).prefix(60)) }.flatMap { $0.isEmpty ? nil : $0 } ?? "Camera " + (host.split(separator: ".").last.map(String.init) ?? host)
-            store.update { $0.append(Camera(id: UUID().uuidString, name: name, ip: host, maker: nil, model: nil, mac: nil, picture: 0, mainURL: url, subURL: url,
+            store.update { $0.append(Camera(allowBasic: basic ? true : nil, multipart: multipart ? true : nil, id: UUID().uuidString, name: name, ip: host, maker: nil, model: nil, mac: nil, picture: 0, mainURL: url, subURL: url,
                                             user: c.user, password: c.password, onvif: nil, ptzService: nil, ptzProfile: nil)) }
             sync()
             json(r, ["ok": true])
@@ -1059,12 +1152,12 @@ final class Server {
             live(r, String(r.path.dropFirst(6).dropLast(4)))
         case ("GET", _) where r.path.hasPrefix("/play/") && r.path.hasSuffix(".mp4"):
             playBack(r, String(r.path.dropFirst(6).dropLast(4)))
+        case ("GET", _) where r.path.hasPrefix("/preview/") && r.path.hasSuffix(".jpg"):
+            preview(r, String(r.path.dropFirst(9).dropLast(4)))
         case ("GET", _) where r.path.hasPrefix("/export/") && r.path.hasSuffix(".mp4"):
             exportClip(r, String(r.path.dropFirst(8).dropLast(4)))
         case ("GET", _) where r.path.hasPrefix("/still/") && r.path.hasSuffix(".jpg"):
             still(r, String(r.path.dropFirst(7).dropLast(4)))
-        case ("GET", _) where r.path.hasPrefix("/preview/") && r.path.hasSuffix(".jpg"):
-            recordingPreview(r, String(r.path.dropFirst(9).dropLast(4)))
         case ("POST", "/api/import-list"):
             // a camera list saved by the Mac or iPhone app: the cameras in it that need no login (those given by a
             // stream address, such as a relay's) are added with their names, walls and recorders
@@ -1072,7 +1165,8 @@ final class Server {
             var added = 0, skipped = 0
             store.update { cs in
                 for e in list {
-                    guard let main = e["mainURL"] as? String, main.lowercased().hasPrefix("rtsp://"), let host = URL(string: main)?.host else { skipped += 1; continue }
+                    guard let main = e["mainURL"] as? String, main.lowercased().hasPrefix("rtsp://"), let host = URL(string: main)?.host,
+                          [main, e["subURL"] as? String ?? main].allSatisfy({ URL(string: $0).map { (1...65535).contains($0.port ?? 554) } ?? false }) else { skipped += 1; continue }
                     if cs.contains(where: { $0.mainURL == main }) { continue }
                     var c = Camera(id: UUID().uuidString, name: String((e["name"] as? String ?? "Camera").prefix(60)), ip: host, maker: e["maker"] as? String, model: e["model"] as? String, mac: nil,
                                    picture: 0, mainURL: main, subURL: (e["subURL"] as? String) ?? main, user: "", password: "", onvif: nil, ptzService: nil, ptzProfile: nil)
@@ -1161,6 +1255,46 @@ final class Server {
             if restart { out["restartNeeded"] = true }
             usleep(400_000)                              // let a change of folder take hold before reporting on it
             json(r, restart ? out : recordingJSON())
+        case ("GET", "/api/clients"), ("POST", "/api/clients"):
+            manageClients(r)
+        case ("GET", "/api/home-assistant"):
+            json(r, homeAssistant.info(store.current().homeWebhook))
+        case ("POST", "/api/home-assistant"):
+            homeAssistantUpdate(r, body(r))
+        case ("GET", "/api/record-plan"):
+            let data = try? JSONEncoder().encode(store.current().plans ?? [:])
+            guard let data, let plans = try? JSONSerialization.jsonObject(with: data) else {
+                fail(r, "500 Internal Server Error", "Cannot read recording plans."); return
+            }
+            let config = store.current(), cams = store.all()
+            let motion = FFmpeg.path != nil && config.detect != false
+            let triggers = cams.filter { c in
+                (motion && c.detect != "off") || (config.hooks ?? []).contains { $0.camera == c.id && $0.on != false }
+            }.map { $0.id }
+            let enabled = cams.filter { rec != nil || (config.fullFolder != nil && config.fullCameras?[$0.id] != nil) }.map { $0.id }
+            var web = [String:String]()
+            for c in cams {
+                if let address = c.onvif, let u = URLComponents(string: address), u.host == c.ip, let scheme = u.scheme, ["http","https"].contains(scheme) {
+                    var root = URLComponents()
+                    root.scheme = scheme; root.host = c.ip; root.port = u.port
+                    web[c.id] = root.string
+                }
+            }
+            json(r, ["web": web, "plans": plans, "zone": TimeZone.current.identifier, "enabled": enabled, "triggers": triggers])
+        case ("POST", "/api/record-plan"):
+            let b = body(r)
+            guard let id = b["camera"] as? String, store.all().contains(where: { $0.id == id && $0.liveOnly != true }),
+                  let raw = b["plan"] as? [String:Any],
+                  let data = try? JSONSerialization.data(withJSONObject: raw),
+                  let plan = try? JSONDecoder().decode(RecordingPlan.self, from: data), plan.valid else {
+                fail(r, "400 Bad Request", "Check the camera, schedule, buffers and zone shapes."); return
+            }
+            store.updateSettings { s in
+                if s.plans == nil { s.plans = [:] }
+                s.plans?[id] = plan
+                recordingSignals.set(id, plan)
+            }
+            json(r, ["ok": true])
         case ("GET", "/api/full"):
             json(r, fullJSON())
         case ("POST", "/api/full"):
@@ -1297,7 +1431,11 @@ final class Server {
             let salt = randomHex(16)
             guard !passwordHashMatches(n, salt: cur.viewerSalt ?? "", stored: cur.viewerHash ?? "-") else { fail(r, "400 Bad Request", "That is the watching password. Choose another."); return }
             guard let hash = argon2idPasswordHash(n, salt: salt) else { fail(r, "503 Service Unavailable", "Secure password hashing is unavailable. Install the Argon2 runtime and restart Camdwell."); return }
-            store.updateSettings { $0.salt = salt; $0.passwordHash = hash; $0.sessions = []; $0.logins = []; $0.devices = [] }     // every browser is signed out and its device mark forgotten
+            guard store.saveSettings({ $0.salt = salt; $0.passwordHash = hash; $0.sessions = []; $0.logins = []; $0.devices = []; $0.clients = [] }) else {
+                fail(r, "500 Internal Server Error", "The new password could not be saved, so the old one still counts. Check that the server's disk has room, then try again."); return
+            }
+            // every browser is signed out, its device mark forgotten and every token ended
+            store.respare()                     // the spare copy must not bring any of them back
             json(r, ["ok": true], extra: newSession(r) + deviceMark(r))
         case ("POST", "/api/viewer"):
             // The watching password: {"current": the owner's password, "password": the new one, or "" for none}.
@@ -1386,7 +1524,9 @@ final class Server {
         let d = detection
         lock.lock(); let ws = feeds.values.compactMap { $0.watcher }; lock.unlock()
         let reports = ws.map { $0.report() }
-        return ["available": FFmpeg.path != nil, "on": d.on, "sensitivity": d.sensitivity.rawValue, "detector": d.detector,
+        let acceleration: [String:Any] = ["requested":d.nvidia, "active":reports.filter { $0.gpu }.count,
+                                           "fallback":reports.filter { $0.fallback }.count]
+        return ["acceleration":acceleration, "available": FFmpeg.path != nil, "on": d.on, "sensitivity": d.sensitivity.rawValue, "detector": d.detector,
                 "looked": reports.reduce(0) { $0 + $1.looked }, "problem": reports.first { !$0.problem.isEmpty }?.problem ?? "", "recognise": recogniseJSON()]
     }
 
@@ -1549,8 +1689,8 @@ final class Server {
                 "freeBytes": p.freeBytes, "totalBytes": p.totalBytes, "usedBytes": rec.bytesOnDisk, "perDay": rec.bytesPerDay() ?? -1,
                 "reserve": Recording.reserve(total: p.totalBytes), "start": rec.start(), "now": Date().timeIntervalSince1970, "default": s.recFolder == nil,
                 // how each camera's recording is going: frames let go because the disk was slow, writes the disk refused
-                "health": rec.health().map { ["camera": $0.camera, "dropped": $0.dropped, "errors": $0.errors, "lastError": $0.lastError,
-                                              "lastErrorAt": $0.lastErrorAt, "lastWrite": $0.lastWrite] as [String: Any] }]
+                "health": rec.health().map { ["camera": $0.camera, "scheduled": s.plans?[$0.camera]?.week.contains(where: { $0 != "c" }) ?? false, "dropped": $0.dropped, "errors": $0.errors, "lastError": $0.lastError,
+                                              "lastErrorAt": $0.lastErrorAt, "lastWrite": $0.lastWrite, "pauses": $0.pauses, "longestPause": $0.longestPause] as [String: Any] }]
     }
 
     /// Plays one camera's recording to a browser from the moment asked for, at the speed asked for, until the browser
@@ -1596,6 +1736,36 @@ final class Server {
     /// A picture of a camera as it is now, as a JPEG: from its full-quality stream when that is being recorded,
     /// otherwise from the stream the wall shows. A camera that is only connected while someone watches is connected
     /// for this, and given a few seconds to send its first complete picture.
+    // A drag must never open another recorder stream or queue an unbounded number of decodes.
+    private let previewSlot = DispatchSemaphore(value: 2)
+    private func preview(_ r: Request, _ id: String) {
+        guard let t = moment(r), t <= Date().timeIntervalSince1970 else {
+            fail(r, "400 Bad Request", "Choose a recorded time."); return
+        }
+        guard let cam = store.all().first(where: { $0.id == id }) else {
+            fail(r, "404 Not Found", "That camera is not here."); return
+        }
+        guard previewSlot.wait(timeout: .now() + 0.5) == .success else {
+            fail(r, "503 Service Unavailable", "Preview busy."); return
+        }
+        defer { previewSlot.signal() }
+        let frame: (RTSPClient.Codec, [Data], [Data], Double)
+        if r.query["q"] != "full", let rec, let k = rec.keyframe(id, atOrBefore: t), t - k.t <= 15,
+           let p = rec.paramSet(id, k.pv), let data = rec.frameReader(id).read(k) {
+            frame = (p.0, p.1, data, k.t)
+        } else if let cur = fullAt(id, t), cur.key, cur.t <= t, t - cur.t <= 15, let data = cur.read() {
+            frame = (cur.codec, cur.sets, data, cur.t)
+        } else if let cur = archived(cam, t), let data = cur.read() {
+            frame = (cur.codec, cur.sets, data, cur.t)
+        } else {
+            fail(r, "404 Not Found", "No recording near this time."); return
+        }
+        guard let jpeg = FFmpeg.jpeg(codec: frame.0, sets: frame.1, nals: frame.2, thumbnail: true) else {
+            fail(r, "500 Internal Server Error", "Preview unavailable."); return
+        }
+        send(r, type: "image/jpeg", extra: ["X-Start: \(frame.3)", "X-Frame-Time: \(Int(frame.3))"], jpeg)
+    }
+
     private func still(_ r: Request, _ id: String) {
         guard store.all().contains(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
         guard FFmpeg.path != nil else { fail(r, "503 Service Unavailable", "Pictures need FFmpeg, which is not installed on this server."); return }
@@ -1616,33 +1786,6 @@ final class Server {
         stills[id] = (Date().timeIntervalSince1970, j)
         lock.unlock()
         send(r, type: "image/jpeg", j)
-    }
-
-    /// A bounded JPEG of the recorded frame at or before a requested scrub position.
-    /// It uses the same signed-in viewer permission as playback and never reads live camera streams.
-    private func recordingPreview(_ r: Request, _ id: String) {
-        guard let cam = store.all().first(where: { $0.id == id }) else { fail(r, "404 Not Found", "That camera is not here."); return }
-        guard FFmpeg.path != nil else { fail(r, "503 Service Unavailable", "Pictures need FFmpeg, which is not installed on this server."); return }
-        guard let t = moment(r) else { fail(r, "404 Not Found", "There is no recorded picture at that time."); return }
-        let picture: (codec: RTSPClient.Codec, sets: [Data], nals: [Data], time: Double)?
-        if let rec, let frame = rec.keyframe(id, atOrBefore: t), t - frame.t <= 15,
-           let params = rec.paramSet(id, frame.pv), let nals = rec.read(id, frame) {
-            picture = (params.0, params.1, nals, frame.t)
-        } else if let cursor = fullAt(id, t), let nals = cursor.read() {
-            picture = (cursor.codec, cursor.sets, nals, cursor.t)
-        } else if let cursor = archived(cam, t), let nals = cursor.read() {
-            picture = (cursor.codec, cursor.sets, nals, cursor.t)
-        } else {
-            fail(r, "404 Not Found", "There is no recorded picture at that time."); return
-        }
-        guard let picture else { fail(r, "404 Not Found", "There is no recorded picture at that time."); return }
-        guard hooks.pictures.wait(timeout: .now() + 3) == .success else {
-            fail(r, "503 Service Unavailable", "Too many pictures are being made. Ask again in a moment."); return
-        }
-        let jpeg = FFmpeg.jpeg(codec: picture.codec, sets: picture.sets, nals: picture.nals)
-        hooks.pictures.signal()
-        guard let jpeg else { fail(r, "503 Service Unavailable", "The recorded picture could not be decoded."); return }
-        send(r, type: "image/jpeg", extra: ["X-Frame-Time: \(Int(picture.time))"], jpeg)
     }
 
     /// The folder of recordings another recorder keeps (a Synology Surveillance Station's shared folder, read only).
@@ -1697,7 +1840,22 @@ final class Server {
         // the file's own beginning, and then its pieces whole, as they were recorded: the pictures and the sound
         // stay exactly as far apart as the recording has them
         guard let begin = cur.beginning() else { fail(r, "404 Not Found", "That recording cannot be read."); return }
+        if let requested = r.query["format"] {
+            guard let choice = VideoChoice(rawValue:requested) else { fail(r,"400 Bad Request","Unknown export format."); return }
+            if r.query["check"] == "1" {
+                if let why = VideoChoice.refusal(r) { fail(r, "503 Service Unavailable", why) } else { json(r, ["ok": true]) }
+                return
+            }
+            choice.convert(self,r,download:String(name.dropLast(4))) { emit in
+                if emit(begin) { self.clipParts(cur,begin,to,emit) }
+            }
+            return
+        }
         guard tcpWrite(r.fd, Data(head.utf8) + begin) else { return }
+        clipParts(cur,begin,to) { tcpWrite(r.fd,$0) }
+    }
+
+    private func clipParts(_ cur:VaultCursor, _ begin:Data, _ to:Double, _ emit:(Data)->Bool) {
         let scale = VaultCursor.soundScale(begin)
         var seq: UInt32 = 0, written: UInt64 = 0, move: Int64 = 0, source: URL?
         while true {
@@ -1710,7 +1868,7 @@ final class Server {
                 if fresh { move = Int64(clamping: written) - Int64(clamping: stood) }
                 return move
             }, soundScale: scale) else { break }
-            guard tcpWrite(r.fd, p.data) else { return }
+            guard emit(p.data) else { return }
             seq &+= 1; written = UInt64(max(0, Int64(clamping: p.at) + move)) + p.length
             guard cur.nextPiece(), cur.t < to else { break }
         }
@@ -1808,7 +1966,7 @@ final class Server {
     /// viewer stays. (The wall and the recording share the lighter stream; this one is asked for by name, `q=hd`.)
     private func liveFull(_ r: Request, _ cam: Camera) {
         guard let url = URL(string: cam.mainURL) else { fail(r, "404 Not Found", "This camera has no full-quality stream."); return }
-        if !pass(r, url, cam.user.isEmpty ? nil : Credentials(user: cam.user, password: cam.password), head: "X-Quality: hd\r\nX-Content-Type-Options: nosniff\r\n", limit: 86_400, patience: 12) {
+        if !pass(r, url, cam.user.isEmpty ? nil : Credentials(user: cam.user, password: cam.password, allowPlain: cam.allowBasic == true), head: "X-Quality: hd\r\nX-Content-Type-Options: nosniff\r\n", limit: 86_400, patience: 12) {
             fail(r, "503 Service Unavailable", "This camera's full-quality picture did not arrive.")
         }
     }
@@ -2148,6 +2306,8 @@ final class Server {
                     guard var m = old.first(where: { $0.ip == n.ip && $0.picture == n.picture }) else { return n }
                     m.maker = n.maker; m.model = n.model; m.mac = n.mac; m.mainURL = n.mainURL; m.subURL = n.subURL
                     m.user = n.user; m.password = n.password
+                    // these went with the address and login that are now replaced
+                    m.allowBasic = nil; m.multipart = nil
                     // turn and zoom set up through a relay's own address is not found by this login: it stays
                     if m.ptzHost == nil { m.onvif = n.onvif; m.ptzService = n.ptzService; m.ptzProfile = n.ptzProfile }
                     return m
@@ -2162,6 +2322,29 @@ final class Server {
 
     /// Streams one camera to a browser for as long as the browser stays. The connection's own thread does the writing.
     private func live(_ r: Request, _ id: String) {
+        if let requested = r.query["format"] {
+            guard let choice = VideoChoice(rawValue:requested), demand(id) != nil else { fail(r,"400 Bad Request","Check the camera and video format."); return }
+            let saving = r.query["record"] == "10"
+            if r.query["check"] == "1" {
+                if let why = VideoChoice.refusal(r) { fail(r, "503 Service Unavailable", why); return }
+                // a camera that connects only when watched may need a moment
+                for _ in 0..<32 {
+                    if let f = demand(id), let s = f.watch({ _ in }) { f.unwatch(s.id); json(r, ["ok": true]); return }
+                    usleep(250_000)
+                }
+                fail(r, "503 Service Unavailable", "This camera has no picture yet."); return
+            }
+            choice.convert(self,r,download:saving ? "Camdwell" : nil,seconds:saving ? 10 : nil) { emit in
+                let deadline = Date().addingTimeInterval(12)
+                var began = false
+                self.liveTo(id) { kind, data in
+                    if kind == 0 { return emit(data) }
+                    if kind == 1 { began = true; return true }
+                    return !began && Date() < deadline
+                }
+            }
+            return
+        }
         if r.query["q"] == "hd", let cam = store.all().first(where: { $0.id == id }), Server.twoStreams(cam) { liveFull(r, cam); return }
         guard let f = demand(id) else { fail(r, "404 Not Found", "That camera is not here."); return }
         let cond = NSCondition()
@@ -2252,6 +2435,112 @@ final class Server {
                 if parts[0] != "GET", let o = headers["origin"], let host = headers["host"], !o.hasSuffix("//" + host) { _ = tcpWrite(c.fd, Data("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".utf8)); return }
                 self.handle(Request(method: String(parts[0]), path: String(target.first ?? "/"), query: query, headers: headers, body: body.prefix(need), fd: c.fd, from: c.from))
             }
+        }
+    }
+}
+
+// Owner-issued, metadata-only credentials. Separate namespace from session cookies, still and health keys.
+struct ClientKey: Codable {
+    let id: String, name: String, digest: String, expires: Double
+    var summary: [String:Any] { ["id":id, "name":name, "expires":expires] }
+}
+
+extension Server {
+    func manageClients(_ r: Request) {
+        let now = Date().timeIntervalSince1970
+        var result = [String:Any]()
+        if r.method == "POST" {
+            let b = body(r)
+            if let id = b["revoke"] as? String {
+                guard store.saveSettings({ $0.clients?.removeAll { $0.id == id } }) else {
+                    fail(r, "500 Internal Server Error", "The change could not be saved, so the token still works. Check that the server's disk has room, then try again."); return
+                }
+                store.respare()                 // the spare copy must not bring it back
+            } else {
+                guard let name = (b["name"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines),
+                      !name.isEmpty, name.count <= 48, let days = b["days"] as? Int, [1,7,30,90].contains(days) else {
+                    fail(r, "400 Bad Request", "Choose a name and expiry."); return
+                }
+                let secret = "cdw_" + randomHex(32)
+                let key = ClientKey(id:randomHex(12), name:name, digest:Self.storedSessionToken(secret), expires:now+Double(days)*86400)
+                var added = false
+                store.updateSettings { s in
+                    var keys = (s.clients ?? []).filter { $0.expires > now }
+                    if keys.count < 20 { keys.append(key); s.clients = keys; added = true }
+                }
+                guard added else { fail(r, "400 Bad Request", "Revoke an unused token first."); return }
+                result["token"] = secret
+            }
+        }
+        result["clients"] = (store.current().clients ?? []).filter { $0.expires > now }.map { $0.summary }
+        json(r, result)
+    }
+
+    private func clientData(_ name: String) -> [String:Any]? {
+        let now = Date().timeIntervalSince1970
+        switch name {
+        case "cameras":
+            lock.lock(); let current = feeds; lock.unlock()
+            return ["cameras":store.all().map { c -> [String:Any] in
+                ["id":c.id, "name":c.name, "live":current[c.id]?.info.live ?? false, "liveOnly":c.liveOnly ?? false]
+            }]
+        case "events":
+            return ["events":events.list(from:now-86400,to:now,camera:nil,limit:50).map { e -> [String:Any] in
+                ["camera":e.camera,"start":e.start,"end":e.end,"labels":e.labels,"source":e.origin]
+            }]
+        case "recordings":
+            lock.lock(); let v = vault, small = rec; lock.unlock()
+            return ["recordings":store.all().map { c -> [String:Any] in
+                let full = v?.spans(c.id, from:now-86400,to:now).suffix(20).map { [$0.start,$0.end] } ?? []
+                let wall = small?.spans(c.id, from:now-86400,to:now).suffix(20).map { [$0.start,$0.end] } ?? []
+                return ["camera":c.id,"full":full,"standard":wall]
+            }]
+        default: return nil
+        }
+    }
+
+    func clientRequest(_ r: Request) {
+        guard r.headers["origin"] == nil, r.query.isEmpty else { fail(r,"403 Forbidden","Use a direct client and authorization header."); return }
+        let auth = r.headers["authorization"] ?? ""
+        let now = Date().timeIntervalSince1970
+        let digest = Self.storedSessionToken(String(auth.dropFirst(7)))
+        guard auth.lowercased().hasPrefix("bearer cdw_"), (store.current().clients ?? []).contains(where: { sameText($0.digest,digest) && $0.expires > now }) else {
+            json(r, ["error":"API token required"],status:"401 Unauthorized",extra:["WWW-Authenticate: Bearer"]); return
+        }
+        if r.path != "/mcp" {
+            guard r.method == "GET", let data = clientData(String(r.path.dropFirst("/api/v1/".count))) else {
+                fail(r,"403 Forbidden","Only camera, event and recording metadata are available."); return
+            }
+            json(r,data); return
+        }
+        guard r.method == "POST" else { json(r,[:],status:"405 Method Not Allowed",extra:["Allow: POST"]); return }
+        let input = body(r), id: Any = input["id"] ?? NSNull()
+        func error(_ code: Int, _ message: String) { json(r,["jsonrpc":"2.0","id":id,"error":["code":code,"message":message]]) }
+        func reply(_ obj: [String:Any]) { json(r,["jsonrpc":"2.0","id":id,"result":obj]) }
+        guard input["jsonrpc"] as? String == "2.0", let method = input["method"] as? String else {
+            error(-32600,"Invalid request"); return
+        }
+        if input["id"] == nil, method.hasPrefix("notifications/") { send(r,"202 Accepted",Data()); return }
+        guard id is Int || id is String else { error(-32600,"Invalid id"); return }
+        let params = input["params"] as? [String:Any] ?? [:]
+        switch method {
+        case "initialize":
+            reply(["protocolVersion":"2025-06-18","capabilities":["tools":[:]] as [String:[String:Bool]],
+                   "serverInfo":["name":"camdwell","version":Server.version]])
+        case "ping": reply([:])
+        case "tools/list":
+            let tools = [("cameras","Camera names and live status"),("events","Up to 50 events in the last day"),("recordings","Latest 20 recording spans per camera and quality in the last day, Unix seconds")]
+            reply(["tools":tools.map { name,details -> [String:Any] in
+                ["name":name, "description":details, "inputSchema":["type":"object","properties":[String:String](),"additionalProperties":false] as [String:Any],
+                 "annotations":["readOnlyHint":true,"destructiveHint":false]]
+            }])
+        case "tools/call":
+            guard let name = params["name"] as? String, (params["arguments"] as? [String:Any] ?? [:]).isEmpty,
+                  let data = clientData(name), let encoded = try? JSONSerialization.data(withJSONObject:data) else {
+                error(-32602,"Unknown tool or arguments"); return
+            }
+            reply(["content":[["type":"text","text":String(decoding:encoded,as:UTF8.self)]]])
+        default: error(-32601,"Method not found")
         }
     }
 }

@@ -140,6 +140,7 @@ extension Server {
         guard rule.on ?? true else { hooks.note(rule, "switched off", at: now); return }
         guard rule.active(at: now) else { hooks.note(rule, "outside its schedule", at: now); return }
         guard let cam = store.all().first(where: { $0.id == rule.camera }) else { hooks.note(rule, "its camera has been removed", at: now); return }
+        recordingSignals.trigger(cam.id, now)
         // Another firing within the cooldown joins the event it made, while that event is under ten minutes long (a
         // tracker that keeps firing must not make one event without end).
         if let id = hooks.recent(rule, at: now),
@@ -161,6 +162,7 @@ extension Server {
         }
         hooks.made(rule, event: e.id, at: now)
         hooks.note(rule, "event", at: now, event: e.id, counts: true)
+        homeAssistant.send(store.current().homeWebhook, kind: "detection", camera: cam.name, label: rule.label, time: now)
         if (rule.snapshot ?? true) && !e.hasPicture { hookPicture(e.id, camera: cam.id, label: rule.label, at: now) }
         if let w = rule.webhook, !w.isEmpty { hookTell(w, rule: rule, camera: cam, event: e, at: now) }
     }

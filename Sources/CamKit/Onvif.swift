@@ -146,7 +146,7 @@ public final class OnvifClient {
 
     /// One ONVIF request. Returns the HTTP status and the answer; status 0 means the device did not answer.
     func call(_ url: URL, _ body: String, auth: Bool = true) -> (status: Int, xml: String) {
-        let port = UInt16(url.port ?? 80)
+        guard let port = UInt16(exactly: url.port ?? 80) else { return (0, "") }
         let path = url.path.isEmpty ? "/" : url.path
         let env = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:tt=\"http://www.onvif.org/ver10/schema\">\(auth ? security() : "")<s:Body>\(body)</s:Body></s:Envelope>"
         var silent = 0

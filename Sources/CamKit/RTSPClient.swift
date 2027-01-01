@@ -9,6 +9,11 @@ public final class RTSPClient {
     public var onAU: (([Data], Bool) -> Void)?
     /// Like `onAU`, with the frame's own clock reading from the camera (1/90000 s units, wrapping every 13 hours).
     public var onFrame: (([Data], Bool, UInt32) -> Void)?
+    /// Opt in to reporting broken HEVC picture chains on the receive queue.
+    public var onHEVCLoss: (() -> Void)?
+    private var sequence: UInt16?
+    private var numbered = false
+    private var brokenTime: UInt32?
     public var onBytes: ((Int) -> Void)?
     /// Set to false before `start()` to leave the camera's sound alone.
     public var wantAudio = true
@@ -73,6 +78,8 @@ public final class RTSPClient {
     private var fu = [UInt8]()
     private var au = [Data]()
     private var auKey = false
+    private var auBytes = 0                       // received for the picture in hand
+    private static let largestPicture = 16_000_000
     private var curTS: UInt32 = 0
     private var closed = false
     private var keepalive: DispatchSourceTimer?
@@ -80,7 +87,7 @@ public final class RTSPClient {
     /// `url` is the stream's RTSP address; a login written into it is used unless `credentials` is given.
     public init(url: URL, credentials: Credentials? = nil, queue: DispatchQueue) {
         host = url.host ?? ""
-        port = UInt16(url.port ?? 554)
+        port = url.port.map { UInt16(exactly: $0) ?? 0 } ?? 554        // a port that cannot be: nothing answers there
         var c = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let inURL = (c?.user).map { Credentials(user: $0.removingPercentEncoding ?? $0, password: (c?.password ?? "").removingPercentEncoding ?? "") }
         creds = credentials ?? inURL
@@ -480,7 +487,7 @@ public final class RTSPClient {
     // MARK: RTP depacketisation
 
     private func rtp(_ start: Int, _ len: Int) {
-        guard len > 12 else { return }
+        guard len >= 12 else { return }
         let b0 = buf[start]
         let marker = buf[start + 1] & 0x80 != 0
         let ts = UInt32(buf[start + 4]) << 24 | UInt32(buf[start + 5]) << 16 | UInt32(buf[start + 6]) << 8 | UInt32(buf[start + 7])
@@ -491,12 +498,45 @@ public final class RTSPClient {
         }
         var end = len
         if b0 & 0x20 != 0 { end -= Int(buf[start + len - 1]) }
-        guard end - o >= 2 else { return }
-        if ts != curTS && !au.isEmpty { flush() }
+        let seq = UInt16(buf[start + 2]) << 8 | UInt16(buf[start + 3])
+        guard end - o >= 2 else {
+            // an empty packet carries a number all the same: the next one has not skipped it
+            if let last = sequence, seq &- last == 1 { sequence = seq }
+            return
+        }
+        if codec == .h265, onHEVCLoss != nil {
+            // Require evidence of numbering before relying on it. Some bridges
+            // send a constant sequence field. Normal 16-bit wrap is contiguous.
+            // Some relays reuse a trailer's number for the next timestamp.
+            // Repetition is not a skipped packet. A forward skip is evidence
+            // of loss, regardless of the NAL type used for private metadata.
+            let distance = sequence.map { seq &- $0 } ?? 0
+            if distance == 0 && numbered && ts == curTS { return }
+            if distance == 1 { numbered = true }
+            let missing = numbered && distance > 1 && distance < 0x8000
+            sequence = seq
+            if missing || (ts != curTS && !fu.isEmpty) {
+                // Never splice parts of two pictures or submit a partial slice.
+                au.removeAll(keepingCapacity: true); auKey = false; fu.removeAll(keepingCapacity: true)
+                if ts == curTS { brokenTime = ts }
+                onHEVCLoss?()
+            }
+            if brokenTime == ts { return }
+            brokenTime = nil
+        }
+        if ts != curTS && !au.isEmpty { flush(); auBytes = fu.count }
         curTS = ts
         let pl = buf[(start + o)..<(start + end)]
         codec == .h265 ? depack265(pl) : depack264(pl)
-        if marker { flush() }
+        // a picture that never ends must not fill the memory
+        auBytes += pl.count
+        if auBytes > RTSPClient.largestPicture { fu.removeAll(); au.removeAll(); auKey = false; auBytes = 0 }
+        if marker, codec == .h265, !fu.isEmpty, let onHEVCLoss {
+            fu.removeAll(keepingCapacity: true); au.removeAll(keepingCapacity: true); auKey = false
+            brokenTime = ts
+            onHEVCLoss()
+        } else if marker { flush() }
+        if au.isEmpty && fu.isEmpty { auBytes = 0 }
     }
 
     private func depack265(_ pl: ArraySlice<UInt8>) {

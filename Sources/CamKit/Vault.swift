@@ -34,6 +34,11 @@ public final class Vault {
 
     public struct Health {
         public let camera: String
+        public let pauses: Int
+        public let longestPause: Double
+        public let sourceJumps: Int
+        public let hevcBreaks: Int
+        public let shortFiles: Int
         public let dropped: Int
         public let errors: Int
         public let lastError: String
@@ -59,6 +64,9 @@ public final class Vault {
         let lock = NSLock()
         var files = [File]()                      // closed and open, oldest first
         var openURL: URL?                         // the file being written, if any: never cleared out
+        var sourceJumps = 0
+        var hevcBreaks = 0
+        var shortFiles = 0
         var errors = 0
         var lastError = ""
         var lastErrorAt = 0.0
@@ -67,6 +75,9 @@ public final class Vault {
         let pl = NSLock()
         var pending = 0
         var skipping = false
+        var pauses = 0
+        var longestPause = 0.0
+        var previousArrival: Double?
         var dropped = 0
         var lastSeen = 0.0
         // the writing queue's own
@@ -82,6 +93,7 @@ public final class Vault {
         var size: Int64 = 0
         var seq: UInt32 = 1
         var videoTime: UInt64 = 0                 // 1/90000 s from the start of the file
+        var writtenTo: UInt64 = 0                 // where the last picture that reached the file ends, the same way
         var soundTime: UInt64 = 0                 // samples from the start of the file
         var group = [FMP4.Picture]()              // the piece being gathered: a complete picture and what follows
         var groupAt = 0.0
@@ -89,7 +101,11 @@ public final class Vault {
         var paced = 0                             // how many pieces the pace has been measured over
         var groupBytes = 0
         var packets = [Data]()
+        var lastArrival: Double?
+        var recoveryUntil: Double?
         var lastRTP: UInt32?
+        var recoveryRest = 0.0                    // no second recovery before this
+        var awaitingKey = false
         var synced = 0.0
         var retryAt = 0.0                         // after a failure, no new file is tried before this
         var mid = false                           // a piece was cut off for being too long: what follows carries on without a complete picture
@@ -203,8 +219,9 @@ public final class Vault {
     private func look() {
         let ok = reachable()
         sl.lock(); let was = isAvailable; sl.unlock()
+        var found = [[File]]()
         if ok, !was {
-            scan()
+            found = scan()
             let sp = Vault.space(folder)
             let dev = Vault.disk(of: folder)
             sl.lock(); measured = sp; device = dev; sl.unlock()
@@ -215,6 +232,7 @@ public final class Vault {
             for t in all { t.q.async { self.shut(t) } }
         }
         setState(available: ok, notice: ok ? (was ? notice : "") : Vault.gone)
+        if !found.isEmpty { warm(found) }
     }
 
     private func setState(available a: Bool, notice n: String) {
@@ -286,7 +304,7 @@ public final class Vault {
     }
 
     /// Finds what is already there: names and sizes only. Housekeeping queue only.
-    private func scan() {
+    private func scan() -> [[File]] {
         sl.lock(); let r = root; sl.unlock()
         let fm = FileManager.default
         var found = [String: [File]]()
@@ -316,6 +334,7 @@ public final class Vault {
         for t in old.values { t.q.async { self.flush(t, nextRTP: nil); self.shut(t) } }
         let bytes = found.values.reduce(Int64(0)) { $0 + $1.reduce(0) { $0 + $1.bytes } }
         print(String(format: "vault: %.2f GB of full-quality video in %@ (%d cameras)", Double(bytes) / 1e9, r.path, found.count)); fflush(stdout)
+        return Array(found.values)
     }
     private var orphans = [String: Track]()       // folders of cameras not (or no longer) being recorded; guarded by `tl`
     private var pending = [String: [File]]()      // what the scan found for cameras that are being recorded, by folder name; guarded by `tl`
@@ -438,10 +457,23 @@ public final class Vault {
     }
 
     /// One picture, with the camera's own clock reading for it (1/90000 s, as RTP carries it).
-    public func append(_ id: String, _ nals: [Data], key: Bool, rtp: UInt32) {
+    public func endSegment(_ id: String) {
+        guard let t = track(id) else { return }
+        t.pl.lock(); t.previousArrival = nil; t.pl.unlock()
+        t.q.async { self.flush(t, nextRTP: nil); self.shut(t) }
+    }
+
+    public func append(_ id: String, _ nals: [Data], key: Bool, rtp: UInt32, at timestamp: Double? = nil) {
         guard available, let t = track(id) else { return }
-        let now = clock()
-        t.pl.lock(); t.lastSeen = now; t.pl.unlock()
+        let now = timestamp ?? clock()
+        t.pl.lock()
+        if let previous = t.previousArrival, now - previous > 1 {
+            t.pauses += 1
+            t.longestPause = max(t.longestPause, now - previous)
+        }
+        t.previousArrival = now
+        t.lastSeen = now
+        t.pl.unlock()
         queue(t, bytes: nals.reduce(0) { $0 + $1.count + 4 }, key: key) { self.picture(t, nals, key, rtp, now) }
     }
 
@@ -457,8 +489,56 @@ public final class Vault {
 
     private var isStopped: Bool { sl.lock(); defer { sl.unlock() }; return stopped }
 
+    /// A missing RTP packet may damage a picture even with regular timestamps.
+    public func hevcLoss(_ id: String) {
+        guard let t = track(id) else { return }
+        t.q.async { self.breakChain(t) }
+    }
+
+    /// Keep the intact prefix. No dependent pictures or orphaned audio may
+    /// enter the next fragment. The writer keeps its place on the timeline.
+    private func breakChain(_ t: Track) {
+        guard t.fh != nil, !t.awaitingKey else { return }
+        flush(t, nextRTP: nil)
+        t.mid = false
+        t.recoveryUntil = nil
+        t.awaitingKey = true
+        t.lock.lock(); t.hevcBreaks += 1; t.lock.unlock()
+    }
+
     /// Writing queue only.
     private func picture(_ t: Track, _ nals: [Data], _ key: Bool, _ rtp: UInt32, _ now: Double) {
+        // A stalled TCP stream can deliver seconds of intact pictures in a burst.
+        // Exclude the affected groups from clock calibration. A discontinuous
+        // source timestamp, or a backlog that persists, still needs realignment.
+        if t.fh != nil, let previous = t.lastArrival, let last = t.lastRTP, !t.awaitingKey {
+            let step = rtp &- last
+            // A longer step alone is no sign of lost pictures: many cameras send
+            // fewer while nothing moves. Only missing packets are (`hevcLoss`).
+            if step > 90_000 && step < 0x8000_0000 {
+                t.lock.lock(); t.sourceJumps += 1; t.lock.unlock()
+                t.recoveryUntil = nil
+            } else if now - previous > 0.25, now - previous <= 10, step <= 22_500, t.recoveryUntil == nil,
+                      now >= t.recoveryRest || now < t.recoveryRest - 60 {
+                // A camera whose every complete picture comes late must not put the clock off for good.
+                t.recoveryUntil = now + 10
+                t.recoveryRest = now + 40
+            }
+        }
+        if t.awaitingKey {
+            guard key else { return }
+            t.awaitingKey = false
+            // Preserve missing source time even when buffered data catches up
+            // inside one wall-clock tick. Ignore resets and implausible jumps.
+            if let last = t.lastRTP {
+                let span = rtp &- last
+                if span > 3600, span <= 90_000 * 60 {
+                    t.videoTime += UInt64(span - 3600)
+                }
+            }
+        }
+        t.lastArrival = now
+        if let limit = t.recoveryUntil, now >= limit || now < t.fileStart { t.recoveryUntil = nil }
         if key {
             t.cut = false
             flush(t, nextRTP: rtp, now: now)
@@ -467,7 +547,7 @@ public final class Vault {
             // on each complete picture carries the sets it goes with, in front of it, wherever they are not the
             // ones the file began with. A viewer may start at any complete picture and has what it needs.
             let changed = t.video.map { !$0.sameShape(as: v) } ?? true || t.sound != t.wantSound
-            if t.fh == nil || changed || now - t.fileStart >= Vault.fileLength || now < t.fileStart || t.size > 3_500_000_000 {
+            if t.fh == nil || changed || now - t.fileStart >= Vault.fileLength + (t.recoveryUntil == nil ? 0 : 15) || now < t.fileStart || t.size > 3_500_000_000 {
                 shut(t)
                 // a disk that has just refused is not asked again at once: a full disk must not be given a new
                 // file for every complete picture
@@ -481,7 +561,10 @@ public final class Vault {
             // second apart all the same (pictures were lost, the camera stood still), the piece is put where this
             // machine's clock says. Time in a file never runs backwards.
             let here = UInt64(max(0, now - t.fileStart) * 90_000)
-            if here > t.videoTime + 90_000 { t.videoTime = here }
+            if t.recoveryUntil != nil && abs(Double(here) - Double(t.videoTime)) < 22_500 {
+                t.recoveryUntil = nil
+            }
+            if t.recoveryUntil == nil && here > t.videoTime + 90_000 { t.videoTime = here }
             t.groupAt = now
             t.mid = false
         }
@@ -531,7 +614,7 @@ public final class Vault {
         // of the camera's, settled over many pieces because the moment a picture arrives wanders with the network),
         // makes every picture of a piece that much longer or shorter, and takes up an eighth of whatever difference
         // is left each time, a tenth of the piece at most.
-        if let now, now >= t.fileStart {
+        if let now, now >= t.fileStart, t.recoveryUntil == nil {
             let natural = Double(t.group.reduce(UInt64(0)) { $0 + UInt64($1.duration) })
             if !t.mid, natural > 9000, now > t.groupAt, t.groupAt >= t.fileStart {
                 let seen = (now - t.groupAt) * 90_000 / natural
@@ -579,6 +662,7 @@ public final class Vault {
         }
         t.seq &+= 1
         t.videoTime += span
+        t.writtenTo = t.videoTime
         t.soundTime = soundTime + samples
         t.size += Int64(piece.count)
         let now = clock()
@@ -614,7 +698,7 @@ public final class Vault {
             t.fh = fh; t.url = u
             t.video = v; t.sound = t.wantSound
             t.fileStart = now; t.size = Int64(head.count)
-            t.seq = 1; t.videoTime = 0; t.soundTime = 0; t.lastRTP = nil; t.synced = now
+            t.seq = 1; t.videoTime = 0; t.writtenTo = 0; t.soundTime = 0; t.lastRTP = nil; t.synced = now
             t.lock.lock(); t.files.append(File(camera: t.name, start: now, url: u, bytes: t.size)); t.openURL = u; t.lock.unlock()
         } catch { t.fh = nil; t.url = nil; t.retryAt = now + 10; failed(t, "open", error) }
     }
@@ -624,13 +708,21 @@ public final class Vault {
     private func shut(_ t: Track, failing: Bool = false) {
         t.group = []; t.packets = []; t.groupBytes = 0; t.mid = false
         guard let fh = t.fh else { return }
+        t.recoveryUntil = nil
+        t.awaitingKey = false
+        if !failing, t.videoTime > 0, t.videoTime < 90_000 {
+            t.lock.lock(); t.shortFiles += 1; t.lock.unlock()
+        }
+        let u = t.url, end = t.fileStart + Double(t.writtenTo) / 90_000
         t.fh = nil; t.url = nil; t.video = nil
         t.lock.lock(); t.openURL = nil; t.lock.unlock()
         // after a failure that has already been counted the file is only let go of: the disk is not asked again
         if failing { try? fh.close(); return }
         // a network disk often only owns up to a failed write here
-        do { try fh.synchronize(); try fh.close() }
-        catch { try? fh.close(); failed(t, "close", error); t.retryAt = clock() + 10 }
+        do {
+            try fh.synchronize(); try fh.close()
+            if let u { remember(u, ends: end) }                     // known, so the file need not be read for it
+        } catch { try? fh.close(); failed(t, "close", error); t.retryAt = clock() + 10 }
     }
 
     // MARK: reading
@@ -656,17 +748,50 @@ public final class Vault {
     func measured(_ f: File) -> Double {
         el.lock(); let known = ends[f.url]; el.unlock()
         if let known { return known }
-        let end = VaultCursor.end(of: f) ?? f.start
-        el.lock(); if ends.count > 20_000 { ends.removeAll() }; ends[f.url] = end; el.unlock()
+        if let end = VaultCursor.tailEnd(of: f) { remember(f.url, ends: end); return end }
+        // a file without a picture ends where it began. One that could not be read to its end (the share is away) is
+        // asked again next time: what was found of it is not remembered
+        let end = VaultCursor.walkedEnd(of: f) ?? f.start
+        if VaultCursor.readable(f) { remember(f.url, ends: end) }
         return end
     }
+
+    /// Whether what follows a file tells where it ends: it ran its full length and the next one began at once.
+    static func runsOn(_ f: File, into next: File) -> Bool {
+        next.start - f.start >= Vault.fileLength && next.start - f.start <= Vault.fileLength + 30
+    }
+
+    /// Works out, in the background, where the files found on the disk end (the newest first), so that whoever first
+    /// asks for the list after a start does not wait for it.
+    private func warm(_ lists: [[File]]) {
+        var odd = [File]()
+        for l in lists { for (i, f) in l.enumerated() where i + 1 == l.count || !Vault.runsOn(f, into: l[i + 1]) { odd.append(f) } }
+        odd.sort { $0.start > $1.start }
+        warming.async { [weak self] in
+            for f in odd {
+                guard let self, self.available else { return }
+                _ = self.measured(f)
+                usleep(20_000)                                      // the recordings being written go first
+            }
+        }
+    }
+    private let warming = DispatchQueue(label: "vault.warm", qos: .utility)
+
+    private func remember(_ u: URL, ends end: Double?) {
+        el.lock(); defer { el.unlock() }
+        if end != nil, ends.count > 100_000 { ends.removeAll() }
+        ends[u] = end
+    }
+
+    /// What is remembered of a file's end, without looking at the file.
+    func rememberedEnd(_ u: URL) -> Double? { el.lock(); defer { el.unlock() }; return ends[u] }
 
     public func health() -> [Health] {
         tl.lock(); let all = tracks; tl.unlock()
         return all.map { id, t in
-            t.pl.lock(); let d = t.dropped; t.pl.unlock()
+            t.pl.lock(); let d = t.dropped, pauses = t.pauses, longest = t.longestPause; t.pl.unlock()
             t.lock.lock(); defer { t.lock.unlock() }
-            return Health(camera: id, dropped: d, errors: t.errors, lastError: t.lastError, lastErrorAt: t.lastErrorAt, lastWrite: t.lastWrite,
+            return Health(camera: id, pauses: pauses, longestPause: longest, sourceJumps: t.sourceJumps, hevcBreaks: t.hevcBreaks, shortFiles: t.shortFiles, dropped: d, errors: t.errors, lastError: t.lastError, lastErrorAt: t.lastErrorAt, lastWrite: t.lastWrite,
                           files: t.files.count, bytes: t.files.reduce(0) { $0 + $1.bytes }, oldest: t.files.first?.start ?? 0)
         }.sorted { $0.camera < $1.camera }
     }
@@ -691,6 +816,7 @@ public final class Vault {
         do { try fault?(t.name, "delete"); try fm.removeItem(at: f.url) }
         catch { if fm.fileExists(atPath: f.url.path) { return false } }
         t.lock.lock(); t.files.removeAll { $0.url == f.url }; t.lock.unlock()
+        remember(f.url, ends: nil)
         rmdir(f.url.deletingLastPathComponent().path)                      // only ever an empty folder
         return true
     }

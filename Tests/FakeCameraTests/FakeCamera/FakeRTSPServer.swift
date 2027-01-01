@@ -30,6 +30,15 @@ final class FakeRTSPServer {
     var streamSeconds = 20.0
     /// Frames sent before the connection is dropped without a word (hostile-input tests). nil = never.
     var dropAfterFrames: Int?
+    var silenceAfterFrames: Int?
+    var omitVideoFrame: Int?
+    /// An RTP packet with a number of its own and nothing in it before every picture, as some cameras send to keep a path open.
+    var emptyPackets = false
+    var initialSequence: UInt16?
+    var privateTrailer = false
+    /// Every so many frames the camera names another picture rate in its settings, and later the first one again, as some
+    /// do in poor light: the picture's size and kind stay what they were. nil = never.
+    var alterRateEvery: Int?
 
     var port: UInt16 { listener.port }
     var stats: Stats { lock.lock(); defer { lock.unlock() }; return _stats }
@@ -213,6 +222,7 @@ final class FakeRTSPServer {
     private func send(_ st: RTSPBehaviour.Stream, _ conn: FakeConn, video: UInt8, audio: UInt8?, isOpen: () -> Bool, hangUp: () -> Void, lastRequest: () -> Date) {
         let clip = FakeClip.load(st.codec, st.quality)
         var vp = RTPPacker(payloadType: st.videoPayload), ap = RTPPacker(payloadType: st.audioPayload)
+        if let initialSequence { vp.seq = initialSequence }
         var ts = UInt32.random(in: 0...1_000_000), ats = UInt32.random(in: 0...1_000_000)
         let started = Date()
         var n = 0, aacIndex = 0
@@ -221,9 +231,29 @@ final class FakeRTSPServer {
             lock.lock(); let off = stopped; lock.unlock()
             if off { break }
             if let t = behaviour.enforceSessionTimeout, Date().timeIntervalSince(lastRequest()) > t { hangUp(); return }
+            if let limit = silenceAfterFrames, n >= limit { usleep(50_000); continue }
             if let d = dropAfterFrames, n >= d { hangUp(); return }
             var out = Data(), count = 0
-            for p in vp.video(clip.frames[n % clip.frames.count], codec: st.codec, ts: ts, mode: behaviour.packing) { out.append(interleaved(video, p)); count += 1 }
+            var nals = clip.frames[n % clip.frames.count]
+            if let every = alterRateEvery, (n / every) % 2 == 1 { nals = nals.map { $0 == clip.sets[1] ? clip.otherRate : $0 } }
+            if emptyPackets {
+                var nothing = Data([0x80, st.videoPayload])
+                withUnsafeBytes(of: vp.seq.bigEndian) { nothing.append(contentsOf: $0) }
+                for var part in [ts.bigEndian, vp.ssrc.bigEndian] { withUnsafeBytes(of: &part) { nothing.append(contentsOf: $0) } }
+                vp.seq &+= 1
+                out.append(interleaved(video, nothing)); count += 1
+            }
+            for p in vp.video(nals, codec: st.codec, ts: ts, mode: behaviour.packing) {
+                if omitVideoFrame != n { out.append(interleaved(video, p)); count += 1 }
+            }
+            if privateTrailer, st.codec == .h265, n % 5 == 1 {
+                // A reserved NAL uses the same sequence number as the next picture.
+                var trailer = Data([0x80, 0x80 | st.videoPayload])
+                withUnsafeBytes(of: vp.seq.bigEndian) { trailer.append(contentsOf: $0) }
+                for var part in [ts.bigEndian, vp.ssrc.bigEndian] { withUnsafeBytes(of: &part) { trailer.append(contentsOf: $0) } }
+                trailer.append(contentsOf: [n % 10 == 1 ? 16 : 20, 9, 1])
+                out.append(interleaved(video, trailer)); count += 1
+            }
             if let a = audio {
                 switch st.audio {
                 case .pcma, .pcmu:
@@ -239,7 +269,7 @@ final class FakeRTSPServer {
             guard conn.write(out) else { return }
             note { $0.rtpPacketsSent += count }
             ts &+= 9000; n += 1
-            usleep(25_000)
+            usleep(behaviour.realTimeFrames ? 100_000 : 25_000)
         }
     }
 }

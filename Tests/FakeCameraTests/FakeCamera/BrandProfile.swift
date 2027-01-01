@@ -97,6 +97,7 @@ struct OnvifBehaviour {
 // MARK: RTSP
 
 struct RTSPBehaviour {
+    var realTimeFrames = false
     struct Track {
         /// The `a=control` value exactly as it stands in the SDP template.
         var control: String

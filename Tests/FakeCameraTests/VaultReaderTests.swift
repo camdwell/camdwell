@@ -161,6 +161,137 @@ struct VaultReaderTests {
         #expect(v.spans("cam", from: began - 1, to: rig.time + 1).count == 2)
     }
 
+    /// The same moment, but for the rounding that adding many short times up brings (never a hundredth of a picture).
+    static func same(_ a: Double?, _ b: Double?) -> Bool { a == nil && b == nil || a.flatMap { x in b.map { abs(x - $0) < 0.0004 } } == true }
+
+    /// A file made of the given pieces, each the sizes of its pictures (25 a second, the first of each piece complete).
+    static func made(_ dir: URL, _ name: String, pieces: [[Int]], filling: (Int) -> Data = { Data(repeating: 0x11, count: $0) }) throws -> Vault.File {
+        let track = try #require(FMP4.track(.h265, Rig.clip.sets))
+        var d = FMP4.recordingHeader(track, sound: nil), at: UInt64 = 0
+        for (n, sizes) in pieces.enumerated() {
+            let pictures = sizes.enumerated().map { FMP4.Picture(nals: [filling($1)], key: $0 == 0, duration: 3600) }
+            d.append(FMP4.recordingFragment(sequence: UInt32(n + 1), videoTime: at, pictures: pictures))
+            at += UInt64(sizes.count) * 3600
+        }
+        let u = dir.appendingPathComponent(name)
+        try d.write(to: u)
+        return Vault.File(camera: "cam", start: 1_800_000_000, url: u, bytes: Int64(d.count))
+    }
+
+    @Test("where a file ends is told from its last part alone, and is what walking the whole file says, wherever the file was cut")
+    func endFromTheTail() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        VaultTests.start(v, sound: AudioFormat(kind: .pcma, rate: 8000, channels: 1))
+        let began = rig.time
+        rig.feed(v, count: 500, sound: true); v.close()
+        let f = try #require(v.files("cam").first)
+        let whole = try Data(contentsOf: f.url)
+        let end = try #require(VaultCursor.tailEnd(of: f))
+        #expect(Self.same(end, VaultCursor.walkedEnd(of: f)) && abs(end - (began + 20)) < 0.5)
+        let u = f.url.deletingLastPathComponent().appendingPathComponent("cut.mp4")
+        let cut = Vault.File(camera: f.camera, start: f.start, url: u, bytes: 0)
+        var told = 0, sizes = Array(stride(from: 0, to: whole.count, by: max(1, whole.count / 150)))
+        sizes += (0..<40).map { whole.count - 1 - $0 }
+        // every place around the beginning of the last piece
+        let last = try #require(whole.range(of: Data("moof".utf8), options: .backwards)).lowerBound - 4
+        sizes += (max(0, last - 20)..<min(whole.count, last + 40))
+        for n in sizes {
+            try whole.prefix(n).write(to: u)
+            let walked = VaultCursor.walkedEnd(of: cut), tail = VaultCursor.tailEnd(of: cut)
+            #expect(Self.same(VaultCursor.end(of: cut), walked))
+            if tail != nil { told += 1 }
+        }
+        #expect(told > sizes.count / 2)
+        // what follows the last piece is not a piece cut short (a disk that lost its power leaves noughts): the walk decides
+        for after in [Data(count: 5000), Data("not a piece at all, but long enough".utf8)] {
+            try (whole + after).write(to: u)
+            #expect(VaultCursor.tailEnd(of: cut) == nil && Self.same(VaultCursor.end(of: cut), end))
+        }
+    }
+
+    @Test("the end is found however big the last pieces are, and pictures that hold the name of a piece do not mislead")
+    func endOfBigPieces() throws {
+        let rig = Rig(); defer { rig.clean() }
+        try FileManager.default.createDirectory(at: rig.dir, withIntermediateDirectories: true)
+        let small = [Int](repeating: 2000, count: 25)
+        for (n, big) in [900_000, 1_100_000, 3_900_000, 5_000_000, 17_000_000].enumerated() {
+            let f = try Self.made(rig.dir, "big\(n).mp4", pieces: [small, small, [big, 2000, 2000]])
+            #expect(Self.same(VaultCursor.tailEnd(of: f), VaultCursor.walkedEnd(of: f)))
+            #expect(abs((VaultCursor.tailEnd(of: f) ?? 0) - (f.start + 53 * 0.04)) < 0.001)
+        }
+        // "moof" all through the pictures, with lengths before it that lead nowhere, or to the very end of the file
+        let word = Data([0, 0, 0, 100]) + Data("moof".utf8) + Data([0, 0, 0, 16]) + Data("mdat".utf8)
+        let f = try Self.made(rig.dir, "words.mp4", pieces: [small, small, small]) { n in
+            var d = Data(); while d.count < n { d.append(word) }; return d.prefix(n)
+        }
+        #expect(VaultCursor.tailEnd(of: f) != nil && Self.same(VaultCursor.tailEnd(of: f), VaultCursor.walkedEnd(of: f)) && Self.same(VaultCursor.tailEnd(of: f), f.start + 3))
+    }
+
+    @Test("where a file ends is remembered as it is closed, found in the background after a start, and forgotten with the file")
+    func endsRemembered() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        VaultTests.start(v)
+        rig.feed(v, count: 250); v.close()
+        rig.advance(1000)
+        rig.feed(v, count: 250); v.drain()
+        let files = v.files("cam")
+        try #require(files.count == 2)
+        #expect(Self.same(v.rememberedEnd(files[0].url), VaultCursor.walkedEnd(of: files[0])))
+        #expect(v.rememberedEnd(files[1].url) == nil)             // still being written
+        v.close()
+        #expect(Self.same(v.rememberedEnd(files[1].url), VaultCursor.walkedEnd(of: files[1])))
+        // a server that starts anew finds them for itself, before anyone asks
+        let w = rig.vault(usedBefore: true)
+        VaultTests.start(w)
+        let found = w.files("cam")
+        try #require(found.count == 2)
+        for _ in 0..<500 where found.contains(where: { w.rememberedEnd($0.url) == nil }) { usleep(10_000) }
+        for f in found { #expect(Self.same(w.rememberedEnd(f.url), VaultCursor.walkedEnd(of: f))) }
+        // a file that cannot be read just now is not remembered as empty
+        let away = files[0].url.appendingPathExtension("away")
+        let x = rig.vault(usedBefore: true)
+        try FileManager.default.moveItem(at: files[0].url, to: away)
+        let gone = Vault.File(camera: "Garden", start: files[0].start, url: away.appendingPathExtension("no"), bytes: 0)
+        #expect(x.measured(gone) == gone.start && x.rememberedEnd(gone.url) == nil)
+        try FileManager.default.moveItem(at: away, to: files[0].url)
+        // aged out: nothing is kept of it
+        VaultTests.start(w, keep: Vault.Keep(days: 1))
+        rig.advance(3 * 86_400)
+        w.housekeepNow(); w.drain()
+        #expect(w.files("cam").isEmpty)
+        #expect(found.allSatisfy { w.rememberedEnd($0.url) == nil })
+    }
+
+    @Test("a break just before a file is closed is not counted as recorded, and a file without a picture is read only once")
+    func endsAreOfPictures() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        VaultTests.start(v)
+        rig.feed(v, count: 100)
+        v.hevcLoss("cam")
+        // twenty seconds are lost, and the first picture after them starts a new file, for there is sound now
+        rig.advance(20); rig.rtp &+= 20 * 90_000
+        v.sound("cam", AudioFormat(kind: .pcma, rate: 8000, channels: 1))
+        rig.feed(v, count: 100); v.close()
+        let files = v.files("cam")
+        try #require(files.count == 2)
+        #expect(v.rememberedEnd(files[0].url) != nil)
+        #expect(Self.same(v.rememberedEnd(files[0].url), VaultCursor.walkedEnd(of: files[0])))
+        #expect((v.rememberedEnd(files[0].url) ?? 0) < files[0].start + 5)
+        // begun, and nothing more: known to be empty from then on
+        let fh = try FileHandle(forReadingFrom: files[0].url)
+        let head = Int(try #require(VaultCursor.header(fh)).end)
+        try fh.close()
+        for (n, size) in [0, head].enumerated() {
+            let u = rig.dir.appendingPathComponent("bare\(n).mp4")
+            try Data(contentsOf: files[0].url).prefix(size).write(to: u)
+            let bare = Vault.File(camera: "Garden", start: 1000, url: u, bytes: Int64(size))
+            #expect(v.measured(bare) == 1000 && v.rememberedEnd(u) == 1000)
+        }
+    }
+
     @Test("a file that was begun and holds no pictures is passed over, looking back and playing on; the reach of the recording is told")
     func emptyFile() throws {
         let rig = Rig(); defer { rig.clean() }
@@ -300,4 +431,52 @@ struct VaultReaderTests {
 
 extension VaultCursor: Equatable {
     public static func == (a: VaultCursor, b: VaultCursor) -> Bool { a === b }
+}
+
+extension VaultReaderTests {
+    @Test("Buffered delivery preserves the camera timeline even across RTP wrap")
+    func bufferedDelivery() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        VaultTests.start(v, sound: AudioFormat(kind: .pcma, rate: 8000, channels: 1))
+        let start = rig.time
+        let first = try #require(Rig.clip.frames.firstIndex(where: Rig.isKey))
+        rig.rtp = UInt32.max - 900_000
+        for i in 0..<750 {
+            let au = Rig.clip.frames[(first + i) % Rig.clip.frames.count]
+            let arrival = (200..<355).contains(i) ? 14.2 : Double(i) / 25
+            v.append("cam", au, key: Rig.isKey(au), rtp: rig.rtp, at: start + arrival)
+            v.appendAudio("cam", Data(repeating: 0xd5, count: 320))
+            rig.rtp &+= 3600
+        }
+        v.close()
+        let pictures = Self.all(try #require(v.cursor("cam", at: start)))
+        #expect(pictures.count == 750)
+        let timing = try #require(v.health().first)
+        #expect(timing.pauses == 1 && timing.sourceJumps == 0)
+        let worst = pictures.enumerated().map { abs($0.element.t - start - Double($0.offset) / 25) }.max() ?? 99
+        #expect(worst < 0.1)
+    }
+}
+
+extension VaultReaderTests {
+    @Test("A true camera gap stays visible and a one-frame recording is reported")
+    func sourceGap() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        VaultTests.start(v)
+        let began = rig.time
+        rig.feed(v, count: 100)
+        rig.rtp &+= 270_000
+        rig.advance(3)
+        rig.feed(v, count: 100)
+        v.endSegment("cam")
+        rig.feed(v, count: 1)
+        v.close()
+        let h = try #require(v.health().first)
+        #expect(h.pauses == 1 && h.sourceJumps == 1 && h.shortFiles == 1)
+        let frames = Self.all(try #require(v.cursor("cam", at: began)))
+        #expect(frames.count >= 200)
+        #expect(zip(frames, frames.dropFirst()).contains { $1.t - $0.t >= 2.9 })
+    }
 }

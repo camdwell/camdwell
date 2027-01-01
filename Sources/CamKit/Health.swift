@@ -32,11 +32,13 @@ public struct HealthFacts {
         public var id: String, name: String
         public var live: Bool                  // its picture is arriving
         public var status: String
+        public var expectsContinuous = true
         public var recLastWrite = 0.0          // when a picture of it last reached the recording
         public var recDropped = 0, recErrors = 0
         public var full = false                // chosen for full-quality recording
         public var fullStatus = ""
         public var fullLastWrite = 0.0
+        public var recPauses = 0, fullPauses = 0, sourceJumps = 0, hevcBreaks = 0, shortFiles = 0
         public var fullDropped = 0, fullErrors = 0
         public init(id: String, name: String, live: Bool, status: String) { self.id = id; self.name = name; self.live = live; self.status = status }
     }
@@ -103,11 +105,11 @@ public enum HealthJudge {
                                    text: "\(c.name) is offline" + (c.status.isEmpty ? "." : ": " + c.status)))
                 continue                // its recording has stopped too, which the line above already says
             }
-            if f.rec.on, f.rec.available, f.now - max(c.recLastWrite, f.started) > quiet {
+            if c.expectsContinuous, f.rec.on, f.rec.available, f.now - max(c.recLastWrite, f.started) > quiet {
                 out.append(Problem(key: "rec-stopped:" + c.id, kind: .recordingStopped, camera: c.name,
                                    text: "\(c.name) is not being recorded: its picture arrives, and nothing has been written for \(Int(f.now - max(c.recLastWrite, f.started))) seconds."))
             }
-            if c.full, f.full.on, f.full.available, f.now - max(c.fullLastWrite, f.started) > quiet {
+            if c.expectsContinuous, c.full, f.full.on, f.full.available, f.now - max(c.fullLastWrite, f.started) > quiet {
                 out.append(Problem(key: "full-stopped:" + c.id, kind: .recordingStopped, camera: c.name,
                                    text: "\(c.name) is not being recorded in full quality" + (c.fullStatus.isEmpty || c.fullStatus == "Recording" ? "." : ": " + c.fullStatus)))
             }
@@ -142,11 +144,17 @@ public enum HealthJudge {
         family("camdwell_problems", "gauge", "Things that are wrong now, by kind.",
                [Problem.Kind.cameraOffline, .recordingStopped, .diskFull, .shareMissing].map { k in ("kind=\"\(k.rawValue)\"", Double(problems.filter { $0.kind == k }.count)) })
         family("camdwell_camera_live", "gauge", "1 while the camera's picture is arriving.", f.cams.map { (cam($0), $0.live ? 1 : 0) })
+        var pauses = [(String, Double)]()
         var ages = [(String, Double)](), dropped = [(String, Double)](), errors = [(String, Double)]()
         for c in f.cams {
-            if f.rec.on { ages.append((cam(c, "quality=\"wall\""), age(c.recLastWrite))); dropped.append((cam(c, "quality=\"wall\""), Double(c.recDropped))); errors.append((cam(c, "quality=\"wall\""), Double(c.recErrors))) }
-            if f.full.on, c.full { ages.append((cam(c, "quality=\"full\""), age(c.fullLastWrite))); dropped.append((cam(c, "quality=\"full\""), Double(c.fullDropped))); errors.append((cam(c, "quality=\"full\""), Double(c.fullErrors))) }
+            if f.rec.on { pauses.append((cam(c, "quality=\"wall\""), Double(c.recPauses))); ages.append((cam(c, "quality=\"wall\""), age(c.recLastWrite))); dropped.append((cam(c, "quality=\"wall\""), Double(c.recDropped))); errors.append((cam(c, "quality=\"wall\""), Double(c.recErrors))) }
+            if f.full.on, c.full { pauses.append((cam(c, "quality=\"full\""), Double(c.fullPauses))); ages.append((cam(c, "quality=\"full\""), age(c.fullLastWrite))); dropped.append((cam(c, "quality=\"full\""), Double(c.fullDropped))); errors.append((cam(c, "quality=\"full\""), Double(c.fullErrors))) }
         }
+        family("camdwell_recording_arrival_pauses_total", "counter", "Picture arrivals more than one second apart.", pauses)
+        let fullCams = f.cams.filter { f.full.on && $0.full }
+        family("camdwell_recording_source_jumps_total", "counter", "Full stream forward RTP jumps over one second.", fullCams.map { (cam($0), Double($0.sourceJumps)) })
+        family("camdwell_recording_hevc_breaks_total", "counter", "Full HEVC interruptions requiring an independent picture.", fullCams.map { (cam($0), Double($0.hevcBreaks)) })
+        family("camdwell_recording_short_files_total", "counter", "Full recordings shorter than one second.", fullCams.map { (cam($0), Double($0.shortFiles)) })
         family("camdwell_recording_last_write_age_seconds", "gauge", "Seconds since a picture last reached the recording; -1 if none has since the start.", ages)
         family("camdwell_recording_dropped_frames_total", "counter", "Pictures not kept because the disk was too slow.", dropped)
         family("camdwell_recording_write_errors_total", "counter", "Writes the disk refused.", errors)

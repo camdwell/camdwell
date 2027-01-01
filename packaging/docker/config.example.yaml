@@ -1,0 +1,25 @@
+# Camdwell · optional config.yaml
+# Uncomment a section and just the settings you want to manage.
+# Keep two spaces before each setting. Restart after validating.
+# Removing a setting restores its saved web value on restart.
+# Shorter retention can permanently remove older recordings or snapshots.
+# Do not put passwords, camera URLs, API keys or webhook addresses here.
+
+# hardware:
+#   decoder: cpu            # cpu or nvidia. NVIDIA needs GPU access in Docker.
+
+# recording:
+#   enabled: true
+#   days: 3                 # 1 to 365, standard recording
+#   full_days: 5            # full quality default, camera overrides still win
+
+# motion:
+#   enabled: true
+#   sensitivity: medium     # low, medium or high
+
+# snapshots:
+#   days: 30                # 1 to 365
+#   max_gb: 2               # 0.1 to 1000
+
+# Leave motion on for event recording unless you have incoming triggers.
+# Set the time zone with TZ in Compose. Set storage paths in the web UI.

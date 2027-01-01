@@ -35,7 +35,10 @@ struct BitReader {
     mutating func ue() -> UInt32 {
         var zeros = 0
         while bits(1) == 0 { zeros += 1; if !ok || zeros > 31 { ok = false; return 0 } }
-        return zeros == 0 ? 0 : (1 << UInt32(zeros)) - 1 + bits(zeros)
+        let v = zeros == 0 ? 0 : (1 << UInt32(zeros)) - 1 + bits(zeros)
+        // no real value comes near this; a larger one would not fit the sums made with it
+        if v > 0x3fff_ffff { ok = false; return 0 }
+        return v
     }
     mutating func se() -> Int32 { let k = ue(); return k & 1 == 1 ? Int32((k + 1) / 2) : -Int32(k / 2) }
 }
@@ -66,6 +69,14 @@ public struct VideoTrack: Equatable {
 public enum FMP4 {
     public static let timescale: UInt32 = 90_000
 
+    /// Whether two lots of parameter sets describe the same size and kind of picture (see `VideoTrack.sameShape`).
+    /// Sets that cannot be understood are the same only as themselves.
+    public static func sameShape(_ a: (codec: RTSPClient.Codec, sets: [Data]), _ b: (codec: RTSPClient.Codec, sets: [Data])) -> Bool {
+        if a.codec == b.codec && a.sets == b.sets { return true }
+        guard let x = track(a.codec, a.sets), let y = track(b.codec, b.sets) else { return false }
+        return x.sameShape(as: y)
+    }
+
     /// Works out the picture size and codec name from a stream's parameter sets. nil when they cannot be read.
     public static func track(_ codec: RTSPClient.Codec, _ sets: [Data]) -> VideoTrack? {
         codec == .h264 ? h264(sets) : h265(sets)
@@ -87,7 +98,7 @@ public enum FMP4 {
                 for i in 0..<(chroma == 3 ? 12 : 8) where r.bits(1) == 1 {
                     var last: Int32 = 8, next: Int32 = 8
                     for _ in 0..<(i < 6 ? 16 : 64) {
-                        if next != 0 { next = (last + r.se() + 256) % 256 }
+                        if next != 0 { next = Int32((Int64(last) + Int64(r.se()) + 256) % 256) }
                         last = next == 0 ? last : next
                     }
                 }
@@ -107,7 +118,7 @@ public enum FMP4 {
         r.skip(1)
         var cl: UInt32 = 0, cr: UInt32 = 0, ct: UInt32 = 0, cb: UInt32 = 0
         if r.bits(1) == 1 { cl = r.ue(); cr = r.ue(); ct = r.ue(); cb = r.ue() }
-        guard r.ok, wMbs < 1000, hUnits < 1000 else { return nil }
+        guard r.ok, wMbs < 1000, hUnits < 1000, chroma <= 3, max(cl, cr, ct, cb) < 20000 else { return nil }
         let cx: UInt32 = chroma == 0 || chroma == 3 ? 1 : 2, cy: UInt32 = (chroma == 1 ? 2 : 1) * (2 - frameOnly)
         let w = Int(wMbs * 16) - Int((cl + cr) * cx), h = Int((2 - frameOnly) * hUnits * 16) - Int((ct + cb) * cy)
         guard w > 0, h > 0 else { return nil }
@@ -138,7 +149,7 @@ public enum FMP4 {
             w -= cx * (l + rr); h -= cy * (t + bb)
         }
         let luma = r.ue(), chromaDepth = r.ue()
-        guard r.ok, w > 0, h > 0, w < 20000, h < 20000, luma < 8, chromaDepth < 8 else { return nil }
+        guard r.ok, w > 0, h > 0, w < 20000, h < 20000, chroma <= 3, luma < 8, chromaDepth < 8 else { return nil }
         // the name browsers want: profile, compatibility flags (bit-reversed), tier and level, then the constraint bytes
         let space = ["", "A", "B", "C"][Int(ptl[0] >> 6)]
         var compat = UInt32(ptl[1]) << 24 | UInt32(ptl[2]) << 16 | UInt32(ptl[3]) << 8 | UInt32(ptl[4])

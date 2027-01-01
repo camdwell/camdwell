@@ -46,7 +46,7 @@ final class AlertPost {
 }
 
 extension Server {
-    static let version = "0.5.7"
+    static let version = "0.5.11"
     /// For tests only: CAMDWELL_HEALTH_HURRY=60 looks every half second and counts a second as a minute of waiting.
     static let hurry: Double = { let v = Double(ProcessInfo.processInfo.environment["CAMDWELL_HEALTH_HURRY"] ?? "") ?? 1; return v.isFinite ? min(max(v, 1), 600) : 1 }()
     static var healthEvery: Double { max(0.25, 30 / hurry) }
@@ -56,8 +56,8 @@ extension Server {
         if method == "POST" { return path == "/api/signout" }
         guard method == "GET" else { return false }
         // (/api/recording answers a watcher with the span of the recording only: see `handle`)
-        if ["/mux", "/api/recording", "/api/footage", "/api/recordings", "/api/events", "/api/snapshots"].contains(path) { return true }
-        for (pre, suf) in [("/live/", ".mp4"), ("/play/", ".mp4"), ("/export/", ".mp4"), ("/snapshot/", ".jpg"), ("/still/", ".jpg"), ("/preview/", ".jpg"), ("/event/", ".jpg"), ("/audio/", "")]
+        if ["/mux", "/api/live-boxes", "/api/recording", "/api/footage", "/api/recordings", "/api/events", "/api/snapshots"].contains(path) { return true }
+        for (pre, suf) in [("/live/", ".mp4"), ("/play/", ".mp4"), ("/preview/", ".jpg"), ("/export/", ".mp4"), ("/snapshot/", ".jpg"), ("/still/", ".jpg"), ("/event/", ".jpg"), ("/audio/", "")]
         where path.hasPrefix(pre) && path.hasSuffix(suf) { return true }
         return false
     }
@@ -127,6 +127,7 @@ extension Server {
     /// Puts one piece of news in line for the alert address, if there is one. With no address there is nobody to
     /// tell, and nothing is kept for later (what is still wrong is told when an address is given).
     func alertTell(_ p: Problem?, _ what: String, at t: Double, words: String? = nil) {
+        if let p { homeAssistant.send(store.current().homeWebhook, kind: what, camera: p.camera, label: p.kind.rawValue, time: t) }
         guard !(store.current().alertAddress ?? "").isEmpty else { return }
         var body: [String: Any] = ["what": what, "time": t, "server": ProcessInfo.processInfo.hostName]
         if let p {

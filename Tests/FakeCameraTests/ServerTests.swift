@@ -88,6 +88,10 @@ struct ServerTests {
         }
         func get(_ path: String) -> Answer { ask("GET", path) }
         func post(_ path: String, _ json: [String: Any]) -> Answer { ask("POST", path, json: json) }
+        func postRaw(_ path: String, _ body: Data) -> Answer {
+            let head = "POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\n\(cookie.isEmpty ? "" : "Cookie: hs=\(cookie)\r\n")Content-Type: application/json\r\nContent-Length: \(body.count)\r\n\r\n"
+            return ask("POST", path, raw: Data(head.utf8) + body)
+        }
 
         /// Asks until `done` says yes, for at most `seconds`.
         func wait(_ seconds: Double = 20, _ path: String, until done: ([String: Any]) -> Bool) -> Bool {
@@ -175,7 +179,7 @@ struct ServerTests {
         let first = s.get("/api/state")
         #expect(first.json["needsSetup"] as? Bool == true)
         #expect(first.head.contains("X-Content-Type-Options: nosniff") && first.head.contains("X-Frame-Options: DENY"))
-        for path in ["/api/recording", "/api/full", "/api/footage", "/api/recordings", "/api/hooks", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/export/x.mp4?from=1&to=2", "/event/x.jpg", "/api/ptz?id=x", "/api/snapshots", "/snapshot/x.jpg"] {
+        for path in ["/api/recording", "/api/full", "/api/footage", "/api/recordings", "/api/hooks", "/api/events", "/api/detection", "/mux?ids=x", "/live/x.mp4", "/play/x.mp4?t=1", "/audio/x.snd", "/preview/x.jpg?t=1", "/export/x.mp4?from=1&to=2", "/event/x.jpg", "/api/ptz?id=x", "/api/snapshots", "/snapshot/x.jpg"] {
             #expect(s.get(path).status == 401, "\(path) answered without a password")
         }
         for path in ["/api/remove", "/api/recording", "/api/full", "/api/hooks", "/api/recording/delete", "/api/add-address", "/api/password", "/api/import-list", "/api/scan", "/api/snapshots"] {
@@ -445,6 +449,289 @@ struct ServerTests {
         usleep(2_500_000)
         #expect(sizes() == stopped, "a removed camera was still being written to disk")
     }
+    @Test("Manual RTSP Basic authentication requires per-camera consent and survives restart")
+    func manualBasic() throws {
+        let s = try #require(Running())
+        defer { s.clean() }
+        let cam = FakeCamera(eufy)
+        defer { cam.stop() }
+        let pw = "test-" + randomToken(16)
+        #expect(s.post("/api/setup", ["password":pw]).status == 200)
+        let c = cam.creds()
+        var entry: [String:Any] = ["url":cam.url("main"),"user":c.user,"password":c.password]
+        #expect(s.post("/api/add-address",entry).status == 400)
+        #expect(cam.rtsp.stats.loginAttempts == 0)
+        entry["allowBasic"] = true
+        #expect(s.post("/api/add-address",entry).status == 200)
+        for attempt in 0...1 {
+            if attempt == 1 {
+                s.kill(); s.start()
+                #expect(s.post("/api/signin",["password":pw]).status == 200)
+            }
+            #expect(s.wait(20, "/api/state") { state in
+                (state["cameras"] as? [[String:Any]])?.first?["live"] as? Bool == true
+            })
+        }
+    }
+
+    @Test("An NVIDIA request on a CPU-only Mac falls back to decoded pictures", .enabled(if: DetectorTests.ffmpeg != nil))
+    func nvidiaFallback() throws {
+        #if os(macOS)
+        let s = try #require(Running(env:["CAMDWELL_DECODER":"nvidia"]))
+        defer { s.clean() }
+        let cam = FakeCamera(genericProfile(codec:.h264,audio:.none))
+        defer { cam.stop() }
+        #expect(s.post("/api/setup",["password":"test-"+randomToken(8)]).status == 200)
+        let c = cam.creds()
+        #expect(s.post("/api/add-address", ["url":cam.url("main"),"user":c.user,"password":c.password,"name":"Fixture"]).status == 200)
+        #expect(s.wait(45, "/api/detection") { info in
+            let a = info["acceleration"] as? [String:Any]
+            return a?["requested"] as? Bool == true && a?["active"] as? Int == 0 &&
+                a?["fallback"] as? Int == 1 && (info["looked"] as? Int ?? 0) > 0
+        })
+        #endif
+    }
+    @Test("Live bounds require a login, conversion is allowlisted, RTSP format claims are checked")
+    func videoChoices() throws {
+        let s = try #require(Running())
+        defer { s.clean() }
+        #expect(s.get("/api/live-boxes").status == 401)
+        #expect(s.post("/api/setup", ["password":"test-"+randomToken(8)]).status == 200)
+        #expect(s.get("/api/live-boxes").json["cameras"] as? [String:String] == [:])
+        let cam = FakeCamera(genericProfile(codec:.h264,audio:.none))
+        defer { cam.stop() }
+        let c = cam.creds()
+        var request = ["url":cam.url("main"),"user":c.user,"password":c.password,"format":"h265"]
+        #expect(s.post("/api/add-address", request).status == 400)
+        request["format"] = "h264"
+        #expect(s.post("/api/add-address", request).status == 200)
+        #expect(s.post("/api/add-address", ["format":"mjpeg","url":"file:///example"]).status == 400)
+        #expect(s.post("/api/add-address", ["format":"mjpeg","url":"http://example.invalid/"]).status == 400)
+        // a login over plain HTTP is taken only from someone who was told so and agreed
+        var jpeg: [String: Any] = ["format":"mjpeg","url":"http://127.0.0.1:9/video","user":"someone","password":"something"]
+        #expect(s.post("/api/add-address", jpeg).status == 400)
+        jpeg["allowBasic"] = true
+        #expect(s.post("/api/add-address", jpeg).status == 200)
+        #expect(s.get("/live/no-camera.mp4?format=unknown").status == 400)
+        // an impossible port is refused, and the server is still there afterwards
+        let list: [[String: Any]] = [["mainURL":"rtsp://127.0.0.1:99999/a"],["mainURL":"rtsp://127.0.0.1:9/b","subURL":"rtsp://127.0.0.1:70000/b"]]
+        let sent = try JSONSerialization.data(withJSONObject: list)
+        #expect(s.postRaw("/api/import-list", sent).json["skipped"] as? Int == 2)
+        #expect(s.get("/api/state").status == 200)
+    }
+    @Test("Optional YAML controls only the selected settings and never overwrites the web values")
+    func localYAML() throws {
+        let s = try #require(Running())
+        defer { s.clean() }
+        let path = s.data.appendingPathComponent("config.yaml")
+        #expect(s.get("/api/config").status == 401)
+        #expect(s.post("/api/setup", ["password":"test-"+randomToken(8)]).status == 200)
+        #expect(s.post("/api/recording", ["days":7]).status == 200)
+        #expect(s.get("/api/config").json["present"] as? Bool == false)
+        let sample = s.get("/api/config/example")
+        #expect(sample.status == 200 && sample.head.contains("config.example.yaml"))
+        s.kill()
+        try """
+        recording:
+          days: 12 # nonstandard choice
+          full_days: 14
+        motion:
+          enabled: false
+          sensitivity: high
+        snapshots:
+          days: 22
+          max_gb: 0.5
+        """.write(to:path, atomically:true, encoding:.utf8)
+        s.start()
+        #expect(s.get("/api/recording").json["days"] as? Int == 12)
+        #expect(s.get("/api/full").json["days"] as? Int == 14)
+        #expect(s.get("/api/detection").json["on"] as? Bool == false)
+        #expect(s.get("/api/detection").json["sensitivity"] as? String == "high")
+        #expect(s.get("/api/snapshots").json["gb"] as? Double == 0.5)
+        #expect(s.post("/api/recording",["days":2]).status == 409)
+        #expect(s.post("/api/full",["days":2]).status == 409)
+        #expect(s.post("/api/snapshots",["gb":1]).status == 409)
+        #expect(s.post("/api/detection",["on":true]).status == 409)
+        #expect(s.post("/api/recording",["on":false]).status == 200)
+        s.kill()
+        try sample.body.write(to:path)
+        s.start()
+        #expect(s.get("/api/recording").json["days"] as? Int == 7)
+        #expect(s.get("/api/recording").json["on"] as? Bool == false)
+        #expect(s.get("/api/detection").json["on"] as? Bool == true)
+    }
+    @Test("API keys are metadata only and revocation stops both MCP and REST")
+    func clientTokens() throws {
+        let s = try #require(Running())
+        defer { s.clean() }
+        let password = "test-"+randomToken(8)
+        #expect(s.post("/api/setup", ["password":password]).status == 200)
+        let answer = s.post("/api/clients", ["name":"test","days":1])
+        guard let token = answer.json["token"] as? String,
+              let id = (answer.json["clients"] as? [[String:Any]])?.first?["id"] as? String else {
+            Issue.record("Token not issued"); return
+        }
+        func check(_ path:String,_ rpc:String = "") -> Running.Answer {
+            let method = rpc.isEmpty ? "GET" : "POST"
+            let raw = "\(method) \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(token)\r\nContent-Type: application/json\r\nContent-Length: \(rpc.utf8.count)\r\n\r\n\(rpc)"
+            return s.ask(method,path,raw:Data(raw.utf8))
+        }
+        let files = try Data(contentsOf:s.data.appendingPathComponent("settings.json"))
+        let hidden = files.range(of:Data(token.utf8)) == nil && s.get("/api/clients").body.range(of:Data(token.utf8)) == nil
+        #expect(hidden)
+        for path in ["cameras","events","recordings"] { #expect(check("/api/v1/"+path).status == 200) }
+        #expect(check("/api/clients").status == 401)
+        #expect(check("/api/v1/admin").status == 403)
+        let initRPC = #"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#
+        #expect(check("/mcp",initRPC).json["result"] != nil)
+        #expect(check("/mcp",#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).status == 202)
+        #expect(check("/mcp",#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).json["result"] != nil)
+        #expect(check("/mcp",#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"events"}}"#).json["result"] != nil)
+        #expect(check("/mcp",#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"delete"}}"#).json["error"] != nil)
+        #expect(s.post("/api/clients",["revoke":id]).status == 200)
+        #expect(check("/api/v1/events").status == 401)
+        #expect(check("/mcp",initRPC).status == 401)
+        // a changed password ends every token as well as every sign-in
+        let second = s.post("/api/clients", ["name":"again","days":1])
+        let other = try #require(second.json["token"] as? String)
+        func asks() -> Int { s.ask("GET","/",raw:Data("GET /api/v1/cameras HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \(other)\r\n\r\n".utf8)).status }
+        #expect(asks() == 200)
+        // a change that cannot be saved is refused and not half made (root may write anywhere, so not as root)
+        if geteuid() != 0 {
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: s.data.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: s.data.path) }
+            #expect(s.post("/api/password", ["old":password,"new":"test-"+randomToken(8)]).status == 500)
+            #expect(s.post("/api/clients", ["revoke":second.json["id"] as? String ?? "none"]).status == 500)
+            #expect(asks() == 200 && s.get("/api/state").json["signedIn"] as? Bool == true)
+        }
+        #expect(s.post("/api/password", ["old":password,"new":"test-"+randomToken(8)]).status == 200)
+        #expect(asks() == 401)
+    }
+    @Test("A hook starts buffered recording and the recording stops after the tail", .timeLimit(.minutes(2)))
+    func bufferedHookRecording() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        var profile = genericProfile(codec: .h265, audio: .aac)
+        profile.rtsp.realTimeFrames = true
+        let cam = FakeCamera(profile)
+        defer { cam.stop() }
+        #expect(s.post("/api/setup", ["password": "test-" + randomToken(8)]).status == 200)
+        let c = cam.creds()
+        #expect(s.post("/api/add-address", ["url": cam.url("main"), "user": c.user, "password": c.password, "name": "Back/Yard"]).status == 200)
+        var id = ""
+        #expect(s.wait(30, "/api/state") { st in
+            id = ((st["cameras"] as? [[String: Any]])?.first?["id"] as? String) ?? ""
+            return !id.isEmpty
+        })
+        #expect(s.post("/api/detection", ["on":false]).status == 200)
+        let made = s.post("/api/hooks", ["add":["camera":id,"label":"person","snapshot":false]])
+        let rule = try #require((made.json["rules"] as? [[String:Any]])?.first)
+        let token = try #require(rule["token"] as? String)
+        let path = try #require(made.json["path"] as? String)
+        let plan: [String:Any] = ["week":String(repeating:"e",count:336),"before":6,"after":3,"zones":[]]
+        #expect(s.post("/api/record-plan", ["camera":id,"plan":plan]).status == 200)
+        let folder = s.data.appendingPathComponent("share")
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        #expect(s.post("/api/full", ["folder":folder.path,"cameras":[id:["gb":1.0]]]).status == 200)
+        func spans() -> [[Double]] {
+            let cams = s.get("/api/footage").json["cameras"] as? [[String:Any]]
+            return cams?.first(where: { $0["id"] as? String == id })?["full"] as? [[Double]] ?? []
+        }
+        try #require(s.wait(25, "/api/full") { info in
+            (info["cameras"] as? [[String:Any]])?.first?["status"] as? String == "Waiting for event"
+        })
+        Thread.sleep(forTimeInterval: 6)
+        #expect(spans().isEmpty)
+        let time = Date().timeIntervalSince1970
+        let ok = s.get(path + "?token=" + token).json["success"] as? Bool
+        #expect(ok == true)
+        Thread.sleep(forTimeInterval: 6)
+        let span = try #require(spans().first)
+        #expect(span[0] >= time-6.5 && span[0] < time)
+        #expect(span[1] >= time+2 && span[1] < time+4)
+        let play = s.ask("GET", "/play/\(id).mp4?t=\(time)&q=full", limit: 30_000, seconds: 10)
+        #expect(play.status == 200)
+        #expect(play.body.range(of: Data("moof".utf8)) != nil)
+        Thread.sleep(forTimeInterval: 2)
+        #expect(spans().first == span)
+    }
+    @Test("Reconnect a silent full recording stream before the old 30 second timeout")
+    func silentFullReconnect() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let cam = FakeCamera(genericProfile(codec: .h265, audio: .aac))
+        cam.rtsp.silenceAfterFrames = 55
+        cam.rtsp.streamSeconds = 45
+        defer { cam.stop() }
+        #expect(s.post("/api/setup", ["password": "test-" + randomToken(8)]).status == 200)
+        let c = cam.creds()
+        #expect(s.post("/api/add-address", ["url": cam.url("main"), "user": c.user, "password": c.password, "name": "Back/Yard"]).status == 200)
+        var id = ""
+        #expect(s.wait(30, "/api/state") { st in
+            id = ((st["cameras"] as? [[String: Any]])?.first?["id"] as? String) ?? ""
+            return !id.isEmpty
+        })
+        let folder = s.data.appendingPathComponent("share")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #expect(s.post("/api/full", ["folder":folder.path, "days":2.0, "cameras":[id:["gb":5.0]]]).status == 200)
+        func bytes() -> Int {
+            let cameras = s.get("/api/full").json["cameras"] as? [[String:Any]]
+            return cameras?.first?["bytes"] as? Int ?? 0
+        }
+        Thread.sleep(forTimeInterval: 7)
+        let first = bytes()
+        #expect(first > 0)
+        let deadline = Date().addingTimeInterval(11)
+        while Date() < deadline && bytes() <= first { usleep(200_000) }
+        #expect(bytes() > first)
+    }
+
+    @Test("a camera that keeps changing its picture rate stays in one full-quality file, with no picture lost", .timeLimit(.minutes(2)))
+    func changingRateStaysInOneFile() throws {
+        let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
+        defer { s.clean() }
+        let cam = FakeCamera(genericProfile(codec: .h265, audio: .aac))
+        cam.rtsp.alterRateEvery = 25                       // in the middle of a group of ten: the change comes with the next complete picture
+        cam.rtsp.streamSeconds = 60
+        defer { cam.stop() }
+        #expect(s.post("/api/setup", ["password": "test-" + randomToken(8)]).status == 200)
+        let c = cam.creds()
+        #expect(s.post("/api/add-address", ["url": cam.url("main"), "user": c.user, "password": c.password, "name": "Back/Yard"]).status == 200)
+        var id = ""
+        #expect(s.wait(30, "/api/state") { st in
+            id = ((st["cameras"] as? [[String: Any]])?.first?["id"] as? String) ?? ""
+            return !id.isEmpty
+        })
+        let folder = s.data.appendingPathComponent("share")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #expect(s.post("/api/full", ["folder": folder.path, "days": 2.0, "cameras": [id: ["gb": 5.0]]]).status == 200)
+        func files() -> [URL] {
+            let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
+            return (e?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "mp4" }
+        }
+        try #require(s.wait(30, "/api/full") { _ in !files().isEmpty }, "no full-quality file appeared")
+        Thread.sleep(forTimeInterval: 8)                                        // a dozen changes of rate
+        #expect(files().count == 1, "\(files().map(\.lastPathComponent).sorted())")
+        #expect(s.post("/api/full", ["cameras": [:] as [String: Any]]).status == 200)
+        usleep(1_500_000)
+        // the changed settings really are in the file, and every picture of it can be decoded
+        let file = try #require(files().first), d = try Data(contentsOf: file)
+        #expect(d.range(of: FakeClip.load(.h265, .main).otherRate) != nil)
+        if let p = MP4WriterTests.probe(file) {
+            #expect(p.errors.isEmpty && (p.packets.first ?? 0) > 250, "\(p.packets) \(p.errors)")
+        }
+        if let tool = MP4WriterTests.ffprobe.map({ URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("ffmpeg") }),
+           FileManager.default.isExecutableFile(atPath: tool.path) {
+            let p = Process(), err = Pipe()
+            p.executableURL = tool; p.arguments = ["-v", "error", "-i", file.path, "-map", "0:v", "-fps_mode", "passthrough", "-enc_time_base", "1:90000", "-f", "null", "-"]   // times as they are, not rounded to the named rate
+            p.standardError = err; p.standardOutput = FileHandle.nullDevice
+            try p.run()
+            let said = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            p.waitUntilExit()
+            #expect(p.terminationStatus == 0 && said.isEmpty, "\(said.prefix(400))")
+        }
+    }
+
     @Test("full-quality recording: switched on for a camera, ordinary MP4 files appear; a share that is not there is refused", .timeLimit(.minutes(3)))
     func fullQuality() throws {
         let s = try #require(Running(), "the server has not been built (swift build -c release --product camdwell)")
@@ -478,6 +765,11 @@ struct ServerTests {
         let folder = s.data.appendingPathComponent("share")
         #expect(s.post("/api/full", ["folder": folder.path, "cameras": [id: [:] as [String: Any]]]).status == 400)
         #expect(!FileManager.default.fileExists(atPath: folder.path))
+        let plan: [String:Any] = ["week": String(repeating: "c", count: 336), "before": 5, "after": 20, "zones": []]
+        #expect(s.post("/api/record-plan", ["camera": id, "plan": plan]).status == 200)
+        #expect(s.post("/api/record-plan", ["camera": id, "plan": ["week":"x"]]).status == 400)
+        let savedPlan = s.get("/api/record-plan").json["plans"] as? [String:[String:Any]]
+        #expect(savedPlan?[id]?["before"] as? Int == 5)
         #expect(s.post("/api/full", ["folder": "relative/path"]).status == 400)
 
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -527,12 +819,28 @@ struct ServerTests {
             let snd = s.ask("GET", "/audio/\(id).snd?t=\(span[0] + 0.5)", limit: 2_000, seconds: 8)
             #expect(snd.status == 200 && snd.body.count >= 1000, "\(snd.status) \(snd.body.count)")
         }
+        #expect(s.get("/preview/\(id).jpg?t=nan").status == 400)
+        #expect(s.get("/preview/\(id).jpg?t=1").status == 404)
+        if let span = mine.first, MP4WriterTests.ffprobe != nil {
+            let thumb = s.get("/preview/\(id).jpg?t=\(span[0]+0.5)")
+            #expect(thumb.status == 200)
+            #expect(thumb.head.contains("X-Start:") && thumb.head.contains("no-store"))
+            #expect(thumb.body.starts(with: [0xff, 0xd8]))
+        }
         // and a stretch of it can be taken away as a file
         if let span = mine.first {
             let clip = s.ask("GET", "/export/\(id).mp4?from=\(span[0])&to=\(span[0] + 600)", limit: 4_000_000, seconds: 15)
             #expect(clip.status == 200, "\(String(decoding: clip.body.prefix(200), as: UTF8.self))")
             #expect(clip.head.contains("attachment; filename="))
             #expect(String(decoding: clip.body.dropFirst(4).prefix(4), as: UTF8.self) == "ftyp" && clip.body.range(of: Data("moof".utf8)) != nil)
+            // a converted one says when it is whole: a file cut short does not look finished
+            let path = "/export/\(id).mp4?from=\(span[0])&to=\(span[0] + 3)&format=h264"
+            if DetectorTests.ffmpeg != nil {
+                #expect(s.get(path + "&check=1").json["ok"] as? Bool == true)
+                let made = s.ask("GET", path, limit: 40_000_000, seconds: 40)
+                #expect(made.status == 200 && made.head.lowercased().contains("transfer-encoding: chunked"))
+                #expect(made.body.range(of: Data("ftyp".utf8)) != nil && made.body.suffix(7) == Data("\r\n0\r\n\r\n".utf8))
+            } else { #expect(s.get(path + "&check=1").status == 503) }
             #expect(s.get("/export/\(id).mp4?from=\(span[0])&to=\(span[0] + 4000)").status == 400)
             #expect(s.get("/export/\(id).mp4?from=1000&to=1060").status == 404)
             #expect(s.get("/export/nobody.mp4?from=1000&to=1060").status == 404)
@@ -566,6 +874,30 @@ struct ServerTests {
         let stopped = total()
         usleep(2_500_000)
         #expect(total() == stopped)
+    }
+    @Test("Home Assistant webhook is write-only and sends JSON to a local test receiver")
+    func homeAssistantWebhook() throws {
+        let s = try #require(Running())
+        defer { s.clean() }
+        let told = Box()
+        let listener = try #require(FakeListener { c in
+            guard let m = c.readMessage(timeout: 5) else { return }
+            told.add(String(decoding: m.body, as: UTF8.self))
+            c.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        })
+        defer { listener.stop() }
+        #expect(s.post("/api/setup", ["password": "test-" + randomToken(8)]).status == 200)
+        let api = "/api/home-assistant"
+        let url = "http://127.0.0.1:\(listener.port)/api/webhook/" + randomToken(16)
+        #expect(s.post(api, ["action":"save","address":url+"?invalid=1"]).status == 400)
+        let answer = s.post(api, ["action":"save","address":url])
+        #expect(answer.status == 200)
+        let hidden = !String(decoding:s.get(api).body,as:UTF8.self).contains("/api/webhook/")
+        #expect(hidden)
+        #expect(s.post(api,["action":"test"]).status == 200)
+        #expect(told.wait(10) { $0.contains { $0.contains("\"kind\":\"test\"") && $0.contains("\"source\":\"camdwell\"") } })
+        #expect(s.post(api,["action":"disconnect"]).status == 200)
+        #expect(s.post(api,["action":"test"]).status == 400)
     }
     @Test("detections from outside: the tracker's request makes an event with a picture, and tells another address", .timeLimit(.minutes(3)))
     func detectionsFromOutside() throws {

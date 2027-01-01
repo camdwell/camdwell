@@ -15,6 +15,8 @@ public enum CameraLogin {
         ("reolink", "/h264Preview_01_main", "/h264Preview_01_sub"),
         ("axis", "/axis-media/media.amp", "/axis-media/media.amp?resolution=640x360"),
         ("xiongmai", "/user=admin_password=_channel=1_stream=0.sdp", "/user=admin_password=_channel=1_stream=1.sdp"),
+        ("aqara", "/1520p", "/360p"),
+        ("eufy", "/live0", "/live0"),
         ("", "/stream1", "/stream2"), ("", "/11", "/12"), ("", "/live/ch00_0", "/live/ch00_1"), ("", "/live", "/live"), ("", "/", "/"),
     ]
 
@@ -22,7 +24,7 @@ public enum CameraLogin {
     public static func describe(_ url: String, _ c: Credentials?) -> (status: Int, codec: String?) {
         // the address is written into the request as it is, so one with a line break or a space in it is not an address
         guard !url.unicodeScalars.contains(where: { $0.value < 0x21 || $0.value == 0x7f }) else { return (0, nil) }
-        guard let u = URL(string: url), let host = u.host, let ip = ipValue(host), var conn = TCPConn(ip, UInt16(u.port ?? 554)) else { return (0, nil) }
+        guard let u = URL(string: url), let host = u.host, let ip = ipValue(host), let port = UInt16(exactly: u.port ?? 554), var conn = TCPConn(ip, port) else { return (0, nil) }
         var auth: AuthChallenge?
         var text = ""
         var fresh = false               // the answer was sent over a second connection, whose first reply may be a new challenge
@@ -31,7 +33,7 @@ public enum CameraLogin {
             if let c, auth != nil { req += "Authorization: " + auth!.header(method: "DESCRIBE", uri: url, c) + "\r\n" }
             text = conn.ask(Data((req + "\r\n").utf8))
             // some recorders hang up after asking for a login: the answer then goes over a fresh connection
-            if seq == 2, !text.hasPrefix("RTSP/"), let again = TCPConn(ip, UInt16(u.port ?? 554)) { conn = again; fresh = true; text = conn.ask(Data((req + "\r\n").utf8)) }
+            if seq == 2, !text.hasPrefix("RTSP/"), let again = TCPConn(ip, port) { conn = again; fresh = true; text = conn.ask(Data((req + "\r\n").utf8)) }
             // a reply is trusted only once its headers have ended (the blank line): noise that merely starts with "RTSP/" is not one
             guard text.hasPrefix("RTSP/"), text.contains("\r\n\r\n") else { return (0, nil) }
             let status = Int(text.split(separator: " ").dropFirst().first ?? "") ?? 0

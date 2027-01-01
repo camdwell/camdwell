@@ -70,6 +70,14 @@ struct FakeClip {
         return out
     }
 
+    /// H.265 main clip only: its SPS with 12 pictures a second named in place of 10, and nothing else altered.
+    var otherRate: Data {
+        var d = sets[1]
+        precondition(codec == .h265 && Array(d.suffix(2)) == [0x14, 0x10], "not the clip this was worked out for")
+        d[d.endIndex - 2] = 0x18
+        return d
+    }
+
     /// The parameter sets as an SDP would carry them.
     var spropH264: String { sets.map { $0.base64EncodedString() }.joined(separator: ",") }
     var vps64: String { sets.count == 3 ? sets[0].base64EncodedString() : "" }

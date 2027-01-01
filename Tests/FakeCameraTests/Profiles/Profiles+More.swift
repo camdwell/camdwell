@@ -280,7 +280,7 @@ let aqara: BrandProfile = {
     r.challenges = ["Digest realm=\"{realm}\", nonce=\"{nonce}\""]
     r.realm = "Aqara"
     r.adtsInRTP = true
-    var p = BrandProfile(id: "aqara", name: "Aqara (Camera Hub G5 Pro, RTSP)", discoveryBrand: "Aqara", onvif: nil, rtsp: r, user: "abc", facts: [
+    let p = BrandProfile(id: "aqara", name: "Aqara (Camera Hub G5 Pro, RTSP)", discoveryBrand: "Aqara", onvif: nil, rtsp: r, user: "abc", facts: [
         .s("Port 8554; addresses /1520p, /1080p, /360p; three-character user name and password made by the app", src.aqaraReview),
         .s("Port fixed at 8554; later firmware adds ONVIF", src.aqaraForum),
         .s("Some cameras leave an ADTS header on each AAC frame inside RTP", src.adts),

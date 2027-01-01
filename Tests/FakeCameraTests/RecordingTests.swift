@@ -797,3 +797,93 @@ struct RecordingTests {
         var value: Int { lock.lock(); defer { lock.unlock() }; return n }
     }
 }
+
+extension RecordingTests {
+    @Test("Buffered standard video and audio keep their timing across wrap and a ten-minute boundary")
+    func bufferedStandard() throws {
+        let rig = Rig(start: 1_800_000_590); defer { rig.clean() }
+        let r = rig.recorder()
+        r.params("cam", .h264, Self.sets)
+        let begin = rig.time, fmt = AudioFormat(kind: .pcma, rate: 8000, channels: 1)
+        // Three delivery stalls measured on the relay, then a longer synthetic one.
+        let stalls = [(200, 3.069), (420, 1.47), (485, 3.061), (710, 6.2)]
+        for i in 0..<1000 {
+            let sent = Double(i) / 25
+            let arrival = stalls.reduce(sent) { time, stall in
+                i >= stall.0 ? max(time, Double(stall.0) / 25 + stall.1) : time
+            }
+            let v = (UInt32.max - 800_000) &+ UInt32(i * 3600)
+            let a = (UInt32.max - 70_000) &+ UInt32(i * 320)
+            r.append("cam", Self.frame(i), key: i % 25 == 0, rtp: v, at: begin + arrival)
+            r.appendAudio("cam", fmt, Data(repeating: UInt8(truncatingIfNeeded: i), count: 320), rtp: a, at: begin + arrival)
+        }
+        rig.advance(40); r.drain()
+        let frames = Self.walk(r, "cam", from: begin)
+        let sound = r.soundReader("cam", from: begin).next(until: begin + 41)
+        try #require(frames.count == 1000 && sound.count == 1000)
+        #expect(Set(frames.map { $0.0.chunk }).count == 2)
+        #expect(frames.enumerated().allSatisfy { $0.element.1 == Self.frame($0.offset) })
+        let v = frames.enumerated().map { abs($0.element.0.t - begin - Double($0.offset) / 25) }.max()!
+        let a = sound.enumerated().map { abs($0.element.t - begin - Double($0.offset) / 25) }.max()!
+        #expect(v < 0.01)
+        #expect(a < 0.01)
+        #expect(r.health().first?.pauses == 4)
+    }
+
+    @Test("All that an event-only camera holds back reaches the disk when the event begins")
+    func heldBackFits() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let r = rig.recorder()
+        r.params("cam", .h264, Self.sets)
+        var p = RecordingPlan(); p.before = 5; p.after = 5; p.week = String(repeating: "e", count: 336)
+        let signals = RecordingSignals(["cam": p]), gate = RecordingGate("cam", signals), t = rig.time
+        let size = 1_000_000                          // 30 MB in the half minute since the last complete picture
+        for i in 0...30 {
+            if i == 30 { signals.trigger("cam", t + 30) }
+            gate.push(key: i == 0, bytes: size, at: t + Double(i), finish: {}) { at in
+                r.append("cam", [Data([i == 0 ? 0x65 : 0x41]) + Data(repeating: UInt8(i + 1), count: size - 1)], key: i == 0, rtp: UInt32(i * 90000), at: at)
+            }
+        }
+        rig.advance(31); r.drain()
+        #expect(Self.walk(r, "cam", from: t).count == 31)
+    }
+
+    @Test("A camera whose own clock runs at the wrong speed is recorded by the time its pictures arrive", arguments: [3, 12])
+    func falseClock(rate: Int) throws {
+        let rig = Rig(); defer { rig.clean() }
+        let r = rig.recorder()
+        r.params("cam", .h264, Self.sets)
+        let t = rig.time, count = rate * 180
+        var at = [Double]()
+        for i in 0..<count {
+            var s = Double(i) / Double(rate)
+            let into = s.truncatingRemainder(dividingBy: 60)
+            if s > 59, into < 0.4 { s += 0.4 - into }          // a short stall each minute
+            at.append(s)
+            r.append("cam", Self.frame(i), key: i % rate == 0, rtp: UInt32(i * 3600), at: t + s)     // numbered as 25 a second
+        }
+        rig.advance(181); r.drain()
+        let kept = Self.walk(r, "cam", from: t)
+        try #require(kept.count == count)
+        let wrong = kept.enumerated().map { abs($0.element.0.t - t - at[$0.offset]) }.max()!
+        #expect(wrong < 2, "\(wrong) s out")
+    }
+
+    @Test("Source loss and reconnects remain visible in the standard recording")
+    func standardSourceLoss() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let r = rig.recorder()
+        r.params("cam", .h264, Self.sets)
+        let t = rig.time
+        for i in [0,1,2,78,79,80,160,161] {
+            if i == 160 { r.endSegment("cam") }
+            r.append("cam", Self.frame(i), key: true, rtp: UInt32((i % 160) * 3600), at: t + Double(i)/25)
+        }
+        rig.advance(7); r.drain()
+        let pictures = Self.walk(r, "cam", from: t)
+        try #require(pictures.count == 8)
+        #expect(pictures[3].0.t - pictures[2].0.t > 3)
+        #expect(pictures[6].0.t - pictures[5].0.t > 3)
+        #expect(r.health().first?.pauses == 1)
+    }
+}

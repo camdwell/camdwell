@@ -71,6 +71,26 @@ struct VaultTests {
         v.sound(id, sound)
     }
 
+    @Test("files still change every ten minutes when complete pictures never fall on the minute", arguments: [3, 7])
+    func lateCompletePictures(position: Int) throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        VaultTests.start(v)
+        let began = rig.time
+        let key = try #require(Rig.clip.frames.first(where: Rig.isKey)), other = try #require(Rig.clip.frames.first { !Rig.isKey($0) })
+        // ten pictures in a burst each second, the complete one always somewhere in the middle
+        for second in 0..<2400 {
+            for i in 0..<10 {
+                v.append("cam", i == position ? key : other, key: i == position, rtp: rig.rtp)
+                rig.rtp &+= 9000; rig.advance(i == 9 ? 0.955 : 0.005)
+            }
+            if second % 600 == 0 { usleep(10_000) }
+        }
+        v.close()
+        #expect((4...6).contains(v.files("cam").count), "\(v.files("cam").count) files in forty minutes")
+        #expect(!v.pieces("cam", from: began + 1900, to: began + 2300).isEmpty)
+    }
+
     @Test("what a camera sends becomes a file any player reads: every picture, and the sound beside it")
     func plays() throws {
         let rig = Rig(); defer { rig.clean() }

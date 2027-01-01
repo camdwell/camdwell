@@ -25,7 +25,7 @@ public enum ObjectDetector {
         guard let u = URL(string: a), let host = u.host else { return .failed("That is not an address.") }
         guard u.scheme?.lowercased() == "http" else { return .failed("Only http:// addresses on your own network are supported.") }
         guard let ip = resolveIPv4(host) else { return .failed("The detector's address could not be found.") }
-        let port = UInt16(u.port ?? 80)
+        guard let port = UInt16(exactly: u.port ?? 80) else { return .failed("That is not an address.") }
         var base = u.path
         while base.hasSuffix("/") { base.removeLast() }
         let path = base.hasSuffix("/v1/vision/detection") ? base : base + "/v1/vision/detection"

@@ -25,6 +25,8 @@ public final class Recording {
     public struct Health {
         public let camera: String
         /// Frames not kept because the disk could not take them fast enough.
+        public let pauses: Int
+        public let longestPause: Double
         public let dropped: Int
         /// Times the disk refused a write since launch.
         public let errors: Int
@@ -32,6 +34,45 @@ public final class Recording {
         public let lastErrorAt: Double
         /// When a frame of this camera last reached the disk (0 if none has since launch).
         public let lastWrite: Double
+    }
+
+    /// Use input time normally. During a short burst of late packets, advance
+    /// by the sender's clock until delivery catches up. Never fill a source
+    /// discontinuity, and bound recovery if the sender clock is unreliable.
+    /// Some cameras number their pictures as if they sent 25 a second whatever
+    /// they really send. Late packets catch up; such a clock falls further and
+    /// further behind, and is then not used again for a minute.
+    private struct MediaClock {
+        var previous: UInt32?
+        var rate = 0
+        var time = 0.0
+        var deadline: Double?
+        private var least = 0.0, last = 0.0, slipped = 0, distrustUntil = -Double.infinity
+
+        mutating func stamp(_ rtp: UInt32?, rate: Int, arrival: Double) -> Double {
+            defer { previous = rtp; self.rate = rate }
+            if let before = previous, let rtp, rate > 0, rate == self.rate {
+                let step = Double(rtp &- before) / Double(rate)
+                let expected = time + step
+                let late = arrival - expected
+                if step > 0 && step <= 0.5 && late > 0.005 && late <= 10 {
+                    if late > 0.25 && deadline == nil && !(arrival < distrustUntil && arrival > distrustUntil - 60) {
+                        deadline = arrival + 10
+                        least = late; last = late; slipped = 0
+                    }
+                    slipped = late > least + 0.1 && late >= last ? slipped + 1 : 0
+                    least = min(least, late); last = late
+                    if deadline != nil && slipped >= 2 { deadline = nil; distrustUntil = arrival + 60 }
+                    if let deadline, arrival < deadline {
+                        time = expected
+                        return time
+                    }
+                }
+            }
+            deadline = nil
+            time = arrival
+            return arrival
+        }
     }
 
     /// One camera's recording. Three kinds of state, each with its own rule:
@@ -74,6 +115,12 @@ public final class Recording {
         let pl = NSLock()
         var pending = 0
         var skipping = false
+        var pauses = 0
+        var longestPause = 0.0
+        var previousArrival: Double?
+        // Independent RTP origins and rates, both owned by the serial writer.
+        var videoClock = MediaClock()
+        var audioClock = MediaClock()
         var dropped = 0
 
         let home: URL                             // the recording folder this track belongs to
@@ -139,7 +186,8 @@ public final class Recording {
     }
 
     /// How much video of one camera may wait for a slow disk before frames are let go instead (bytes).
-    public var buffer = 24_000_000
+    /// More than `RecordingGate` holds back, which arrives all at once when an event begins.
+    public var buffer = 48_000_000
     /// For tests: called on the writing queue before each file operation ("open", "write", "index", "sound",
     /// "delete") of a camera. Throwing makes that operation fail; sleeping makes the disk slow.
     var fault: ((String, String) throws -> Void)?
@@ -558,16 +606,36 @@ public final class Recording {
         if dfd >= 0 { fsync(dfd); close(dfd) }
     }
 
-    public func append(_ id: String, _ nals: [Data], key: Bool) {
+    public func endSegment(_ id: String) {
+        let t = track(id)
+        t.pl.lock(); t.previousArrival = nil; t.pl.unlock()
+        t.q.async {
+            t.videoClock = MediaClock()
+            t.audioClock = MediaClock()
+            self.shut(t)
+        }
+    }
+
+    public func append(_ id: String, _ nals: [Data], key: Bool, rtp: UInt32? = nil, at timestamp: Double? = nil) {
         guard available else { return }
         let t = track(id)
-        let now = clock()
-        t.pl.lock(); t.lastSeen = now; t.pl.unlock()
-        queue(t, bytes: nals.reduce(0) { $0 + $1.count + 4 }, key: key) { self.write(t, nals, key, now) }
+        let now = timestamp ?? clock()
+        t.pl.lock()
+        if let previous = t.previousArrival, now - previous > 1 {
+            t.pauses += 1
+            t.longestPause = max(t.longestPause, now - previous)
+        }
+        t.previousArrival = now
+        t.lastSeen = now
+        t.pl.unlock()
+        queue(t, bytes: nals.reduce(0) { $0 + $1.count + 4 }, key: key) {
+            let stamp = t.videoClock.stamp(rtp, rate: 90_000, arrival: now)
+            self.write(t, nals, key, stamp, arrived: now)
+        }
     }
 
     /// Writing queue only.
-    private func write(_ t: Track, _ nals: [Data], _ key: Bool, _ now: Double) {
+    private func write(_ t: Track, _ nals: [Data], _ key: Bool, _ now: Double, arrived: Double) {
         guard !t.isDead, let ch = Recording.chunk(at: now) else { return }
         if key, !current(t) {
             // The settings were cleared out with old video, or could not be saved when they arrived. Until they are
@@ -611,6 +679,7 @@ public final class Recording {
             t.lock.lock()
             if t.chunk >= 0, t.chunk != c, !t.current.isEmpty { t.cache.insert((t.chunk, t.current), at: 0); if t.cache.count > 4 { t.cache.removeLast() } }
             t.chunk = c
+            t.covered[c] = nil             // a piece carried on after a restart no longer ends where it was found to
             t.current = resumed
             if !t.chunks.contains(c) { t.chunks.append(c); t.chunks.sort() }
             if t.since == 0 { t.since = now }
@@ -648,7 +717,7 @@ public final class Recording {
         t.lock.lock()
         t.current.append(Frame(t: tt, chunk: t.open, i: Int32(t.current.count), off: ro, size: rs, key: key, pv: rp))
         t.written += Int64(rs)
-        t.lastWrite = now
+        t.lastWrite = arrived
         t.lock.unlock()
         count(Int64(rs) + Int64(Recording.recLen))
         if abs(now - t.synced) >= 5 {
@@ -692,11 +761,14 @@ public final class Recording {
     private static let soundHead = 16         // time 8, kind 1, channels 1, rate 4, size 2
 
     /// Sound is kept beside the picture, in a file of its own per chunk, exactly as the camera sent it.
-    public func appendAudio(_ id: String, _ f: AudioFormat, _ payload: Data) {
+    public func appendAudio(_ id: String, _ f: AudioFormat, _ payload: Data, rtp: UInt32? = nil, at timestamp: Double? = nil) {
         guard available, !payload.isEmpty, payload.count < 65536 else { return }
         let t = track(id)
-        let now = clock()
-        queue(t, bytes: payload.count + Recording.soundHead, key: false, sound: true) { self.writeSound(t, f, payload, now) }
+        let now = timestamp ?? clock()
+        queue(t, bytes: payload.count + Recording.soundHead, key: false, sound: true) {
+            let stamp = t.audioClock.stamp(rtp, rate: f.rate, arrival: now)
+            self.writeSound(t, f, payload, stamp)
+        }
     }
 
     /// Writing queue only.
@@ -1171,9 +1243,9 @@ public final class Recording {
     public func health() -> [Health] {
         tl.lock(); let all = tracks; tl.unlock()
         return all.values.map { t in
-            t.pl.lock(); let d = t.dropped; t.pl.unlock()
+            t.pl.lock(); let d = t.dropped, pauses = t.pauses, longest = t.longestPause; t.pl.unlock()
             t.lock.lock(); defer { t.lock.unlock() }
-            return Health(camera: t.id, dropped: d, errors: t.errors, lastError: t.lastError, lastErrorAt: t.lastErrorAt, lastWrite: t.lastWrite)
+            return Health(camera: t.id, pauses: pauses, longestPause: longest, dropped: d, errors: t.errors, lastError: t.lastError, lastErrorAt: t.lastErrorAt, lastWrite: t.lastWrite)
         }.sorted { $0.camera < $1.camera }
     }
 

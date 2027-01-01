@@ -39,7 +39,7 @@ public final class MotionDetector {
     public func reset() { background = []; busy = []; restless = []; seen = 0; settle = 0 }
 
     /// `grey` holds `width * height` brightness values, row by row.
-    public func feed(_ grey: UnsafeBufferPointer<UInt8>) -> Reading {
+    public func feed(_ grey: UnsafeBufferPointer<UInt8>, mask: [Bool]? = nil) -> Reading {
         let n = width * height
         guard grey.count >= n, n > 0 else { return Reading(changed: 0, moving: false, box: nil) }
         if background.count != n {
@@ -69,7 +69,7 @@ public final class MotionDetector {
                 let diff = abs(Float(grey[i]) - background[i])
                 // A pixel that is never still (leaves in the wind, water, glare) must change by more than it usually
                 // does before it counts; a pixel that is normally steady counts as soon as it passes the plain threshold.
-                if diff > max(threshold, min(restless[i] * 3.5 + 4, 110)) { changed += 1; cells[cy + x / cell] += 1 }
+                if diff > max(threshold, min(restless[i] * 3.5 + 4, 110)) { changed += 1; if mask == nil || (mask?.count == n && mask![i]) { cells[cy + x / cell] += 1 } }
                 restless[i] += (min(diff, 80) - restless[i]) * 0.04
             }
         }
