@@ -104,7 +104,8 @@ public final class Vault {
         var lastArrival: Double?
         var recoveryUntil: Double?
         var lastRTP: UInt32?
-        var recoveryRest = 0.0                    // no second recovery before this
+        var recoveryBegan = 0.0
+        var recoveryRest = 0.0                    // after a recovery that led nowhere, none before this
         var awaitingKey = false
         var synced = 0.0
         var retryAt = 0.0                         // after a failure, no new file is tried before this
@@ -518,11 +519,14 @@ public final class Vault {
             if step > 90_000 && step < 0x8000_0000 {
                 t.lock.lock(); t.sourceJumps += 1; t.lock.unlock()
                 t.recoveryUntil = nil
-            } else if now - previous > 0.25, now - previous <= 10, step <= 22_500, t.recoveryUntil == nil,
-                      now >= t.recoveryRest || now < t.recoveryRest - 60 {
-                // A camera whose every complete picture comes late must not put the clock off for good.
-                t.recoveryUntil = now + 10
-                t.recoveryRest = now + 40
+            } else if now - previous > 0.25, now - previous <= 10, step <= 22_500 {
+                // A link may stall again at once, or while the last stall is still being caught up.
+                if t.recoveryUntil != nil {
+                    t.recoveryUntil = min(now + 10, t.recoveryBegan + 30)
+                } else if now >= t.recoveryRest || now < t.recoveryRest - 60 {
+                    t.recoveryBegan = now
+                    t.recoveryUntil = now + 10
+                }
             }
         }
         if t.awaitingKey {
@@ -538,7 +542,12 @@ public final class Vault {
             }
         }
         t.lastArrival = now
-        if let limit = t.recoveryUntil, now >= limit || now < t.fileStart { t.recoveryUntil = nil }
+        if let limit = t.recoveryUntil, now >= limit || now < t.fileStart {
+            // It never caught up. A camera whose every complete picture comes late must not put the clock off for
+            // good, so the clock is set by this machine's for a while.
+            t.recoveryUntil = nil
+            t.recoveryRest = now + 30
+        }
         if key {
             t.cut = false
             flush(t, nextRTP: rtp, now: now)
@@ -624,7 +633,9 @@ public final class Vault {
             }
             var wanted = natural * t.pace
             let apart = (now - t.fileStart) * 90_000 - (Double(t.videoTime) + wanted)
-            if abs(apart) < 90_000 { wanted += max(-natural / 10, min(natural / 10, apart / 8)) }
+            // more than a second behind, the next piece is put right at once (see `picture`); too far ahead can only
+            // be taken back a little at a time, because time in a file never runs backwards
+            if apart < 90_000 { wanted += max(-natural / 10, min(natural / 10, apart / 8)) }
             if natural > 0, abs(wanted - natural) >= 1 {
                 var given = 0.0
                 for i in t.group.indices {

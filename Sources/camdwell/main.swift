@@ -32,7 +32,7 @@ do {
 }
 if config.present { log("Validated \(configURL.path) · \(config.controls.count) YAML overrides") }
 if args.contains("--check-config") { exit(0) }
-log("Camdwell server 0.5.11 · data in \(dataDir.path)")
+log("Camdwell server 0.5.12 · data in \(dataDir.path)")
 let store = Store(dir: dataDir, config: config)
 log("\(store.all().count) camera pictures saved\(store.current().passwordHash.isEmpty ? " · waiting for a password to be chosen in the browser" : "")")
 let server = Server(store: store)

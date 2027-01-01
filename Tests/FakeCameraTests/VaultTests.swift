@@ -91,6 +91,58 @@ struct VaultTests {
         #expect(!v.pieces("cam", from: began + 1900, to: began + 2300).isEmpty)
     }
 
+    /// A weak link holds pictures back and then delivers them all at once. Nothing is missing, so the recording may
+    /// show no hole, and its clock must still be right afterwards.
+    @Test("a link that stalls again and again leaves no false hole and no false time",
+          arguments: [[20.0, 35, 50, 65], [20, 24, 28, 32, 36, 40, 44], [20, 90, 160], [20, 28.5]])
+    func repeatedStalls(stalls: [Double]) throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        Self.start(v)
+        let began = rig.time
+        let key = try #require(Rig.clip.frames.first(where: Rig.isKey)), other = try #require(Rig.clip.frames.first { !Rig.isKey($0) })
+        let length = 3.0, total = 240
+        for i in 0..<(total * 25) {
+            let taken = Double(i) * 0.04
+            let arrives = stalls.first { taken >= $0 && taken < $0 + length }.map { $0 + length } ?? taken
+            let wait = began + arrives - rig.time
+            if wait > 0 { rig.advance(wait) }
+            v.append("cam", i % 25 == 0 ? key : other, key: i % 25 == 0, rtp: rig.rtp)
+            rig.rtp &+= 3600
+            if i % 500 == 0 { usleep(5_000) }
+        }
+        v.close()
+        let times = VaultReaderTests.all(try #require(v.cursor("cam", at: began))).map(\.t)
+        #expect(times.count == total * 25)
+        let widest = zip(times, times.dropFirst()).map { $1 - $0 }.max() ?? 0
+        #expect(widest < 0.2, "a hole of \(widest) s where nothing was missing")
+        #expect(abs((times.last ?? 0) - began - Double(total)) < 0.5, "the clock ended \((times.last ?? 0) - began - Double(total)) s out")
+    }
+
+    /// The same burst after a hole that is real: a clock put too far ahead comes back by itself.
+    @Test("a recording clock that has got ahead is brought back")
+    func clockAhead() throws {
+        let rig = Rig(); defer { rig.clean() }
+        let v = rig.vault()
+        Self.start(v)
+        let began = rig.time
+        let key = try #require(Rig.clip.frames.first(where: Rig.isKey)), other = try #require(Rig.clip.frames.first { !Rig.isKey($0) })
+        // too long a silence to be taken for a stall, and then everything after all
+        for i in 0..<(300 * 25) {
+            let taken = Double(i) * 0.04
+            let wait = began + (taken >= 20 && taken < 32 ? 32 : taken) - rig.time
+            if wait > 0 { rig.advance(wait) }
+            v.append("cam", i % 25 == 0 ? key : other, key: i % 25 == 0, rtp: rig.rtp)
+            rig.rtp &+= 3600
+            if i % 500 == 0 { usleep(5_000) }
+        }
+        v.close()
+        let times = VaultReaderTests.all(try #require(v.cursor("cam", at: began))).map(\.t)
+        #expect(times.count == 300 * 25)
+        #expect(abs((times.last ?? 0) - began - 300) < 0.5, "the clock ended \((times.last ?? 0) - began - 300) s out")
+        #expect(zip(times, times.dropFirst()).allSatisfy { $1 > $0 })
+    }
+
     @Test("what a camera sends becomes a file any player reads: every picture, and the sound beside it")
     func plays() throws {
         let rig = Rig(); defer { rig.clean() }
