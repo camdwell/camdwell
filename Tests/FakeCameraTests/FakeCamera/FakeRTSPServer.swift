@@ -269,7 +269,12 @@ final class FakeRTSPServer {
             guard conn.write(out) else { return }
             note { $0.rtpPacketsSent += count }
             ts &+= 9000; n += 1
-            usleep(behaviour.realTimeFrames ? 100_000 : 25_000)
+            if behaviour.realTimeFrames {
+                // Each picture is due by the clock, as in a real camera: on a busy machine one may be sent late, but
+                // the camera's own time never falls behind the true time.
+                let due = started.addingTimeInterval(Double(n) * 0.1).timeIntervalSinceNow
+                if due > 0 { usleep(UInt32(due * 1_000_000)) }
+            } else { usleep(25_000) }
         }
     }
 }

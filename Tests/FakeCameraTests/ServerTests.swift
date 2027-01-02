@@ -511,7 +511,8 @@ struct ServerTests {
         var jpeg: [String: Any] = ["format":"mjpeg","url":"http://127.0.0.1:9/video","user":"someone","password":"something"]
         #expect(s.post("/api/add-address", jpeg).status == 400)
         jpeg["allowBasic"] = true
-        #expect(s.post("/api/add-address", jpeg).status == 200)
+        // such a camera is only taken where FFmpeg is there to turn its pictures into video
+        #expect(s.post("/api/add-address", jpeg).status == (DetectorTests.ffmpeg == nil ? 400 : 200))
         #expect(s.get("/live/no-camera.mp4?format=unknown").status == 400)
         // an impossible port is refused, and the server is still there afterwards
         let list: [[String: Any]] = [["mainURL":"rtsp://127.0.0.1:99999/a"],["mainURL":"rtsp://127.0.0.1:9/b","subURL":"rtsp://127.0.0.1:70000/b"]]
@@ -648,7 +649,7 @@ struct ServerTests {
         Thread.sleep(forTimeInterval: 6)
         let span = try #require(spans().first)
         #expect(span[0] >= time-6.5 && span[0] < time)
-        #expect(span[1] >= time+2 && span[1] < time+4)
+        #expect(span[1] >= time+2 && span[1] < time+4, "the recording ended \(span[1] - time) s after the event")
         let play = s.ask("GET", "/play/\(id).mp4?t=\(time)&q=full", limit: 30_000, seconds: 10)
         #expect(play.status == 200)
         #expect(play.body.range(of: Data("moof".utf8)) != nil)

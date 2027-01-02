@@ -1760,6 +1760,9 @@ final class Server {
         } else {
             fail(r, "404 Not Found", "No recording near this time."); return
         }
+        guard FFmpeg.path != nil else {
+            fail(r, "503 Service Unavailable", "Pictures need FFmpeg, which is not installed on this server."); return
+        }
         guard let jpeg = FFmpeg.jpeg(codec: frame.0, sets: frame.1, nals: frame.2, thumbnail: true) else {
             fail(r, "500 Internal Server Error", "Preview unavailable."); return
         }
